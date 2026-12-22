@@ -12,12 +12,13 @@ use std::{
 };
 
 use tern_engine::{
-    FxOrder, Patch, Route, UserTable, layout, modulation,
+    FrameEdit, FxOrder, Patch, Route, UserTable, harmonics, layout, modulation,
     modules::{filter, osc},
     patch::table_slot,
 };
 use tern_protocol::{
     Command, InstanceInfo, LfoInfo, LiveValue, ParamInfo, Request, RouteInfo, ServerMessage,
+    TableEdit,
 };
 use tungstenite::{
     Message, WebSocket,
@@ -287,7 +288,7 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
     while !shared.stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let reply = match serde_json::from_str::<Request>(&text) {
+                let reply = match tern_engine::parse_json::<Request>(&text) {
                     Ok(request) => {
                         match &request.command {
                             Command::GestureBegin { id } => held.gestures.insert(id.clone()),
@@ -467,7 +468,7 @@ fn watch(shared: &Shared, command: &Command) -> Option<(Watch, Group)> {
         Command::SetLfo { .. } | Command::SetFxOrder { .. } | Command::LoadWavetable { .. } => {
             (extras()?, alone())
         }
-        Command::LoadPreset { .. } => {
+        Command::LoadPreset { .. } | Command::EditWavetable { .. } => {
             let params = layout().params.iter();
             let values = params
                 .filter_map(|p| Some((p.id.clone(), target.value(&p.id)?)))
@@ -579,6 +580,81 @@ fn load_preset(shared: &Shared, name: &str) -> Result<Loaded, String> {
         name
     });
     Ok((wanted, problems))
+}
+
+/// The table an oscillator plays, as one that can be edited, with its place.
+fn editable(shared: &Shared, slot: &str) -> Result<(usize, UserTable), String> {
+    let number = table_slot(slot)
+        .ok_or_else(|| format!("\"{slot}\" takes no wavetable; use osc1, osc2 or osc3"))?;
+    let value = |id: &str| shared.target.value(&format!("{slot}.{id}")).unwrap_or(0.0);
+    let kind = value("type");
+    if kind as usize == imported_type() {
+        let found = extras_of(shared)?.tables().remove(&number);
+        return found
+            .map(|table| (number, table))
+            .ok_or_else(|| format!("{slot} has no imported wavetable yet"));
+    }
+    let samples = osc::built_in(kind, value("basic.shape"), value("wt.table"));
+    Ok((number, UserTable::from_samples("edited", &samples)?))
+}
+
+fn imported_type() -> usize {
+    osc::TYPES
+        .iter()
+        .position(|t| *t == "Imported")
+        .unwrap_or(0)
+}
+
+fn edit_table(shared: &Shared, slot: &str, edit: TableEdit) -> Result<(), String> {
+    let at = |frame: u32| frame as usize;
+    let edit = match edit {
+        TableEdit::Draw { frame, points } => FrameEdit::Draw {
+            frame: at(frame),
+            points,
+        },
+        TableEdit::Harmonics { frame, levels } => FrameEdit::Harmonics {
+            frame: at(frame),
+            levels,
+        },
+        TableEdit::Copy { frame } => FrameEdit::Copy { frame: at(frame) },
+        TableEdit::Remove { frame } => FrameEdit::Remove { frame: at(frame) },
+        TableEdit::Morph { count } => FrameEdit::Morph { count: at(count) },
+    };
+    let (number, table) = editable(shared, slot)?;
+    extras_of(shared)?.load_table(number, Some(table.edited(&edit)?))?;
+    let kind = format!("{slot}.type");
+    let imported = imported_type() as f32;
+    if shared.target.value(&kind) != Some(imported) {
+        set_whole(shared.target.as_ref(), &kind, imported)?;
+    }
+    Ok(())
+}
+
+/// Enough of a cycle to draw on, and its first harmonics.
+fn view_frame(
+    shared: &Shared,
+    seq: u32,
+    slot: String,
+    frame: u32,
+) -> Result<ServerMessage, String> {
+    const POINTS: usize = 256;
+    const HARMONICS: usize = 32;
+    let (_, table) = editable(shared, &slot)?;
+    let frames = table.frames()?;
+    let frame = (frame as usize).min(frames.len().saturating_sub(1));
+    let cycle = frames.get(frame).ok_or("the table is empty")?;
+    Ok(ServerMessage::Frame {
+        seq,
+        osc: slot,
+        frame: frame as u32,
+        count: frames.len() as u32,
+        samples: cycle
+            .iter()
+            .step_by(cycle.len() / POINTS)
+            .copied()
+            .collect(),
+        harmonics: harmonics(cycle, HARMONICS),
+    })
 }
 
 fn view_table(shared: &Shared, seq: u32, slot: String) -> Result<ServerMessage, String> {
@@ -752,6 +828,10 @@ fn perform(shared: &Shared, request: Request, watched: Option<(Watch, Group)>) -
                 "\"{osc}\" takes no wavetable; use osc1, osc2 or osc3"
             )),
         },
+        Command::EditWavetable { osc, edit } => {
+            edit_table(shared, &osc, edit).map(|_| ServerMessage::Ok { seq, note: None })
+        }
+        Command::ViewFrame { osc, frame } => view_frame(shared, seq, osc, frame),
         Command::Get { id } => match target.value(&id) {
             Some(value) => Ok(ServerMessage::Value { seq, id, value }),
             None => Err(unknown(shared, &id)),
@@ -854,6 +934,45 @@ mod tests {
         fn rename(&self, name: &str) {
             *self.1.lock().unwrap() = name.into();
         }
+    }
+
+    #[test]
+    fn junk_from_a_client_is_refused_and_the_server_carries_on() {
+        let server = start("junk");
+        let instance = server.instance();
+        let stream = std::net::TcpStream::connect(("127.0.0.1", instance.port)).unwrap();
+        let url = format!("ws://127.0.0.1:{}/?token={}", instance.port, instance.token);
+        let (mut socket, _) = tungstenite::client(url, stream).unwrap();
+        const GOOD: &[&str] = &[
+            r#"{"seq":1,"type":"set","id":"master.gain","value":-3}"#,
+            r#"{"seq":2,"type":"note.on","note":60,"velocity":1}"#,
+            r#"{"seq":3,"type":"wavetable.edit","osc":"osc1","edit":{"op":"morph","count":4}}"#,
+            r#"{"seq":4,"type":"mod.add","src":"env1","dst":"master.gain","amount":1}"#,
+        ];
+        let mut random = tern_dsp::Random::new(9);
+        let mut any = |n: usize| ((random.next_value() * n as f32) as usize).min(n - 1);
+        for round in 0..400 {
+            let mut text = GOOD[round % GOOD.len()].to_owned().into_bytes();
+            for _ in 0..1 + any(3) {
+                let at = any(text.len());
+                match any(3) {
+                    0 => drop(text.remove(at)),
+                    1 => drop(text.splice(at..at, *b"9e99")),
+                    _ => text[at] = b' ' + any(95) as u8,
+                }
+            }
+            let text = String::from_utf8_lossy(&text).into_owned();
+            socket.send(tungstenite::Message::text(text)).unwrap();
+            // Whatever it was, something comes back.
+            socket.read().unwrap();
+        }
+        let huge = r#"{"seq":5,"type":"set","id":"master.gain","value":9e99}"#;
+        socket.send(tungstenite::Message::text(huge)).unwrap();
+        // Replies and notices from the junk may still be waiting ahead of this one's.
+        let mut replies = std::iter::from_fn(|| socket.read().ok()).take(1000);
+        assert!(replies.any(|reply| reply.to_string().contains("too big")));
+        let mut client = Client::connect(instance).unwrap();
+        client.request(Command::Describe).unwrap();
     }
 
     fn start(name: &str) -> Server {

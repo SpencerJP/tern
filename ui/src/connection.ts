@@ -1,8 +1,9 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
-import type { Command, LfoInfo, ParamInfo, RouteInfo, ServerMessage } from "./generated/protocol";
+import type { Command, LfoInfo, ParamInfo, RouteInfo, ServerMessage, TableEdit } from "./generated/protocol";
 
 export type Param = ParamInfo;
+export type Frame = { frame: number; count: number; samples: number[]; harmonics: number[] };
 export type Route = RouteInfo;
 /** x, y and the curve towards the next point. */
 export type Point = [number, number, number];
@@ -44,6 +45,8 @@ export type Snapshot = {
   tables: ReadonlyMap<string, number[][]>;
   /** Each filter's gain in dB from low to high frequencies. */
   responses: ReadonlyMap<string, number[]>;
+  /** The frame the editor is showing, for each oscillator. */
+  frames: ReadonlyMap<string, Frame>;
   /** Goes up whenever something other than a parameter changes. */
   revision: number;
 };
@@ -63,6 +66,7 @@ let snapshot: Snapshot = {
   builtIn: [],
   tables: new Map(),
   responses: new Map(),
+  frames: new Map(),
   revision: 0,
 };
 const listeners = new Set<() => void>();
@@ -153,6 +157,8 @@ function connect() {
       update({ presets, tags: tags as Snapshot["tags"], builtIn });
     } else if (message.type === "table") {
       update({ tables: new Map(snapshot.tables).set(message.osc, message.frames) });
+    } else if (message.type === "frame") {
+      update({ frames: new Map(snapshot.frames).set(message.osc, message) });
     } else if (message.type === "response") {
       update({ responses: new Map(snapshot.responses).set(message.filter, message.db) });
     } else if (message.type === "patch" && !naming) {
@@ -245,6 +251,14 @@ export const listPresets = () => send({ type: "preset.list" });
 
 export function viewTable(osc: string) {
   send({ type: "wavetable.view", osc });
+}
+
+export function viewFrame(osc: string, frame: number) {
+  send({ type: "wavetable.frame", osc, frame });
+}
+
+export function editTable(osc: string, edit: TableEdit) {
+  send({ type: "wavetable.edit", osc, edit });
 }
 
 export function viewFilter(filter: string) {

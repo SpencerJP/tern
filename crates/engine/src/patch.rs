@@ -91,10 +91,28 @@ fn write_value(param: &Param, value: f32) -> Value {
     }
 }
 
+/// Reads JSON, refusing numbers too big for the synth's precision. They would turn into
+/// infinity, which cannot be written out again.
+pub fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    fn fits(value: &Value) -> bool {
+        match value {
+            Value::Number(n) => n.as_f64().is_some_and(|n| (n as f32).is_finite()),
+            Value::Array(items) => items.iter().all(fits),
+            Value::Object(entries) => entries.values().all(fits),
+            _ => true,
+        }
+    }
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if !fits(&value) {
+        return Err("a number is too big".into());
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
 impl Patch {
     /// Never panics. Problems that leave the patch usable are returned as warnings.
     pub fn parse(text: &str) -> Result<(Self, Vec<String>), String> {
-        let patch: Self = serde_json::from_str(text).map_err(|e| format!("not a patch: {e}"))?;
+        let patch: Self = parse_json(text).map_err(|e| format!("not a patch: {e}"))?;
         let mut warnings = Vec::new();
         if patch.format == 0 {
             return Err("not a patch: format must be 1 or higher".into());

@@ -92,6 +92,12 @@ alone, so save it yourself. There is no pitch bend yet.
   not modulation.
 - **Presets:** 32 come built in, with tags such as Bass or Pad. The list can show one tag at a
   time. Yours are saved in `~/.tern/presets`.
+- **Wavetables:** Edit, on the wave picture, draws one cycle at a time, sets its harmonics and
+  morphs between frames. From the command line it is `tern wavetable osc1 ...`.
+- **Matching a sound:** `tern compare mine.wav theirs.wav` scores two files out of 100 and says
+  how the first differs.
+- **Moving knobs:** while a note plays, a modulated knob follows the newest note. A mark shows
+  where it is set.
 - **Envelopes:** drag the large dots for times and sustain, the small ones to bend a stage.
 - **LFOs:** drag points and curves. Double-click adds or removes a point. Drawing on a built-in
   shape makes your own copy and sets Shape to Custom.
@@ -296,6 +302,7 @@ told about it, and the command says so.
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
 | `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
+| `cargo xtask soak [minutes]` | Random settings, notes and swaps at the engine, with allocation forbidden (default 10 minutes) |
 | `cargo xtask bundle [--dev]` | Builds the plugin into `dist/vst3/` |
 | `cargo xtask install [--dev]` | Bundles, then copies to the install folder |
 | `cargo xtask vst3-dir [folder]` | Shows or sets the install folder |

@@ -52,6 +52,34 @@ mod tests {
     use crate::extras;
 
     #[test]
+    fn damaged_preset_files_never_panic() {
+        let mut random = tern_dsp::Random::new(3);
+        let mut any = |n: usize| ((random.next_value() * n as f32) as usize).min(n - 1);
+        const BITS: &[&str] = &["{", "}", "[", "]", ",", "\"", "-", "9e99", "null", ":", "a"];
+        for round in 0..4000 {
+            let mut text = FACTORY[round % FACTORY.len()].1.to_owned().into_bytes();
+            for _ in 0..1 + any(4) {
+                let at = any(text.len());
+                match any(3) {
+                    0 => drop(text.remove(at)),
+                    1 => drop(text.splice(at..at, BITS[any(BITS.len())].bytes())),
+                    _ => text[at] = b' ' + any(95) as u8,
+                }
+            }
+            let Ok((patch, _)) = Patch::parse(&String::from_utf8_lossy(&text)) else {
+                continue;
+            };
+            let _ = (
+                patch.values(),
+                patch.routes(),
+                patch.lfos(),
+                patch.fx_order(),
+            );
+            let _ = (patch.tables(), patch.tags(), patch.to_json());
+        }
+    }
+
+    #[test]
     fn every_file_is_built_in() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../presets/factory");
         let files = std::fs::read_dir(folder).unwrap().count();

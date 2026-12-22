@@ -1,7 +1,8 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { beginEdit, edit, endEdit, store, viewTable } from "./connection";
 import { clamp, follow } from "./drag";
 import { useSize } from "./size";
+import { WaveEditor } from "./WaveEditor";
 
 /** How far back the last frame sits, as a part of the picture, and how much smaller it looks. */
 const DEPTH = { x: 0.3, y: 0.46, shrink: 0.3 };
@@ -14,6 +15,7 @@ export function WaveView({ osc }: { osc: string }) {
   const [type, shape, table] = [value("type"), value("basic.shape"), value("wt.table")];
   const position = value("wt.position") / 100;
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [editing, setEditing] = useState(false);
   const { width, height } = useSize(canvas, 280, 160);
   const on = value("on");
   const frames = tables.get(osc);
@@ -101,22 +103,29 @@ export function WaveView({ osc }: { osc: string }) {
 
   const id = `${osc}.wt.position`;
   return (
-    <canvas
-      ref={canvas}
-      className={type === 0 ? "wave" : "wave movable"}
-      role="img"
-      aria-label={`wavetable of ${osc}`}
-      title={type === 0 ? "" : "Drag up or down to move through the table"}
-      onPointerDown={(e) => {
-        if (type === 0) return;
-        const from = position;
-        beginEdit(id);
-        follow(
-          e,
-          (_, dy) => edit(id, clamp(from - dy / 100) * 100),
-          () => endEdit(id),
-        );
-      }}
-    />
+    <div className="waveview">
+      <canvas
+        ref={canvas}
+        className={type === 0 ? "wave" : "wave movable"}
+        role="img"
+        aria-label={`wavetable of ${osc}`}
+        title={type === 0 ? "" : "Drag up or down to move through the table"}
+        onPointerDown={(e) => {
+          if (type === 0) return;
+          const from = position;
+          beginEdit(id);
+          follow(
+            e,
+            (_, dy) => edit(id, clamp(from - dy / 100) * 100),
+            () => endEdit(id),
+          );
+        }}
+      />
+
+      <button type="button" className="edit" onClick={() => setEditing(true)}>
+        Edit
+      </button>
+      {editing && <WaveEditor osc={osc} close={() => setEditing(false)} />}
+    </div>
   );
 }
