@@ -525,3 +525,5 @@ fn random_settings_with_fast_modulation_stay_finite() {
         assert!(peak.is_finite() && peak < 1000.0, "round {round}: {peak}");
     }
 }
+
+mod fx;

@@ -29,6 +29,7 @@ export type Snapshot = {
   error: string;
   routes: readonly Route[];
   sources: readonly string[];
+  fxOrder: readonly string[];
 };
 
 let snapshot: Snapshot = {
@@ -38,6 +39,7 @@ let snapshot: Snapshot = {
   error: "",
   routes: [],
   sources: [],
+  fxOrder: [],
 };
 const listeners = new Set<() => void>();
 /** Parameters being dragged here. Their echoes are ignored, or the knob would jump back. */
@@ -80,9 +82,9 @@ function connect() {
     if (message.type === "described") {
       const params = new Map(message.params.map((p) => [p.id, p]));
       const { patch, routes, sources } = message;
-      update({ params, patch, routes, sources, error: "" });
+      update({ params, patch, routes, sources, fxOrder: message.fx_order, error: "" });
     } else if (message.type === "modulation") {
-      update({ routes: message.routes });
+      update({ routes: message.routes, fxOrder: message.fx_order });
     } else if (message.type === "patch" && !naming) {
       update({ patch: message.name });
     } else if (message.type === "changed" && !dragging.has(message.id)) {
@@ -142,6 +144,11 @@ export function setRoutes(routes: Route[]) {
   // Shown at once, so a slider does not wait for the round trip.
   update({ routes });
   send({ type: "mod.set", routes });
+}
+
+export function setFxOrder(order: string[]) {
+  update({ fxOrder: order });
+  send({ type: "fx.order", order });
 }
 
 /** Messages about the plugin window itself. Does nothing in a browser. */

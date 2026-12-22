@@ -118,7 +118,8 @@ impl Voice {
                     slot,
                     index: index.unwrap_or(0),
                 }),
-                Factory::None => {}
+                // Effects run on the mix of all voices, not per voice.
+                Factory::Effect(..) | Factory::None => {}
             }
         }
         let defaults = layout.defaults();

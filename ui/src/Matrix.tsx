@@ -10,7 +10,9 @@ function groups(params: Param[]) {
   const found = new Map<string, Param[]>();
   for (const param of params) {
     if (!param.modulatable) continue;
-    const slot = param.id.split(".")[0] ?? "";
+    // "fx.delay.time" is in the group "fx.delay".
+    const parts = param.id.split(".");
+    const slot = parts.slice(0, parts[0] === "fx" ? 2 : 1).join(".");
     found.set(slot, [...(found.get(slot) ?? []), param]);
   }
   return [...found];

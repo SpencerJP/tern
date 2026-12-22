@@ -1,0 +1,7 @@
+fx.filter.on = Off|On
+fx.filter.mix
+fx.filter.type = Low 12|Low 24|Band 12|Band 24|High 12|High 24|Notch 12|Notch 24|Ladder|Comb|Formant|Phaser
+fx.filter.cutoff
+fx.filter.resonance
+fx.filter.drive
+fx.filter.character

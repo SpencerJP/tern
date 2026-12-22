@@ -1,0 +1,6 @@
+fx.phaser.on = Off|On
+fx.phaser.mix
+fx.phaser.rate
+fx.phaser.depth
+fx.phaser.frequency
+fx.phaser.feedback

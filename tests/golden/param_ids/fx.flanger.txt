@@ -1,0 +1,5 @@
+fx.flanger.on = Off|On
+fx.flanger.mix
+fx.flanger.rate
+fx.flanger.depth
+fx.flanger.feedback

@@ -1,0 +1,9 @@
+fx.eq.on = Off|On
+fx.eq.mix
+fx.eq.low.frequency
+fx.eq.low.gain
+fx.eq.mid.frequency
+fx.eq.mid.gain
+fx.eq.mid.q
+fx.eq.high.frequency
+fx.eq.high.gain

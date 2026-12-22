@@ -50,6 +50,8 @@ pub fn describe(what: Option<&str>, json: bool) -> Result<String, String> {
                 ModuleKind::Osc => "oscillator",
                 ModuleKind::Filter => "filter",
                 ModuleKind::ModSource => "modulation source",
+                // All on one line below.
+                ModuleKind::Effect => continue,
             };
             let count = s.module.params.len();
             let slots: Vec<&str> = layout
@@ -71,6 +73,20 @@ pub fn describe(what: Option<&str>, json: bool) -> Result<String, String> {
                 };
                 format!("{ids}  {kind}, {count} params")
             });
+        }
+        // Effects have one line between them, so the index stays short.
+        let effects = layout
+            .slots
+            .iter()
+            .filter(|s| s.module.kind == ModuleKind::Effect);
+        if json {
+            lines.extend(effects.map(|s| {
+                let count = s.module.params.len();
+                json!({"id": s.prefix, "kind": "effect", "params": count}).to_string()
+            }));
+        } else {
+            let ids: Vec<&str> = effects.map(|s| s.prefix.as_str()).collect();
+            lines.push(format!("effects: {}", ids.join(" ")));
         }
         return Ok(if json {
             format!("[{}]", lines.join(","))
@@ -119,6 +135,7 @@ mod tests {
     fn the_index_is_short_and_details_are_on_request() {
         let index = describe(None, false).unwrap();
         assert!(index.lines().count() < 12, "{index}");
+        assert!(index.contains("fx.delay"), "{index}");
         let slot = describe(Some("osc2"), false).unwrap();
         assert_eq!(slot.lines().count(), 19);
         let one = describe(Some("osc1.basic.shape"), false).unwrap();

@@ -1,0 +1,6 @@
+fx.chorus.on = Off|On
+fx.chorus.mix
+fx.chorus.rate
+fx.chorus.depth
+fx.chorus.delay
+fx.chorus.feedback

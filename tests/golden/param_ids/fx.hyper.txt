@@ -1,0 +1,6 @@
+fx.hyper.on = Off|On
+fx.hyper.mix
+fx.hyper.rate
+fx.hyper.detune
+fx.hyper.size
+fx.hyper.width

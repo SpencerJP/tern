@@ -72,6 +72,41 @@ pub trait VoiceFilter: Send {
     fn process(&mut self, left: &mut [f32], right: &mut [f32], params: ParamBlock);
 }
 
+/// Every effect starts its parameters with these two, which the rack handles itself.
+pub const FX_ON: usize = 0;
+pub const FX_MIX: usize = 1;
+
+pub const fn fx_on() -> ParamDesc {
+    // Ramped, so bypassing does not click.
+    ParamDesc {
+        smoothing_ms: 5.0,
+        ..stepped("on", "On", Range::Bool, 0.0)
+    }
+}
+
+pub const fn fx_mix(default: f32) -> ParamDesc {
+    percent("mix", "Mix", default)
+}
+
+#[derive(Clone, Copy)]
+pub struct FxCtx {
+    pub sample_rate: f32,
+    pub tempo: f32,
+}
+
+/// One effect on the whole synth. It turns what it is given into the fully wet sound, at most
+/// `CHUNK` samples at a time.
+pub trait Effect: Send {
+    /// May allocate.
+    fn prepare(&mut self, sample_rate: f32);
+    fn reset(&mut self);
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], params: ParamBlock, cx: &FxCtx);
+    /// How long it may keep sounding after its input stops.
+    fn tail_seconds(&self, _params: ParamBlock) -> f32 {
+        0.0
+    }
+}
+
 /// What a modulation source may need to know.
 #[derive(Clone, Copy)]
 pub struct SourceCtx<'a> {

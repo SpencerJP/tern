@@ -7,7 +7,7 @@ use std::{
 };
 
 use tern_engine::{
-    Engine, Event, LfoShape, ModTable, Route, TimedEvent, Transport, layout, modulation,
+    Engine, Event, FxOrder, LfoShape, ModTable, Route, TimedEvent, Transport, layout, modulation,
 };
 
 thread_local! {
@@ -71,6 +71,9 @@ fn processing_never_touches_the_heap() {
     let (mods, _) = ModTable::build(&routes);
     let shape = LfoShape::from_points(&[[0.0, 0.0, 0.5], [1.0, 1.0, 0.0]]).unwrap();
 
+    let (reversed, _) = FxOrder::from_names(&["filter", "eq", "reverb", "delay"]);
+    let usual = FxOrder::default();
+
     FORBIDDEN.with(|f| f.set(true));
     // Whatever is swapped out is kept until heap use is allowed again.
     let old_mods = engine.swap_mods(mods);
@@ -91,6 +94,21 @@ fn processing_never_touches_the_heap() {
         let out = [&mut left[..], &mut right[..]];
         engine.process(out, &events, &Transport::default());
     }
+    // Effects moving while they ring, then all switched off.
+    for order in [reversed, usual] {
+        engine.set_fx_order(order);
+        for _ in 0..4 {
+            let out = [&mut left[..], &mut right[..]];
+            engine.process(out, &events, &Transport::default());
+        }
+    }
+    for (i, param) in params.iter().enumerate() {
+        if param.id.starts_with("fx.") && param.id.ends_with(".on") {
+            engine.set_param(i, 0.0);
+        }
+    }
+    let out = [&mut left[..], &mut right[..]];
+    engine.process(out, &events, &Transport::default());
     // Mono and legato, with their list of held keys.
     let mode = layout().index_of("master.mode").unwrap_or(0);
     for choice in [1.0, 2.0] {

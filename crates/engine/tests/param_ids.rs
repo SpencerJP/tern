@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, fs, path::PathBuf};
 
-use tern_engine::{layout, registry::MODULES};
+use tern_engine::{layout, registry};
 
 fn golden(module: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -29,7 +29,7 @@ fn current(module: &str) -> Vec<String> {
 
 #[test]
 fn no_id_disappears_and_new_ones_are_recorded() {
-    for module in MODULES {
+    for module in registry::all() {
         let path = golden(module.id);
         // Only a new module's file is ever written here. Existing ones are edited by hand.
         if std::env::var_os("TERN_RECORD_IDS").is_some() && !path.exists() {

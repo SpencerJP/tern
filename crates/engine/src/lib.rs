@@ -8,14 +8,18 @@ mod module;
 pub mod modules;
 pub mod params;
 pub mod patch;
+mod rack;
 pub mod registry;
 mod user_table;
 mod voice;
 
 pub use modulation::{LfoShape, ModTable, Point, Route};
-pub use module::{BlockCtx, CHUNK, ModSource, Oscillator, ParamBlock, SourceCtx, VoiceFilter};
+pub use module::{
+    BlockCtx, CHUNK, Effect, FxCtx, ModSource, Oscillator, ParamBlock, SourceCtx, VoiceFilter,
+};
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::Patch;
+pub use rack::{FxOrder, MAX_EFFECTS};
 pub use user_table::UserTable;
 
 pub use tern_dsp::Wavetable as Table;
@@ -100,6 +104,7 @@ pub struct Engine {
     last_note: Option<u8>,
     /// The master gain the last chunk ended on, in dB.
     gain: Option<f32>,
+    rack: rack::Rack,
 }
 
 impl Default for Engine {
@@ -135,6 +140,7 @@ impl Engine {
             held: Vec::with_capacity(128),
             last_note: None,
             gain: None,
+            rack: rack::Rack::new(),
         }
     }
 
@@ -144,6 +150,7 @@ impl Engine {
         for voice in &mut self.voices {
             voice.refresh();
         }
+        self.rack.forget_modulation();
         std::mem::replace(&mut self.mods, mods)
     }
 
@@ -169,6 +176,7 @@ impl Engine {
         for voice in &mut self.voices {
             voice.prepare(sample_rate);
         }
+        self.rack.prepare(sample_rate);
         self.reset();
     }
 
@@ -183,6 +191,17 @@ impl Engine {
             Some(slot) => std::mem::replace(slot, table),
             None => table,
         }
+    }
+
+    /// Changes the order of the effects. Real-time safe.
+    pub fn set_fx_order(&mut self, order: FxOrder) {
+        self.rack.set_order(order);
+    }
+
+    /// How long the effects that are on may ring after the notes end. Allocates: for offline use.
+    pub fn tail_seconds(&self) -> f32 {
+        let values: Vec<f32> = self.smoothers.iter().map(LinearSmoother::target).collect();
+        self.rack.tail_seconds(&values)
     }
 
     /// Silences everything and applies pending parameter changes at once.
@@ -201,6 +220,7 @@ impl Engine {
         self.held.clear();
         self.last_note = None;
         self.gain = None;
+        self.rack.reset();
     }
 
     /// Changes a parameter, by its position in `layout()`, in real units. Real-time safe.
@@ -375,13 +395,18 @@ impl Engine {
             voice.render(left, right, &chunk);
             if voice.age() >= newest.0 {
                 newest = (voice.age(), voice.param(gain_param));
+                self.rack.follow(|i| voice.param(i) - self.end[i]);
             }
         }
+        for sample in left.iter_mut().chain(right.iter_mut()) {
+            *sample *= VOICE_GAIN;
+        }
+        self.rack.process(left, right, &self.end, self.tempo);
         // The master module is first in the registry, so its parameters start at 0.
         let db = newest.1;
-        let from = db_to_gain(self.gain.unwrap_or(db)) * VOICE_GAIN;
+        let from = db_to_gain(self.gain.unwrap_or(db));
         self.gain = Some(db);
-        let step = (db_to_gain(db) * VOICE_GAIN - from) / len as f32;
+        let step = (db_to_gain(db) - from) / len as f32;
         for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let gain = from + step * (i + 1) as f32;
             *l *= gain;

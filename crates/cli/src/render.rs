@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use tern_engine::{
-    Engine, EngineConfig, Event, LfoShape, ModTable, Point, Route, TimedEvent, Transport,
+    Engine, EngineConfig, Event, FxOrder, LfoShape, ModTable, Point, Route, TimedEvent, Transport,
     UserTable, layout, patch::lfo_source,
 };
 
@@ -85,6 +85,8 @@ pub struct Settings {
     pub tables: BTreeMap<usize, UserTable>,
     pub routes: Vec<Route>,
     pub lfos: BTreeMap<String, Vec<Point>>,
+    /// Effect names, first to last. Empty means the usual order.
+    pub fx_order: Vec<String>,
     pub notes: Vec<Note>,
     pub seed: u64,
     pub rate: u32,
@@ -110,9 +112,6 @@ pub fn render(settings: &Settings) -> Audio {
     let release = layout()
         .index_of("env1.release")
         .map_or(0.0, |i| f64::from(settings.values[i]));
-    let last = events.last().map_or(0, |e| e.0);
-    let total = (last + at(release + 0.05)).min(at(MAX_SECONDS));
-
     let mut engine = Engine::new(EngineConfig {
         seed: settings.seed,
     });
@@ -120,6 +119,13 @@ pub fn render(settings: &Settings) -> Audio {
         engine.set_param(index, *value);
     }
     engine.prepare(settings.rate as f32);
+    engine.set_fx_order(FxOrder::from_names(&settings.fx_order).0);
+    // Applies the order at once, before anything sounds.
+    engine.reset();
+    // Long enough for the release and then whatever the effects still hold.
+    let tail = release + 0.05 + f64::from(engine.tail_seconds());
+    let last = events.last().map_or(0, |e| e.0);
+    let total = (last + at(tail)).min(at(MAX_SECONDS));
     for (osc, table) in &settings.tables {
         match table.build() {
             Ok(built) => drop(engine.swap_table(*osc, Some(built))),
@@ -177,6 +183,7 @@ mod tests {
             tables: BTreeMap::new(),
             routes: Vec::new(),
             lfos: BTreeMap::new(),
+            fx_order: Vec::new(),
             notes: parse_notes(notes).unwrap(),
             seed: 3,
             rate: 48_000,

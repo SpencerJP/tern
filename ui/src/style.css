@@ -253,3 +253,60 @@ footer {
 .picker strong {
   width: 64px;
 }
+
+.rack {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+
+.rack ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+}
+
+.rack li {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.rack li button {
+  margin: 0;
+  padding: 2px 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rack li button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.rack .name {
+  width: 100px;
+  text-align: left;
+}
+
+.rack .power {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.rack .power[aria-pressed="true"] {
+  background: var(--signal);
+}
+
+.rack section {
+  flex: 1;
+}
+
+.rack h2 {
+  width: 100%;
+}

@@ -1,0 +1,7 @@
+fx.compressor.on = Off|On
+fx.compressor.mix
+fx.compressor.threshold
+fx.compressor.ratio
+fx.compressor.attack
+fx.compressor.release
+fx.compressor.makeup

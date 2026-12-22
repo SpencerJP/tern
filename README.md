@@ -2,10 +2,10 @@
 
 A wavetable synth VST3 for Ableton Live: a Rust engine with a TypeScript UI. "Tern" is a codename.
 
-**State: milestone 4.** Three wavetable oscillators, a sub oscillator, noise, two filters, four
-envelopes, eight LFOs, four macros, a modulation matrix and 32 voices, playable in Live, in a
-browser without Live, and renderable from the command line. Effects come later; see
-[PLAN.md](PLAN.md).
+**State: milestone 5.** Three wavetable oscillators, a sub oscillator, noise, two filters, four
+envelopes, eight LFOs, four macros, a modulation matrix, ten effects and 32 voices, playable in Live, in a
+browser without Live, and renderable from the command line. [PLAN.md](PLAN.md) has what comes
+next.
 [docs/m0-findings.md](docs/m0-findings.md) records what was tested in Live for milestone 0.
 
 ## Oscillators
@@ -73,6 +73,26 @@ cargo run -q -- lfo lfo1 "0,0;0.5,1;1,0"
 point is `x,y` from 0 to 1, with an optional curve from -1 to 1 towards the next point. Routes and
 shapes are saved inside the Live set or patch, but Live does not mark the set as changed by them
 alone, so save it yourself. There is no pitch bend yet.
+
+## Effects
+
+The **FX** page lists the effects in the order they run: hyper, distortion, flanger, phaser,
+chorus, delay, compressor, reverb, EQ and filter. All are off in a new patch. The dot switches one
+on, the arrows move it, and its name shows its controls. Each has **Mix**, and every control can
+be automated and modulated; an envelope or velocity follows the newest note. The delay follows the
+song's tempo when **Sync** is on. Distortion runs at 2x the sample rate by default, or 4x.
+
+```powershell
+cargo run -q -- set fx.reverb.on=1 fx.reverb.decay=4
+```
+
+```powershell
+cargo run -q -- fx order reverb distortion
+```
+
+`cargo run -q -- fx` shows the order. `render` takes `--fx-order reverb,distortion`, and patches
+keep it as `"fx_order"`. The order is saved inside the Live set, but as with routes, Live does not
+mark the set as changed by it alone.
 
 ## First-time setup
 
@@ -276,6 +296,11 @@ A module is one file in `crates/engine/src/modules` plus one line in `registry.r
 plugin's parameters and the UI all follow from it. Parameter IDs are permanent: after adding one,
 add the line the failing `param_ids` test prints to `tests/golden/param_ids/`. For a whole new
 module, `$env:TERN_RECORD_IDS=1; cargo test -p tern-engine` writes its file.
+
+An effect is a file in `crates/engine/src/modules/fx` plus its line in that folder's `mod.rs`.
+Copy a small one such as `compressor.rs`. Put a test of what makes it distinctive in the same
+file; the shared tests (stability, silence, reset) cover it without being edited. Shared DSP
+parts such as delay lines live in `crates/dsp`.
 
 ## Where Tern puts files
 

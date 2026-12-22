@@ -88,6 +88,9 @@ pub enum Command {
         lfo: String,
         points: Option<Vec<[f32; 3]>>,
     },
+    /// The effects from first to last. Any left out go at the end.
+    #[serde(rename = "fx.order")]
+    SetFxOrder { order: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -103,14 +106,17 @@ pub enum ServerMessage {
         patch: String,
         routes: Vec<RouteInfo>,
         lfos: Vec<LfoInfo>,
+        /// Every effect's name, in the order they run.
+        fx_order: Vec<String>,
         /// Every modulation source's name.
         sources: Vec<String>,
     },
-    /// Sent to every client whenever the matrix or a drawn shape changes.
+    /// Sent to every client whenever the matrix, a drawn shape or the effect order changes.
     #[serde(rename = "modulation")]
     Modulation {
         routes: Vec<RouteInfo>,
         lfos: Vec<LfoInfo>,
+        fx_order: Vec<String>,
     },
     #[serde(rename = "value")]
     Value { seq: u32, id: String, value: f32 },

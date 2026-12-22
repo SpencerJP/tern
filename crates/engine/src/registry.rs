@@ -1,11 +1,12 @@
 //! Every sound module, described once. Parameters, the UI, automation, patches and the CLI are
 //! all generated from these descriptions.
 //!
-//! Adding a module: its own file in `modules/`, then one line in `MODULES`.
+//! Adding a module: its own file in `modules/`, then one line in `MODULES`. An effect instead
+//! takes one line in `modules/fx/mod.rs`.
 
 use crate::{
-    module::{ModSource, Oscillator, VoiceFilter},
-    modules,
+    module::{Effect, ModSource, Oscillator, VoiceFilter},
+    modules::{self, fx::EFFECTS},
     params::ParamDesc,
 };
 
@@ -16,9 +17,10 @@ pub enum ModuleKind {
     Osc,
     ModSource,
     Filter,
+    Effect,
 }
 
-/// How to build one instance of the module. Effects will get their own kind.
+/// How to build one instance of the module.
 #[derive(Debug, Clone, Copy)]
 pub enum Factory {
     None,
@@ -27,6 +29,8 @@ pub enum Factory {
     Filter(fn() -> Box<dyn VoiceFilter>),
     /// Its first parameter is itself a modulation source.
     Control,
+    /// The number is its place in a new patch's effect order, lowest first.
+    Effect(fn() -> Box<dyn Effect>, u8),
 }
 
 #[derive(Debug)]
@@ -45,6 +49,11 @@ pub struct ModuleDesc {
     pub factory: Factory,
 }
 
+/// Every module: the synth's own, then the effects.
+pub fn all() -> impl Iterator<Item = &'static ModuleDesc> {
+    MODULES.iter().chain(EFFECTS).copied()
+}
+
 /// Order matters: it is the order of the parameter list.
 pub static MODULES: &[&ModuleDesc] = &[
     &modules::master::DESC,
@@ -58,5 +67,5 @@ pub static MODULES: &[&ModuleDesc] = &[
 ];
 
 pub fn module(id: &str) -> Option<&'static ModuleDesc> {
-    MODULES.iter().find(|m| m.id == id).copied()
+    all().find(|m| m.id == id)
 }

@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use tern_engine::{Route, UserTable, modulation, patch::table_slot};
+use tern_engine::{FxOrder, Route, UserTable, modulation, patch::table_slot};
 use tern_protocol::{Command, InstanceInfo, LfoInfo, ParamInfo, Request, RouteInfo, ServerMessage};
 use tungstenite::{
     Message, WebSocket,
@@ -276,7 +276,12 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
         if version() != known_version {
             known_version = version();
             let (routes, lfos) = modulation_of(shared);
-            if send(socket, &ServerMessage::Modulation { routes, lfos }).is_err() {
+            let message = ServerMessage::Modulation {
+                routes,
+                lfos,
+                fx_order: fx_order_of(shared),
+            };
+            if send(socket, &message).is_err() {
                 return;
             }
         }
@@ -324,6 +329,13 @@ fn modulation_of(shared: &Shared) -> (Vec<RouteInfo>, Vec<LfoInfo>) {
     )
 }
 
+/// Every effect in the order it runs.
+fn fx_order_of(shared: &Shared) -> Vec<String> {
+    let moved = shared.target.extras().map(Extras::fx_order);
+    let (order, _) = FxOrder::from_names(&moved.unwrap_or_default());
+    order.names().into_iter().map(str::to_owned).collect()
+}
+
 fn extras_of(shared: &Shared) -> Result<&Extras, String> {
     let missing = || "this instance has no wavetables or modulation".to_owned();
     shared.target.extras().ok_or_else(missing)
@@ -342,6 +354,7 @@ fn handle(shared: &Shared, request: Request) -> ServerMessage {
                 patch: target.patch_name(),
                 routes,
                 lfos,
+                fx_order: fx_order_of(shared),
                 sources: modulation::sources().to_vec(),
             })
         }
@@ -359,6 +372,9 @@ fn handle(shared: &Shared, request: Request) -> ServerMessage {
         }
         Command::SetLfo { lfo, points } => extras_of(shared)
             .and_then(|extras| extras.set_lfo(&lfo, points))
+            .map(|_| ServerMessage::Ok { seq, note: None }),
+        Command::SetFxOrder { order } => extras_of(shared)
+            .and_then(|extras| extras.set_fx_order(order))
             .map(|_| ServerMessage::Ok { seq, note: None }),
         Command::Rename { name } if name.chars().count() > MAX_NAME => {
             Err(format!("a patch name has at most {MAX_NAME} characters"))

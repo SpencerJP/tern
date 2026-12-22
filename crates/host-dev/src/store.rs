@@ -83,6 +83,7 @@ impl Store {
         }
         patch.set_routes(&self.extras.routes());
         patch.set_lfos(&self.extras.lfos());
+        patch.set_fx_order(&self.extras.fx_order());
         patch.to_json()
     }
 
@@ -102,7 +103,11 @@ impl Store {
         let (lfos, more) = patch.lfos();
         warnings.extend(more);
         let tables = found.into_iter().collect();
-        warnings.extend(self.extras.replace(tables, routes, lfos));
+        let (order, more) = patch.fx_order();
+        warnings.extend(more);
+        warnings.extend(self.extras.replace(tables, routes, lfos, order));
+        // The patch and the extras warn about the same things.
+        warnings.dedup();
         Ok(warnings)
     }
 }

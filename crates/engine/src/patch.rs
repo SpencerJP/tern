@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::{
     modulation::{self, Point, Route},
     params::{Param, Range, layout},
+    rack::FxOrder,
     user_table::UserTable,
 };
 
@@ -34,6 +35,9 @@ const TABLES: &str = "wavetables";
 /// The keys of the modulation matrix and the drawn LFO shapes in a patch.
 const MODS: &str = "mod";
 const LFOS: &str = "lfos";
+
+/// The key of the effects' order in a patch: their names, first to last.
+const FX_ORDER: &str = "fx_order";
 
 #[derive(Serialize, Deserialize)]
 struct Drawn {
@@ -184,6 +188,27 @@ impl Patch {
         match serde_json::to_value(routes) {
             Ok(value) if !routes.is_empty() => self.rest.insert(MODS.to_owned(), value),
             _ => self.rest.remove(MODS),
+        };
+    }
+
+    /// The effects' names in the order they run, or nothing for the usual order.
+    pub fn fx_order(&self) -> (Vec<String>, Vec<String>) {
+        let Some(value) = self.rest.get(FX_ORDER) else {
+            return Default::default();
+        };
+        match serde_json::from_value::<Vec<String>>(value.clone()) {
+            Ok(names) => {
+                let (_, warnings) = FxOrder::from_names(&names);
+                (names, warnings)
+            }
+            Err(e) => (Vec::new(), vec![format!("effect order ignored: {e}")]),
+        }
+    }
+
+    pub fn set_fx_order(&mut self, names: &[String]) {
+        match serde_json::to_value(names) {
+            Ok(value) if !names.is_empty() => self.rest.insert(FX_ORDER.to_owned(), value),
+            _ => self.rest.remove(FX_ORDER),
         };
     }
 

@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use crate::registry::{MODULES, ModuleDesc};
+use crate::registry::{self, ModuleDesc};
 
 /// How a knob's travel maps to values.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -166,7 +166,7 @@ pub struct Layout {
 impl Layout {
     fn build() -> Self {
         let (mut params, mut slots) = (Vec::new(), Vec::new());
-        for &module in MODULES {
+        for module in registry::all() {
             for number in 1..=module.slots {
                 let (prefix, title) = if module.numbered {
                     (

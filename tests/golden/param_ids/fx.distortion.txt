@@ -1,0 +1,7 @@
+fx.distortion.on = Off|On
+fx.distortion.mix
+fx.distortion.type = Soft|Hard|Fold|Tube
+fx.distortion.drive
+fx.distortion.tone
+fx.distortion.output
+fx.distortion.oversample = Off|2x|4x

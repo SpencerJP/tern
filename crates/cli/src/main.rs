@@ -16,7 +16,7 @@ use std::{
 
 use tern_control::{Client, InstanceFile, choose, list_instances, worktree_root};
 use tern_engine::{
-    Patch, UserTable, layout,
+    FxOrder, Patch, UserTable, layout,
     modules::osc::TYPES,
     patch::{parse_value, table_slot},
 };
@@ -28,7 +28,7 @@ tern render --notes <n> -o <file.wav>    render offline
     <n> is NOTE:START:LENGTH[:VELOCITY],... in seconds, such as C3:0:1,E3:0.5:1
     --patch <file.json>  --set <id>=<value>  --seed <n>  --rate <hz>  --block <samples>
     --wavetable osc1=<file.wav>   (then --set osc1.type=imported)
-    --mod <source>:<id>:<percent>   --lfo lfo1=<points>
+    --mod <source>:<id>:<percent>   --lfo lfo1=<points>   --fx-order <name>,<name>...
 tern analyze <file.wav>       pitch, loudness, brightness, envelope, width, clicks
 
 play without a DAW:
@@ -45,6 +45,8 @@ tern mod ls                   the modulation routes
 tern mod add <source> <id> <percent>    [--bipolar] [--via <source>]
 tern mod rm <number>|all
 tern lfo <lfo1..> <points|none>    draw a shape: x,y[,curve];... with x and y 0 to 1
+tern fx                         the effects, in the order they run
+tern fx order <name>...         move these to the front, such as reverb delay
 
 options: -i <instance>   needed when several are running
          --json          structured output (ls, describe, analyze)";
@@ -84,6 +86,7 @@ struct Options {
     tables: Vec<String>,
     mods: Vec<String>,
     lfos: Vec<String>,
+    fx_order: Option<String>,
     via: Option<String>,
     bipolar: bool,
     seed: Option<String>,
@@ -128,6 +131,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             "--wavetable" => options.tables.push(value()?),
             "--mod" => options.mods.push(value()?),
             "--lfo" => options.lfos.push(value()?),
+            "--fx-order" => options.fx_order = Some(value()?),
             "--via" => options.via = Some(value()?),
             "--bipolar" => options.bipolar = true,
             "--seed" => options.seed = Some(value()?),
@@ -162,6 +166,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             here(),
         ),
         "name" => name(connect(wanted)?, operands),
+        "fx" => modulate::effects(operands, wanted),
         "wavetable" if operands.len() == 2 => wavetable(&operands[0], &operands[1], wanted),
         "mod" if !operands.is_empty() => {
             modulate::matrix(operands, options.bipolar, options.via, wanted)
@@ -263,11 +268,21 @@ fn render_file(options: &Options) -> Result<(), Failure> {
         let points = modulate::parse_points(points).map_err(Failure::Usage)?;
         lfos.insert(name.to_owned(), points);
     }
+    let (mut fx_order, warnings) = patch.fx_order();
+    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    if let Some(list) = &options.fx_order {
+        fx_order = list.split(',').map(|n| n.trim().to_owned()).collect();
+        let (_, warnings) = FxOrder::from_names(&fx_order);
+        if !warnings.is_empty() {
+            return Err(Failure::Usage(warnings.join("; ")));
+        }
+    }
     let settings = render::Settings {
         values,
         tables,
         routes,
         lfos,
+        fx_order,
         notes: render::parse_notes(notes).map_err(Failure::Usage)?,
         seed: number("--seed", &options.seed, 0)?,
         rate,

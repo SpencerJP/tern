@@ -32,12 +32,16 @@ via: string | null, };
 
 export type LfoInfo = { lfo: string, points: Array<[number, number, number]>, };
 
-export type Command = { "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, };
+export type Command = { "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, } | { "type": "fx.order", order: Array<string>, };
 
-export type Request = { seq: number, } & ({ "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, });
+export type Request = { seq: number, } & ({ "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, } | { "type": "fx.order", order: Array<string>, });
 
 export type ServerMessage = { "type": "described", seq: number, instance: InstanceInfo, params: Array<ParamInfo>, patch: string, routes: Array<RouteInfo>, lfos: Array<LfoInfo>, 
 /**
+ * Every effect's name, in the order they run.
+ */
+fx_order: Array<string>, 
+/**
  * Every modulation source's name.
  */
-sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, } | { "type": "value", seq: number, id: string, value: number, } | { "type": "ok", seq: number, note: string | null, } | { "type": "error", seq: number, message: string, } | { "type": "changed", id: string, value: number, } | { "type": "patch", name: string, };
+sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, fx_order: Array<string>, } | { "type": "value", seq: number, id: string, value: number, } | { "type": "ok", seq: number, note: string | null, } | { "type": "error", seq: number, message: string, } | { "type": "changed", id: string, value: number, } | { "type": "patch", name: string, };

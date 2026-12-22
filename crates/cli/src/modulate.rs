@@ -131,6 +131,32 @@ pub fn matrix(
     Ok(())
 }
 
+/// `fx` shows the effects in order; `fx order reverb delay` moves those to the front.
+pub fn effects(operands: &[String], wanted: Option<String>) -> Result<(), Failure> {
+    let usage = || Failure::Usage("expected `fx` or `fx order <name>...`".into());
+    let order = match operands {
+        [] => None,
+        [first, rest @ ..] if first == "order" && !rest.is_empty() => Some(rest.to_vec()),
+        _ => return Err(usage()),
+    };
+    let mut client = connect(wanted)?;
+    if let Some(order) = order {
+        client.request(Command::SetFxOrder { order })?;
+    }
+    let ServerMessage::Described {
+        fx_order, params, ..
+    } = client.request(Command::Describe)?
+    else {
+        return Err(Failure::Failed("unexpected reply".into()));
+    };
+    for (i, name) in fx_order.iter().enumerate() {
+        let id = format!("fx.{name}.on");
+        let on = params.iter().any(|p| p.id == id && p.value >= 0.5);
+        println!("{} {name} {}", i + 1, if on { "on" } else { "off" });
+    }
+    Ok(())
+}
+
 pub fn lfo(name: &str, points: &str, wanted: Option<String>) -> Result<(), Failure> {
     let points = (points != "none")
         .then(|| parse_points(points))

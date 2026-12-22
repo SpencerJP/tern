@@ -1,0 +1,7 @@
+fx.reverb.on = Off|On
+fx.reverb.mix
+fx.reverb.size
+fx.reverb.decay
+fx.reverb.damping
+fx.reverb.predelay
+fx.reverb.width

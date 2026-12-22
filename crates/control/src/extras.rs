@@ -1,5 +1,5 @@
 //! The parts of one synth's sound that are not parameters: imported wavetables, the modulation
-//! matrix and drawn LFO shapes. They are built before they are sent, and the ones they replace
+//! matrix, drawn LFO shapes and the order of the effects. They are built before they are sent, and the ones they replace
 //! come back to be freed, so the audio thread neither allocates nor frees.
 
 use std::{
@@ -12,7 +12,7 @@ use std::{
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use tern_engine::{
-    Engine, LfoShape, ModTable, Point, Route, Table, UserTable,
+    Engine, FxOrder, LfoShape, ModTable, Point, Route, Table, UserTable,
     patch::{lfo_source, table_slot},
 };
 
@@ -25,6 +25,7 @@ enum Change {
     Table(usize, Option<Box<Table>>),
     Mods(Box<ModTable>),
     Shape(usize, Option<Box<LfoShape>>),
+    Order(FxOrder),
 }
 
 /// What the audio thread no longer needs. Only ever dropped, away from that thread.
@@ -40,6 +41,8 @@ struct State {
     tables: BTreeMap<usize, UserTable>,
     routes: Vec<Route>,
     lfos: Lfos,
+    /// Empty means the usual order.
+    fx_order: Vec<String>,
     changes: Producer<Change>,
     used: Consumer<Used>,
 }
@@ -64,6 +67,7 @@ pub fn extras() -> (Extras, ExtrasReceiver) {
         tables: BTreeMap::new(),
         routes: Vec::new(),
         lfos: Lfos::new(),
+        fx_order: Vec::new(),
         changes,
         used,
     };
@@ -102,6 +106,18 @@ impl State {
         let (table, warnings) = ModTable::build(&routes);
         self.send(Change::Mods(table))?;
         self.routes = routes;
+        Ok(warnings)
+    }
+
+    fn send_order(&mut self, names: Vec<String>) -> Result<Vec<String>, String> {
+        let (order, warnings) = FxOrder::from_names(&names);
+        self.send(Change::Order(order))?;
+        // The usual order is not worth saving.
+        self.fx_order = if order == FxOrder::default() {
+            Vec::new()
+        } else {
+            order.names().into_iter().map(str::to_owned).collect()
+        };
         Ok(warnings)
     }
 
@@ -165,16 +181,34 @@ impl Extras {
         Ok(())
     }
 
+    /// The effects that have been moved, first to last, or nothing for the usual order.
+    pub fn fx_order(&self) -> Vec<String> {
+        self.state().fx_order.clone()
+    }
+
+    /// Effects left out go at the end. Nothing changes if a name is unknown or repeated.
+    pub fn set_fx_order(&self, names: Vec<String>) -> Result<(), String> {
+        let (_, warnings) = FxOrder::from_names(&names);
+        if !warnings.is_empty() {
+            return Err(warnings.join("; "));
+        }
+        self.state().send_order(names)?;
+        self.changed();
+        Ok(())
+    }
+
     /// Takes exactly these, as when a patch is opened. Returns a warning for each failure.
     pub fn replace(
         &self,
         mut tables: BTreeMap<usize, UserTable>,
         routes: Vec<Route>,
         lfos: Lfos,
+        fx_order: Vec<String>,
     ) -> Vec<String> {
         let mut warnings = self.replace_tables(&mut tables);
         warnings.extend(self.replace_routes(routes));
         warnings.extend(self.replace_lfos(lfos));
+        warnings.extend(self.replace_order(fx_order));
         warnings
     }
 
@@ -219,6 +253,16 @@ impl Extras {
         warnings
     }
 
+    fn replace_order(&self, names: Vec<String>) -> Vec<String> {
+        let mut state = self.state();
+        let before = state.fx_order.clone();
+        let warnings = state.send_order(names).unwrap_or_else(|e| vec![e]);
+        if state.fx_order != before {
+            self.changed();
+        }
+        warnings
+    }
+
     /// Sends everything again, for an audio side that may have missed some.
     pub fn resend(&self) {
         let mut state = self.state();
@@ -231,21 +275,24 @@ impl Extras {
         for (name, points) in state.lfos.clone() {
             let _ = state.send_lfo(&name, Some(points));
         }
+        let order = state.fx_order.clone();
+        let _ = state.send_order(order);
     }
 
-    /// The tables, routes and shapes, each as text for storing in a Live set.
-    pub fn to_json(&self) -> [String; 3] {
+    /// The tables, routes, shapes and effect order, each as text for storing in a Live set.
+    pub fn to_json(&self) -> [String; 4] {
         let state = self.state();
         [
             serde_json::to_string(&state.tables),
             serde_json::to_string(&state.routes),
             serde_json::to_string(&state.lfos),
+            serde_json::to_string(&state.fx_order),
         ]
         .map(Result::unwrap_or_default)
     }
 
     /// The reverse of `to_json`. Anything missing or unreadable means none.
-    pub fn restore(&self, [tables, routes, lfos]: [&str; 3]) -> Vec<String> {
+    pub fn restore(&self, [tables, routes, lfos, fx_order]: [&str; 4]) -> Vec<String> {
         let tables: BTreeMap<String, UserTable> =
             serde_json::from_str(tables).unwrap_or_else(|_| BTreeMap::new());
         // Saved by slot number; older sets used the same form.
@@ -260,6 +307,7 @@ impl Extras {
             tables,
             serde_json::from_str(routes).unwrap_or_default(),
             serde_json::from_str(lfos).unwrap_or_default(),
+            serde_json::from_str(fx_order).unwrap_or_default(),
         )
     }
 }
@@ -276,6 +324,10 @@ impl ExtrasReceiver {
                 Change::Table(osc, table) => engine.swap_table(osc, table).map(Used::Table),
                 Change::Mods(mods) => Some(Used::Mods(engine.swap_mods(mods))),
                 Change::Shape(source, shape) => engine.swap_shape(source, shape).map(Used::Shape),
+                Change::Order(order) => {
+                    engine.set_fx_order(order);
+                    None
+                }
             };
             if let Some(old) = old {
                 // Cannot fail: there was room, and only this thread adds.
@@ -309,13 +361,16 @@ mod tests {
         saved.set_routes(vec![route("lfo1")]).unwrap();
         let shape = vec![[0.0, 0.0, 0.0], [1.0, 1.0, 0.5]];
         saved.set_lfo("lfo1", Some(shape)).unwrap();
+        saved.set_fx_order(vec!["reverb".into()]).unwrap();
+        assert_eq!(saved.fx_order()[0], "reverb");
         let text = saved.to_json();
 
         let (again, _audio) = extras();
-        let [a, b, c] = &text;
-        assert!(again.restore([a, b, c]).is_empty());
+        let [a, b, c, d] = &text;
+        assert!(again.restore([a, b, c, d]).is_empty());
         assert_eq!(again.to_json(), text);
-        assert!(again.restore(["", "", ""]).is_empty());
+        assert!(again.restore(["", "", "", ""]).is_empty());
+        assert!(again.fx_order().is_empty());
         assert!(again.tables().is_empty() && again.routes().is_empty() && again.lfos().is_empty());
     }
 
@@ -327,6 +382,7 @@ mod tests {
         assert!(extras.set_routes(vec![route("env9")]).is_err());
         assert!(extras.set_lfo("lfo9", None).is_err());
         assert!(extras.set_lfo("lfo1", Some(vec![[0.0, 0.0, 0.0]])).is_err());
+        assert!(extras.set_fx_order(vec!["bitcrush".into()]).is_err());
         assert_eq!(extras.routes(), vec![route("env2")]);
         assert_eq!(extras.version(), before);
     }

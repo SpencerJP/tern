@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { Control } from "./Knob";
 import { Matrix } from "./Matrix";
+import { Rack } from "./Rack";
 import { type Param, plugin, rename, setNaming, store, tellWindow } from "./connection";
 
 /** Each tab shows the module slots whose names start with one of these. */
@@ -10,10 +11,11 @@ const TABS = [
   { name: "Env", slots: ["env"] },
   { name: "LFO", slots: ["lfo"] },
   { name: "Matrix", slots: ["macro"] },
+  { name: "FX", slots: [] },
 ];
 
 export function App() {
-  const { connected, params, patch, error, routes, sources } = useSyncExternalStore(
+  const { connected, params, patch, error, routes, sources, fxOrder } = useSyncExternalStore(
     store.subscribe,
     store.get,
   );
@@ -25,7 +27,8 @@ export function App() {
   const panels = new Map<string, Param[]>();
   for (const param of params.values()) {
     const slot = param.id.split(".")[0] ?? "";
-    if (slot === "test") continue;
+    // The rack lays out the effects itself.
+    if (slot === "test" || slot === "fx") continue;
     panels.set(slot, [...(panels.get(slot) ?? []), param]);
   }
 
@@ -67,6 +70,7 @@ export function App() {
             </section>
           );
         })}
+        {tab === "FX" && <Rack order={fxOrder} params={params} />}
         {tab === "Matrix" && (
           <Matrix routes={routes} sources={sources} params={[...params.values()]} />
         )}

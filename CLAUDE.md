@@ -36,12 +36,14 @@ README.md lists the commands.
 - **Several instances:** no global mutable state. Live loads many copies in one process.
 
 ### Recipe: add an effect
-1. `cargo xtask new-module effect bitcrush`
+1. Copy `modules/fx/compressor.rs` to `bitcrush.rs` and add its line in `modules/fx/mod.rs`
+   (`cargo xtask new-module` does not exist yet).
 2. Describe its parameters. Choose permanent IDs carefully.
 3. Implement `prepare`, `reset` and `process`.
 4. Add a test for what makes it distinctive. Shared tests run automatically.
-5. `cargo xtask test`, then try it: `tern render --patch tests/patches/saw.json --set fx.bitcrush.on=1 --notes "C3:0:1" -o out.wav`
-6. Commit the new `param_ids/bitcrush.txt`. Existing files must not change.
+5. `$env:TERN_RECORD_IDS=1; cargo test -p tern-engine` to write its ID list, then
+   `cargo xtask test`, then try it: `tern render --patch tests/patches/saw.json --set fx.bitcrush.on=1 --notes "C3:0:1" -o out.wav`
+6. Commit the new `param_ids/fx.bitcrush.txt`. Existing files must not change.
 
 ### Stop and ask the user when
 - An M0 decision gate fails.

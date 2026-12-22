@@ -1,13 +1,19 @@
 //! Pure DSP maths. No I/O, no allocation in processing code.
 
+mod delay;
 mod denormals;
+mod eq;
 mod fft;
 mod filter;
+mod halfband;
 mod random;
 mod wavetable;
+pub use delay::DelayLine;
 pub use denormals::FlushToZero;
+pub use eq::{EqBand, EqCoefficients, EqKind};
 pub use fft::fft;
 pub use filter::{Filter, FilterKind, FilterSettings, soft_clip};
+pub use halfband::HalfBand;
 pub use random::Random;
 pub use wavetable::{FRAME, Harmonics, MAX_FRAMES, Reader, Wavetable};
 

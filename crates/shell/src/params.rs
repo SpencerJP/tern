@@ -18,6 +18,7 @@ const NAME_KEY: &str = "patch_name";
 const TABLES_KEY: &str = "wavetables";
 const MODS_KEY: &str = "mod";
 const LFOS_KEY: &str = "lfos";
+const FX_ORDER_KEY: &str = "fx_order";
 
 /// Stepped values are integers to the host, so Live shows names and whole steps.
 pub enum HostParam {
@@ -208,12 +209,13 @@ unsafe impl Params for ShellParams {
     }
 
     fn serialize_fields(&self) -> BTreeMap<String, String> {
-        let [tables, mods, lfos] = self.extras.to_json();
+        let [tables, mods, lfos, fx_order] = self.extras.to_json();
         BTreeMap::from([
             (NAME_KEY.to_owned(), self.patch_name()),
             (TABLES_KEY.to_owned(), tables),
             (MODS_KEY.to_owned(), mods),
             (LFOS_KEY.to_owned(), lfos),
+            (FX_ORDER_KEY.to_owned(), fx_order),
         ])
     }
 
@@ -225,7 +227,11 @@ unsafe impl Params for ShellParams {
         self.rename(name);
         let saved = |key| serialized.get(key).map_or("", String::as_str);
         // The plugin has nowhere to show a warning; anything damaged just stays unloaded.
-        self.extras
-            .restore([saved(TABLES_KEY), saved(MODS_KEY), saved(LFOS_KEY)]);
+        self.extras.restore([
+            saved(TABLES_KEY),
+            saved(MODS_KEY),
+            saved(LFOS_KEY),
+            saved(FX_ORDER_KEY),
+        ]);
     }
 }
