@@ -1,7 +1,8 @@
 //! Running instances announce themselves in `~/.tern/instances`.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write as _},
     net::{SocketAddr, TcpStream},
     path::PathBuf,
     time::Duration,
@@ -30,9 +31,21 @@ impl InstanceFile {
         Ok(dir()?.join(format!("{}.json", self.info.id)))
     }
 
-    pub(crate) fn write(&self) -> io::Result<()> {
+    /// Writes a new file, changing the ID until it is one nobody else has. Creating the file is
+    /// the claim, because Tern and Tern Dev are separate DLLs that share a process but no memory.
+    pub(crate) fn claim(&mut self) -> io::Result<()> {
         fs::create_dir_all(dir()?)?;
-        fs::write(self.path()?, serde_json::to_vec_pretty(self)?)
+        let wanted = self.info.id.clone();
+        for attempt in 2.. {
+            match fs::File::create_new(self.path()?) {
+                Ok(mut file) => return file.write_all(&serde_json::to_vec_pretty(self)?),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    self.info.id = format!("{wanted}-{attempt}");
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        unreachable!("the loop only ends by returning")
     }
 
     pub(crate) fn remove(&self) {

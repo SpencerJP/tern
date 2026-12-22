@@ -46,12 +46,13 @@ impl Server {
     pub fn start(info: InstanceInfo, target: Arc<dyn Target>) -> io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         listener.set_nonblocking(true)?;
-        let file = InstanceFile {
+        let mut file = InstanceFile {
             port: listener.local_addr()?.port(),
             pid: std::process::id(),
             token: random_token()?,
             info,
         };
+        file.claim()?;
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Shared {
             token: file.token.clone(),
@@ -62,13 +63,11 @@ impl Server {
         let thread = thread::Builder::new()
             .name(ACCEPT_THREAD.into())
             .spawn(move || accept_loop(listener, shared))?;
-        let server = Self {
+        Ok(Self {
             file,
             stop,
             thread: Some(thread),
-        };
-        server.file.write()?;
-        Ok(server)
+        })
     }
 
     pub fn instance(&self) -> &InstanceFile {
@@ -388,6 +387,18 @@ mod tests {
         assert!(origin_is_local("http://tern.localhost"));
         assert!(!origin_is_local("https://example.com"));
         assert!(!origin_is_local("http://localhost.example.com"));
+    }
+
+    /// Tern and Tern Dev are separate DLLs in one host process, so neither can count the other's
+    /// instances. Both must still be listed, and closing one must not hide the other.
+    #[test]
+    fn two_servers_never_share_an_instance_file() {
+        let first = start("same");
+        let second = start("same");
+        assert_ne!(first.instance().info.id, second.instance().info.id);
+        let port = second.instance().port;
+        drop(first);
+        assert!(crate::list_instances().iter().any(|i| i.port == port));
     }
 
     #[test]

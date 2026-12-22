@@ -8,10 +8,10 @@ Tested with `cargo xtask test` (a minimal VST3 host, `crates/test-host`), Rust 1
 
 | # | Question | In the test host | In Live 12 |
 |---|---|---|---|
-| 1 | VST3 loads, plays, saves and restores state | Pass. Sound starts on the exact sample of the note; reports 0 latency | Loads and plays. Save and restore to do |
-| 2 | Web view attaches, resizes, survives 20 open/close cycles | Pass, while automation and CLI edits were running | Window shows the page. Resize and reopen to do |
-| 3 | Typing in a text field, and Space for transport | Partly: Space goes to the host only when no text field has focus | To do |
-| 4 | Page reaches the instance's WebSocket | Pass | To do |
+| 1 | VST3 loads, plays, saves and restores state | Pass. Sound starts on the exact sample of the note; reports 0 latency | Pass (user): loads, plays, gain survives save and reopen, drawn automation moves the knob |
+| 2 | Web view attaches, resizes, survives 20 open/close cycles | Pass, while automation and CLI edits were running | Resize passes (user). Repeated open/close to do |
+| 3 | Typing in a text field, and Space for transport | Partly: Space goes to the host only when no text field has focus | Typing works; Space to do. The patch name is a placeholder and is not saved |
+| 4 | Page reaches the instance's WebSocket | Pass | Pass (user): shows "Connected" |
 | 5 | CLI change notifies the host with the window closed | Yes after the window has been opened once; no before that | To do |
 | 6 | Vite HMR inside the plugin window | Pass (`--hmr`, see README) | Pass (user, 2026-12-22) |
 | 7 | Runtime-built parameter list with hundreds of entries | Pass with 601 | To do |
