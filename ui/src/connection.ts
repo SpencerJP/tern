@@ -203,6 +203,11 @@ export function savePreset(name: string) {
   send({ type: "preset.list" });
 }
 
+export function deletePreset(name: string) {
+  send({ type: "preset.delete", name });
+  send({ type: "preset.list" });
+}
+
 export const listPresets = () => send({ type: "preset.list" });
 
 export function viewTable(osc: string) {

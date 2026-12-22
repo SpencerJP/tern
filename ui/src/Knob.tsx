@@ -6,6 +6,15 @@ import { changeRoute, colour, removeRoute } from "./routes";
 type Props = { param: Param; label: string };
 
 const SWEEP = 270;
+/** A wheel still scrolling the page is not turning whichever knob slides under it. */
+const AFTER_SCROLL = 300;
+/** Notches closer together than this are one edit. */
+const WHEEL_PAUSE = 400;
+/** Rings and amounts shown on one knob. The rest are on the Matrix page. */
+const SHOWN = 3;
+
+let scrolled = 0;
+window.addEventListener("scroll", () => (scrolled = performance.now()), true);
 const PIXELS_FOR_FULL_RANGE = 200;
 
 function arc(from: number, to: number, radius = 30) {
@@ -27,7 +36,7 @@ export function Control(props: Props) {
  */
 function Choices({ param, label }: Props) {
   return (
-    <div className="choices" role="radiogroup" aria-label={param.name}>
+    <div className={param.choices.length > 5 ? "choices long" : "choices"} role="radiogroup" aria-label={param.name}>
       <strong>{label}</strong>
       {param.choices.map((choice, i) => (
         <button
@@ -36,7 +45,11 @@ function Choices({ param, label }: Props) {
           role="radio"
           aria-checked={param.value === i}
           // A whole gesture, so Live records it as one automation edit.
-          onClick={() => editOnce(param.id, i)}
+          onClick={() => {
+            editOnce(param.id, i);
+            const type = param.id.replace(/wt\.table$/, "type");
+            if (type !== param.id && store.get().params.get(type)?.value === 0) editOnce(type, 1);
+          }}
         >
           {choice}
         </button>
@@ -65,10 +78,21 @@ function Knob({ param, label }: Props) {
   };
 
   const element = useRef<HTMLDivElement>(null);
+  const turning = useRef<number | undefined>(undefined);
+  const settle = () => {
+    if (turning.current === undefined) return;
+    clearTimeout(turning.current);
+    turning.current = undefined;
+    endEdit(param.id);
+  };
   // React's own wheel events cannot stop the page scrolling.
   const wheel = useRef((_: WheelEvent) => {});
   wheel.current = (e: WheelEvent) => {
+    if (performance.now() - scrolled < AFTER_SCROLL) return;
     e.preventDefault();
+    if (turning.current === undefined) beginEdit(param.id);
+    clearTimeout(turning.current);
+    turning.current = window.setTimeout(settle, WHEEL_PAUSE);
     const up = e.deltaY < 0 ? 1 : -1;
     const next = param.step
       ? clamp(param.value + up * param.step, param.min, param.max)
@@ -79,7 +103,10 @@ function Knob({ param, label }: Props) {
     const knob = element.current;
     const listen = (e: WheelEvent) => wheel.current(e);
     knob?.addEventListener("wheel", listen, { passive: false });
-    return () => knob?.removeEventListener("wheel", listen);
+    return () => {
+      knob?.removeEventListener("wheel", listen);
+      settle();
+    };
   }, []);
 
   const [typing, setTyping] = useState(false);
@@ -90,7 +117,9 @@ function Knob({ param, label }: Props) {
   };
 
   const { routes } = useSyncExternalStore(store.subscribe, store.get);
-  const mine = param.modulatable ? routes.filter((r) => r.dst === param.id) : [];
+  const mine = routes
+    .map((route, index) => ({ route, index }))
+    .filter(({ route }) => param.modulatable && route.dst === param.id);
   const travel = travelOf(param.value);
 
   return (
@@ -119,22 +148,22 @@ function Knob({ param, label }: Props) {
       }}
       onPointerUp={finish}
       onPointerCancel={finish}
-      onDoubleClick={() => edit(param.id, param.default)}
+      onDoubleClick={() => editOnce(param.id, param.default)}
     >
       <svg viewBox="0 0 80 80" aria-hidden>
         <path className="track" d={arc(0, SWEEP)} />
         <path className="fill" d={arc(0, Math.max(turned, 0.1))} />
-        {mine.map((route, i) => {
+        {mine.slice(0, SHOWN).map(({ route, index }, i) => {
           // How far this route swings the knob, from where it is.
           const reach = travel + route.amount;
           const back = route.bipolar ? travel - route.amount : travel;
           const [from, to] = [clamp(Math.min(back, reach)), clamp(Math.max(back, reach))];
           return (
             <path
-              key={route.src}
+              key={index}
               className="ring"
               style={{ stroke: colour(route.src) }}
-              d={arc(from * SWEEP, Math.max(to * SWEEP, from * SWEEP + 0.1), 38 - (i % 3) * 3)}
+              d={arc(from * SWEEP, Math.max(to * SWEEP, from * SWEEP + 0.1), 38 - i * 3)}
             />
           );
         })}
@@ -144,6 +173,8 @@ function Knob({ param, label }: Props) {
         <input
           className="entry"
           autoFocus
+          // Typing replaces the old value rather than adding to it.
+          onFocus={(e) => e.currentTarget.select()}
           aria-label={`value of ${param.name}`}
           defaultValue={param.value.toFixed(decimals)}
           onPointerDown={(e) => e.stopPropagation()}
@@ -157,6 +188,8 @@ function Knob({ param, label }: Props) {
       ) : (
         <output
           title="Double-click to type a value"
+          // Or the knob captures the pointer, and takes the double-click as a reset.
+          onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => {
             e.stopPropagation();
             setTyping(true);
@@ -165,15 +198,16 @@ function Knob({ param, label }: Props) {
           {param.value.toFixed(decimals)} {param.unit}
         </output>
       )}
-      {mine.map((route) => (
-        <Amount key={route.src} route={route} name={param.name} />
+      {mine.slice(0, SHOWN).map(({ route, index }) => (
+        <Amount key={index} index={index} route={route} name={param.name} />
       ))}
+      {mine.length > SHOWN && <small>+{mine.length - SHOWN} in Matrix</small>}
     </div>
   );
 }
 
 /** A route's amount, under the knob it moves. Drag to change it, double-click to remove it. */
-function Amount({ route, name }: { route: Route; name: string }) {
+function Amount({ index, route, name }: { index: number; route: Route; name: string }) {
   return (
     <button
       type="button"
@@ -183,13 +217,13 @@ function Amount({ route, name }: { route: Route; name: string }) {
       title="Drag up or down. Double-click to remove."
       onDoubleClick={(e) => {
         e.stopPropagation();
-        removeRoute(route);
+        removeRoute(index);
       }}
       onPointerDown={(e) => {
         const from = route.amount;
         follow(e, (_, dy) => {
           const amount = Math.round(clamp(from - dy / 150, -1, 1) * 100) / 100;
-          changeRoute(route, { amount });
+          changeRoute(index, { amount });
         });
       }}
     >

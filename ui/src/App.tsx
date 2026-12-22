@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { EnvEditor } from "./EnvEditor";
 import { Control } from "./Knob";
 import { LfoEditor } from "./LfoEditor";
@@ -24,8 +24,9 @@ export function App() {
   const { connected, params, patch, error, routes, sources, fxOrder, lfos, history, presets } =
     snapshot;
   const [browsing, setBrowsing] = useState(false);
-  /** The envelope and LFO on show. */
-  const [chosen, setChosen] = useState({ env: "env1", lfo: "lfo1" });
+  const closePresets = useCallback(() => setBrowsing(false), []);
+  /** The oscillator page's panel, the envelope and the LFO on show. */
+  const [chosen, setChosen] = useState({ osc: "osc1", env: "env1", lfo: "lfo1" });
   // In the plugin window these keys belong to Live.
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
@@ -65,8 +66,9 @@ export function App() {
   };
   const title = (slot: string) =>
     slot.replace(/^lfo/, "LFO").replace(/^./, (c) => c.toUpperCase()).replace(/(\d+)$/, " $1");
+  const isOff = (slot: string) => params.get(`${slot}.on`)?.value === 0;
   const panel = (slot: string, members: Param[]) => (
-    <section key={slot} aria-label={title(slot)}>
+    <section key={slot} aria-label={title(slot)} className={isOff(slot) ? "off" : undefined}>
       <h2>{title(slot)}</h2>
       {/^osc\d$/.test(slot) && <WaveView osc={slot} />}
       {members.map((param) => (
@@ -74,11 +76,31 @@ export function App() {
       ))}
     </section>
   );
-  const editors = tab === "Env" ? "env" : tab === "LFO" ? "lfo" : null;
-  const shown = editors ? chosen[editors] : "";
+  // Pages with several of a thing show one at a time.
+  const picked = ({ Osc: "osc", Env: "env", LFO: "lfo" } as const)[tab as "Osc" | "Env" | "LFO"];
+  const shown = picked ? chosen[picked] : "";
+  const choose = picked && (
+    <div className="slots">
+      {[...panels.keys()]
+        .filter((slot) => tabOf(slot) === tab)
+        .sort((a, b) => Number(a === "master") - Number(b === "master"))
+        .map((slot) => (
+          <button
+            key={slot}
+            type="button"
+            aria-pressed={slot === shown}
+            onClick={() => setChosen({ ...chosen, [picked]: slot })}
+          >
+            {title(slot)}
+          </button>
+        ))}
+    </div>
+  );
+  const editors = picked === "env" || picked === "lfo" ? picked : null;
 
   return (
     <main>
+      <div className="top">
       <header>
         <h1>{plugin.product}</h1>
         <input
@@ -95,7 +117,8 @@ export function App() {
           presets={presets}
           patch={patch}
           open={browsing}
-          toggle={() => setBrowsing(!browsing)}
+          show={() => setBrowsing(true)}
+          close={closePresets}
         />
         <button type="button" disabled={!history.undo} onClick={undo}>
           Undo
@@ -115,24 +138,12 @@ export function App() {
         ))}
       </nav>
       <Sources sources={sources} onOpen={open} />
+      </div>
       {error && <p className="error">{error}</p>}
       <div className="panels">
         {editors && (
           <section className="slot" aria-label={title(shown)}>
-            <div className="slots">
-              {[...panels.keys()]
-                .filter((slot) => tabOf(slot) === tab)
-                .map((slot) => (
-                  <button
-                    key={slot}
-                    type="button"
-                    aria-pressed={slot === shown}
-                    onClick={() => setChosen({ ...chosen, [editors]: slot })}
-                  >
-                    {title(slot)}
-                  </button>
-                ))}
-            </div>
+            {choose}
             {editors === "env" ? (
               <EnvEditor slot={shown} params={params} />
             ) : (
@@ -143,7 +154,9 @@ export function App() {
             ))}
           </section>
         )}
-        {!editors &&
+        {picked === "osc" && choose}
+        {picked === "osc" && panel(shown, panels.get(shown) ?? [])}
+        {!picked &&
           [...panels]
             .filter(([slot]) => tabOf(slot) === tab)
             .map(([slot, members]) => panel(slot, members))}

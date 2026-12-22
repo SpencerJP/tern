@@ -88,6 +88,16 @@ pub fn write(folder: &Path, name: &str, text: &str) -> Result<(), String> {
     fs::rename(&aside, &path).map_err(failed)
 }
 
+pub fn remove(folder: &Path, name: &str) -> Result<(), String> {
+    if name.eq_ignore_ascii_case(INIT) {
+        return Err(format!("\"{INIT}\" is built in and cannot be deleted"));
+    }
+    fs::remove_file(file(folder, name)?).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => format!("there is no preset called \"{name}\""),
+        _ => format!("cannot delete preset \"{name}\": {e}"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +127,10 @@ mod tests {
         assert!(read(&folder, "gamma").unwrap_err().contains("gamma"));
         assert!(write(&folder, "Init", "x").is_err());
         assert!(write(&folder, "../out", "x").is_err());
+        remove(&folder, "beta").unwrap();
+        assert_eq!(list(&folder), ["Init", "Alpha"]);
+        assert!(remove(&folder, "beta").is_err());
+        assert!(remove(&folder, "Init").is_err());
         fs::remove_dir_all(&folder).unwrap();
     }
 }

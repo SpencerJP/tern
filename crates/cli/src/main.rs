@@ -40,7 +40,7 @@ tern ls                       list them
 tern get <id>...              read parameters
 tern set <id>=<value>...      change parameters, in real units (dB, %, s, ...)
 tern name [<new name>]        show or change the patch name
-tern preset ls|load <name>|save <name>    presets, in ~/.tern/presets
+tern preset ls|load|save|rm <name>    presets, in ~/.tern/presets
 tern undo | redo              reverse edits made through the UI or this command
 tern wavetable <osc> <file.wav|none>    import a wavetable, such as osc1 my.wav
 tern mod ls                   the modulation routes
@@ -338,13 +338,15 @@ fn step(mut client: Client, redo: bool) -> Result<(), Failure> {
 
 /// `preset ls`, `preset load <name>` and `preset save <name>`.
 fn preset(mut client: Client, words: &[String]) -> Result<(), Failure> {
-    let usage = || Failure::Usage("use `preset ls`, `preset load` or `preset save`".into());
+    let usage =
+        || Failure::Usage("use `preset ls`, `preset load`, `preset save` or `preset rm`".into());
     let (verb, rest) = words.split_first().ok_or_else(usage)?;
     let name = rest.join(" ");
     let command = match verb.as_str() {
         "ls" if rest.is_empty() => Command::ListPresets,
         "load" if !rest.is_empty() => Command::LoadPreset { name },
         "save" if !rest.is_empty() => Command::SavePreset { name },
+        "rm" if !rest.is_empty() => Command::DeletePreset { name },
         _ => return Err(usage()),
     };
     match client.request(command)? {

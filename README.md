@@ -82,6 +82,7 @@ alone, so save it yourself. There is no pitch bend yet.
   and a small amount label: drag the label to change the amount, double-click it to remove the
   route. Clicking a source opens its page.
 - **Wavetable:** each oscillator draws its table. Drag it up or down to change Position.
+- **Effects:** drag a name up or down the list to reorder, or use **Earlier** and **Later**.
 - **Envelopes:** drag the large dots for times and sustain, the small ones to bend a stage.
 - **LFOs:** drag points and curves. Double-click adds or removes a point. Drawing on a built-in
   shape makes your own copy and sets Shape to Custom.
@@ -94,7 +95,7 @@ alone, so save it yourself. There is no pitch bend yet.
 cargo run -q -- preset ls
 ```
 
-`preset load <name>`, `preset save <name>`, `undo` and `redo` work the same way.
+`preset load <name>`, `preset save <name>`, `preset rm <name>`, `undo` and `redo` work the same way.
 
 ## Effects
 

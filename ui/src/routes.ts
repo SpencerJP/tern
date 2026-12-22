@@ -16,12 +16,10 @@ export function connectRoute(src: string, dst: string) {
   setRoutes([...routes, { src, dst, amount: 0.25, bipolar: false, via: null }]);
 }
 
-export function changeRoute(route: Route, part: Partial<Route>) {
-  const same = (r: Route) => r.src === route.src && r.dst === route.dst;
-  setRoutes(store.get().routes.map((r) => (same(r) ? { ...r, ...part } : r)));
+export function changeRoute(index: number, part: Partial<Route>) {
+  setRoutes(store.get().routes.map((r, i) => (i === index ? { ...r, ...part } : r)));
 }
 
-export function removeRoute(route: Route) {
-  const same = (r: Route) => r.src === route.src && r.dst === route.dst;
-  setRoutes(store.get().routes.filter((r) => !same(r)));
+export function removeRoute(index: number) {
+  setRoutes(store.get().routes.filter((_, i) => i !== index));
 }

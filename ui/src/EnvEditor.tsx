@@ -1,4 +1,4 @@
-import { type PointerEvent as ReactPointerEvent } from "react";
+import { type PointerEvent as ReactPointerEvent, useState } from "react";
 import { type Param, beginEdit, edit, editOnce, endEdit } from "./connection";
 import { bend } from "./curve";
 import { clamp, follow } from "./drag";
@@ -7,12 +7,13 @@ const W = 640;
 const H = 150;
 const PAD = 8;
 /** The widest a timed stage can be, and the narrowest, so that handles never sit on each other. */
-const WIDE = 122;
+const WIDE = 110;
 const NARROW = 16;
 const SUSTAIN = 70;
 
 /** An envelope drawn as its shape. Drag the dots for times and level, the small ones for curves. */
 export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<string, Param> }) {
+  const [held, setHeld] = useState<number | null>(null);
   const get = (name: string) => params.get(`${slot}.${name}`);
   const value = (name: string) => get(name)?.value ?? 0;
   const travel = (name: string) => {
@@ -23,12 +24,17 @@ export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<
   const sustain = value("sustain") / 100;
   const y = (level: number) => H - PAD - level * (H - 2 * PAD);
 
-  const delay = PAD + width("delay");
-  const attack = delay + width("attack");
-  const hold = attack + width("hold");
-  const decay = hold + width("decay");
-  const off = decay + SUSTAIN;
-  const release = off + width("release");
+  const stages = ["delay", "attack", "hold", "decay", "release"].map(width);
+  // Short envelopes are stretched, with room left to drag them longer.
+  const fit = (0.85 * (W - 2 * PAD)) / (stages.reduce((a, b) => a + b, SUSTAIN) || 1);
+  const zoom = held ?? Math.max(1, fit);
+  const [wDelay = 0, wAttack = 0, wHold = 0, wDecay = 0, wRelease = 0] = stages.map((w) => w * zoom);
+  const delay = PAD + wDelay;
+  const attack = delay + wAttack;
+  const hold = attack + wHold;
+  const decay = hold + wDecay;
+  const off = decay + SUSTAIN * zoom;
+  const release = off + wRelease;
 
   const stage = (x0: number, x1: number, a: number, b: number, curve: string) =>
     Array.from({ length: 24 }, (_, i) => {
@@ -52,18 +58,22 @@ export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<
     const fromLevel = level ? value(level) : 0;
     const ids = [time, ...(level ? [level] : [])].map((n) => `${slot}.${n}`);
     ids.forEach(beginEdit);
+    setHeld(zoom);
     const scale = e.currentTarget.closest("svg")!.getBoundingClientRect().width / W;
     follow(
       e,
       (dx, dy) => {
-        const next = clamp(from + dx / scale / (WIDE - NARROW));
+        const next = clamp(from + dx / scale / zoom / (WIDE - NARROW));
         edit(`${slot}.${time}`, p.min + (p.max - p.min) * Math.pow(next, 1 / p.skew));
         if (level) {
           const moved = fromLevel - (dy / scale / (H - 2 * PAD)) * 100;
           edit(`${slot}.${level}`, clamp(moved, 0, 100));
         }
       },
-      () => ids.forEach(endEdit),
+      () => {
+        ids.forEach(endEdit);
+        setHeld(null);
+      },
     );
   };
   const curved = (name: string, up: number) => (e: ReactPointerEvent) => {

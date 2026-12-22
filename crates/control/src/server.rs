@@ -403,7 +403,6 @@ pub fn capture(target: &dyn Target, name: &str) -> Patch {
 enum Watch {
     Param(String, f32, f32),
     Extras(ExtrasText),
-    Name(String),
     /// A whole patch: the parameters, extras and name.
     All(Vec<(String, f32)>, Option<ExtrasText>, String),
 }
@@ -428,7 +427,6 @@ fn watch(shared: &Shared, command: &Command) -> Option<(Watch, Group)> {
         Command::SetLfo { .. } | Command::SetFxOrder { .. } | Command::LoadWavetable { .. } => {
             (extras()?, alone())
         }
-        Command::Rename { .. } => (Watch::Name(target.patch_name()), kind("name".into())),
         Command::LoadPreset { .. } => {
             let params = layout().params.iter();
             let values = params
@@ -455,7 +453,6 @@ fn changes(shared: &Shared, watch: Watch) -> Edit {
             edit.params.insert(id, (before, after));
         }
         Watch::Extras(before) => edit.extras = extras_now(before),
-        Watch::Name(before) => edit.name = Some((before, target.patch_name())),
         Watch::All(values, extras, name) => {
             // Filled in from the patch that was loaded, for the same reason.
             edit.params = values.into_iter().map(|(id, v)| (id, (v, v))).collect();
@@ -626,6 +623,9 @@ fn perform(shared: &Shared, request: Request, watched: Option<(Watch, Group)>) -
             let note = note_of(problems);
             ServerMessage::Ok { seq, note }
         }),
+        Command::DeletePreset { name } => presets_of(shared)
+            .and_then(|folder| presets::remove(folder, &name))
+            .map(|_| ServerMessage::Ok { seq, note: None }),
         Command::ViewTable { osc } => view_table(shared, seq, osc),
         Command::Describe => {
             let (routes, lfos) = modulation_of(shared);

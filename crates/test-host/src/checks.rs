@@ -299,7 +299,11 @@ fn check_edit_reaches_host(
     instance.handler.edits.borrow_mut().clear();
     send(server, vec![set_gain(-3.0)])?;
     gain_is_told(instance, gain)?;
-    let shows = "document.querySelector('output')?.textContent.startsWith('-3.0')";
+    // Master Gain is behind the Master button on the first page.
+    let shows = "([...document.querySelectorAll('.slots button')] \
+        .find((b) => b.textContent === 'Master')?.click(), \
+        document.querySelector('[aria-label=\"Master Gain\"] output') \
+        ?.textContent.startsWith('-3.0'))";
     open.wait_for_page("the knob to show -3.0 dB", shows)
 }
 

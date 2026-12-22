@@ -4,7 +4,7 @@ import { bend } from "./curve";
 import { clamp, follow } from "./drag";
 
 const W = 640;
-const H = 170;
+const H = 140;
 const PAD = 8;
 const CUSTOM = 5;
 const MAX_POINTS = 64;

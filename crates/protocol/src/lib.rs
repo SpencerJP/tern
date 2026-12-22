@@ -103,6 +103,8 @@ pub enum Command {
     /// Saves the sound as a preset and takes its name, replacing any preset of that name.
     #[serde(rename = "preset.save")]
     SavePreset { name: String },
+    #[serde(rename = "preset.delete")]
+    DeletePreset { name: String },
     /// Asks what an oscillator's wavetable looks like.
     #[serde(rename = "wavetable.view")]
     ViewTable { osc: String },

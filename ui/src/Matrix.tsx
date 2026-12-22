@@ -23,8 +23,25 @@ export function Matrix({ routes, sources, params }: Props) {
   const [picking, setPicking] = useState<Picking | null>(null);
   const names = new Map(params.map((p) => [p.id, p.name]));
 
+  const taken = (src: string, dst: string, except?: number) =>
+    routes.some((r, i) => i !== except && r.src === src && r.dst === dst);
+  /** A new route goes on a pair nothing uses yet. */
+  const free = () => {
+    const moved = params.filter((p) => p.modulatable).map((p) => p.id);
+    for (const dst of ["osc1.wt.position", ...moved]) {
+      if (!taken("lfo1", dst)) return { src: "lfo1", dst };
+    }
+    return undefined;
+  };
+
+  // A source moves a control through one route only, so a choice that would double up is ignored.
   const change = (row: number, part: Partial<Route>) =>
-    setRoutes(routes.map((route, i) => (i === row ? { ...route, ...part } : route)));
+    setRoutes(
+      routes.map((route, i) => {
+        const next = { ...route, ...part };
+        return i === row && !taken(next.src, next.dst, row) ? next : route;
+      }),
+    );
 
   const pick = (value: string | null) => {
     if (!picking) return;
@@ -119,8 +136,8 @@ export function Matrix({ routes, sources, params }: Props) {
         className="add"
         disabled={routes.length >= 64}
         onClick={() => {
-          const route = { src: "lfo1", dst: "osc1.wt.position", amount: 0.25 };
-          setRoutes([...routes, { ...route, bipolar: false, via: null }]);
+          const pair = free();
+          if (pair) setRoutes([...routes, { ...pair, amount: 0.25, bipolar: false, via: null }]);
         }}
       >
         Add route
