@@ -199,8 +199,8 @@ keyboard that no other program is holding.
 - `--mute` runs silently, and `--no-open` only prints the address.
 - Install UI packages with `cargo xtask setup`, not bare `pnpm install` (see `xtask/src/util.rs`).
 
-**On a phone or tablet:** `cargo xtask dev --lan` also serves your local network and prints a link
-to open there. The sound comes out of the computer; the phone has an on-screen keyboard and the
+**On a phone or tablet:** `cargo xtask dev --lan` also serves your local network and prints a QR code
+to scan, with the link under it. The sound comes out of the computer; the phone has an on-screen keyboard and the
 controls. It is off unless you pass `--lan`. Anyone on the network with the link can play and change
 the synth, so use it only on a network you trust. If Windows asks about the firewall, allow private
 networks only.

@@ -259,11 +259,17 @@ pub fn dev(options: Options) -> Result {
     println!("\nTern is at {url}\nSaving a .rs file restarts it. Ctrl+C stops.\n");
     if options.lan {
         match lan_address() {
-            Some(address) => println!(
-                "From a phone or tablet on this network:\n{}\n\nAnyone on the network with that link \
-                 can play and change the synth. The sound comes out of this computer.\n",
-                link(&address.to_string())
-            ),
+            Some(address) => {
+                let link = link(&address.to_string());
+                match crate::qr::draw(&link) {
+                    Ok(code) => println!("Scan with a phone or tablet on this network:\n\n{code}"),
+                    Err(e) => eprintln!("{e}"),
+                }
+                println!(
+                    "Or open:\n{link}\n\nAnyone on the network with that link can play and change \
+                     the synth. The sound comes out of this computer.\n"
+                );
+            }
             None => println!("no local network address found"),
         }
     }

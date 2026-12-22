@@ -7,6 +7,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Reads and writes the per-worktree port file.
 [dependencies]
+# Draws the phone link as a QR code for `dev --lan`.
+qrcodegen = "1.8"
+# Reads and writes the per-worktree port file.
 serde_json.workspace = true

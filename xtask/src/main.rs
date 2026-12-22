@@ -3,6 +3,7 @@
 mod build;
 mod checks;
 mod dev;
+mod qr;
 mod util;
 
 use std::process::ExitCode;
