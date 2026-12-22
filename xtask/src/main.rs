@@ -17,6 +17,7 @@ cargo xtask <command>
   gen                 rewrite the UI's types from the Rust protocol
   check               formatting, lints, TypeScript types, dependency rules
   test                unit tests, then the plugin loaded in a test host
+  bench               CPU cost against the budgets (release build)
   bundle [--dev]      build the plugin into dist/vst3/
   install [--dev]     bundle, then copy to the folder Live scans
   vst3-dir [folder]   show or set the folder that install copies to
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
         ["gen"] => build::gen_types(),
         ["check"] => checks::check(),
         ["test"] => checks::test(),
+        ["bench"] => checks::bench(),
         ["bundle"] => build::bundle(false).map(drop),
         ["bundle", "--dev"] => build::bundle(true).map(drop),
         ["install"] => build::install(false),

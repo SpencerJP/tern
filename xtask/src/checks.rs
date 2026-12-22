@@ -99,6 +99,19 @@ pub fn test() -> Result {
     )
 }
 
+pub fn bench() -> Result {
+    let args = [
+        "run",
+        "--release",
+        "-q",
+        "-p",
+        "tern-engine",
+        "--example",
+        "bench",
+    ];
+    run(cargo(), args)
+}
+
 fn host_test(features: &[&str], target: &str, host_args: &[&str]) -> Result {
     let build = ["build", "-p", "tern-shell", "--target-dir", target];
     run(cargo(), build.iter().chain(features))?;

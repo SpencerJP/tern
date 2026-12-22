@@ -2,10 +2,36 @@
 
 A wavetable synth VST3 for Ableton Live: a Rust engine with a TypeScript UI. "Tern" is a codename.
 
-**State: milestone 2.** Three oscillators (sine, saw, square, triangle), a volume envelope and
-32 voices, playable in Live, in a browser without Live, and renderable from the command line. Wavetables, filters and effects
-come later; see [PLAN.md](PLAN.md). [docs/m0-findings.md](docs/m0-findings.md) records what was
-tested in Live for milestone 0.
+**State: milestone 3.** Three wavetable oscillators, a sub oscillator, noise, a volume envelope
+and 32 voices, playable in Live, in a browser without Live, and renderable from the command line.
+Filters, modulation and effects come later; see [PLAN.md](PLAN.md).
+[docs/m0-findings.md](docs/m0-findings.md) records what was tested in Live for milestone 0.
+
+## Oscillators
+
+Each of the three has a **Type**:
+
+| Type | Plays |
+|---|---|
+| Basic (default) | Sine, saw, square or triangle, chosen by **Shape** |
+| Wavetable | The factory table chosen by **Table**, at **Position** |
+| Imported | Your own wavetable, at **Position** |
+
+They all have up to 16-voice unison (detune, blend, stereo width) and one **Warp**: Sync, Bend +,
+Bend -, PWM, Asym, Mirror, FM, AM or RM. FM, AM and RM are driven by the next oscillator (1 by 2,
+2 by 3), which must be on; oscillator 3 has none. Sync and FM can alias at high settings, because
+there is no oversampling yet.
+
+To import a `.wav` into a running synth:
+
+```powershell
+cargo run -q -- wavetable osc1 "C:\path\to\table.wav"
+```
+
+The file is cut into 2048-sample frames (at most 256), which suits wavetables made for Serum. A
+shorter file is stretched to one cycle. The table is saved inside the Live set or patch, so the
+`.wav` is not needed afterwards. `none` instead of a file removes it. There is no import button in
+the window yet. Live does not mark the set as changed by an import alone, so save it yourself.
 
 ## First-time setup
 
@@ -115,6 +141,8 @@ cargo run -q --release -p tern-cli -- analyze out.wav
 cargo run -q -- describe osc1
 ```
 
+To render with an imported wavetable, add `--wavetable osc1=table.wav --set osc1.type=imported`.
+
 `--notes` is `NOTE:START:LENGTH[:VELOCITY]`, comma-separated, in seconds. **C4 is middle C (MIDI
 60); Ableton calls the same key C3.** `render` also takes `--patch file.json`, `--set id=value`
 (repeatable, such as `--set osc1.basic.shape=square`), `--seed`, `--rate` and `--block`. See
@@ -159,12 +187,13 @@ told about it, and the command says so.
 | `cargo xtask gen` | Rewrites the UI's types from the Rust protocol |
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
+| `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
 | `cargo xtask bundle [--dev]` | Builds the plugin into `dist/vst3/` |
 | `cargo xtask install [--dev]` | Bundles, then copies to the install folder |
 | `cargo xtask vst3-dir [folder]` | Shows or sets the install folder |
 | `cargo xtask validate` | Runs [pluginval](https://github.com/Tracktion/pluginval) (put `pluginval.exe` in `tools/`) |
 
-The commands in PLAN.md that are not listed here (`bench`, `wt`, `new-module`) arrive with
+The commands in PLAN.md that are not listed here (such as `new-module`) arrive with
 later milestones.
 
 ### The test host
