@@ -148,7 +148,9 @@ impl Extras {
 
     /// Gives oscillator `osc`, from 0, a table, or takes it away.
     pub fn load_table(&self, osc: usize, table: Option<UserTable>) -> Result<(), String> {
-        self.state().send_table(osc, table)
+        self.state().send_table(osc, table)?;
+        self.changed();
+        Ok(())
     }
 
     pub fn tables(&self) -> BTreeMap<usize, UserTable> {
@@ -222,6 +224,7 @@ impl Extras {
             let table = wanted.remove(&osc);
             if state.tables.get(&osc) != table.as_ref() {
                 warnings.extend(state.send_table(osc, table).err());
+                self.changed();
             }
         }
         warnings

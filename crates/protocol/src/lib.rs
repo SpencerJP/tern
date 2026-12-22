@@ -91,6 +91,21 @@ pub enum Command {
     /// The effects from first to last. Any left out go at the end.
     #[serde(rename = "fx.order")]
     SetFxOrder { order: Vec<String> },
+    /// Reverses the last edit made through this protocol. Host automation is left alone.
+    #[serde(rename = "undo")]
+    Undo,
+    #[serde(rename = "redo")]
+    Redo,
+    #[serde(rename = "preset.list")]
+    ListPresets,
+    #[serde(rename = "preset.load")]
+    LoadPreset { name: String },
+    /// Saves the sound as a preset and takes its name, replacing any preset of that name.
+    #[serde(rename = "preset.save")]
+    SavePreset { name: String },
+    /// Asks what an oscillator's wavetable looks like.
+    #[serde(rename = "wavetable.view")]
+    ViewTable { osc: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -117,6 +132,19 @@ pub enum ServerMessage {
         routes: Vec<RouteInfo>,
         lfos: Vec<LfoInfo>,
         fx_order: Vec<String>,
+    },
+    /// Sent to a client whenever there starts or stops being something to undo or redo.
+    #[serde(rename = "history")]
+    History { undo: bool, redo: bool },
+    /// `Init` first, then the saved presets.
+    #[serde(rename = "presets")]
+    Presets { seq: u32, names: Vec<String> },
+    /// Frames from first to last, each one cycle of samples from -1 to 1.
+    #[serde(rename = "table")]
+    Table {
+        seq: u32,
+        osc: String,
+        frames: Vec<Vec<f32>>,
     },
     #[serde(rename = "value")]
     Value { seq: u32, id: String, value: f32 },

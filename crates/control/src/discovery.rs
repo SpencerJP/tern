@@ -19,7 +19,7 @@ pub struct InstanceFile {
     pub info: InstanceInfo,
 }
 
-fn dir() -> io::Result<PathBuf> {
+pub(crate) fn instances_folder() -> io::Result<PathBuf> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .ok_or_else(|| io::Error::other("no home directory"))?;
@@ -28,13 +28,13 @@ fn dir() -> io::Result<PathBuf> {
 
 impl InstanceFile {
     fn path(&self) -> io::Result<PathBuf> {
-        Ok(dir()?.join(format!("{}.json", self.info.id)))
+        Ok(instances_folder()?.join(format!("{}.json", self.info.id)))
     }
 
     /// Writes a new file, changing the ID until it is one nobody else has. Creating the file is
     /// the claim, because Tern and Tern Dev are separate DLLs that share a process but no memory.
     pub(crate) fn claim(&mut self) -> io::Result<()> {
-        fs::create_dir_all(dir()?)?;
+        fs::create_dir_all(instances_folder()?)?;
         let wanted = self.info.id.clone();
         let mut attempt = 1;
         loop {
@@ -127,7 +127,7 @@ pub fn choose(
 
 /// All announced instances that still accept connections. Files left by a crash are skipped.
 pub fn list_instances() -> Vec<InstanceFile> {
-    let Ok(entries) = dir().and_then(fs::read_dir) else {
+    let Ok(entries) = instances_folder().and_then(fs::read_dir) else {
         return Vec::new();
     };
     let mut found: Vec<InstanceFile> = entries

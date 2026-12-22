@@ -40,6 +40,8 @@ tern ls                       list them
 tern get <id>...              read parameters
 tern set <id>=<value>...      change parameters, in real units (dB, %, s, ...)
 tern name [<new name>]        show or change the patch name
+tern preset ls|load <name>|save <name>    presets, in ~/.tern/presets
+tern undo | redo              reverse edits made through the UI or this command
 tern wavetable <osc> <file.wav|none>    import a wavetable, such as osc1 my.wav
 tern mod ls                   the modulation routes
 tern mod add <source> <id> <percent>    [--bipolar] [--via <source>]
@@ -166,6 +168,8 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             here(),
         ),
         "name" => name(connect(wanted)?, operands),
+        "undo" | "redo" if operands.is_empty() => step(connect(wanted)?, command == "redo"),
+        "preset" if !operands.is_empty() => preset(connect(wanted)?, operands),
         "fx" => modulate::effects(operands, wanted),
         "wavetable" if operands.len() == 2 => wavetable(&operands[0], &operands[1], wanted),
         "mod" if !operands.is_empty() => {
@@ -320,6 +324,33 @@ fn name(mut client: Client, words: &[String]) -> Result<(), Failure> {
     }
     if let ServerMessage::Described { patch, .. } = client.request(Command::Describe)? {
         println!("{patch}");
+    }
+    Ok(())
+}
+
+fn step(mut client: Client, redo: bool) -> Result<(), Failure> {
+    let command = if redo { Command::Redo } else { Command::Undo };
+    if let ServerMessage::Ok { note, .. } = client.request(command)? {
+        println!("{}", note.as_deref().unwrap_or("ok"));
+    }
+    Ok(())
+}
+
+/// `preset ls`, `preset load <name>` and `preset save <name>`.
+fn preset(mut client: Client, words: &[String]) -> Result<(), Failure> {
+    let usage = || Failure::Usage("use `preset ls`, `preset load` or `preset save`".into());
+    let (verb, rest) = words.split_first().ok_or_else(usage)?;
+    let name = rest.join(" ");
+    let command = match verb.as_str() {
+        "ls" if rest.is_empty() => Command::ListPresets,
+        "load" if !rest.is_empty() => Command::LoadPreset { name },
+        "save" if !rest.is_empty() => Command::SavePreset { name },
+        _ => return Err(usage()),
+    };
+    match client.request(command)? {
+        ServerMessage::Presets { names, .. } => println!("{}", names.join("\n")),
+        ServerMessage::Ok { note, .. } => println!("{}", note.as_deref().unwrap_or("ok")),
+        _ => {}
     }
     Ok(())
 }

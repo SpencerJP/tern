@@ -75,6 +75,7 @@ pub fn run(options: Options) -> Result<(), String> {
     let listen = Listen {
         port: options.port,
         token: Some(token(session).map_err(|e| failed("could not write the token", e))?),
+        ..Listen::default()
     };
     let server = Server::start_on(options.info, store.clone(), listen)
         .map_err(|e| failed("could not start the control server", e))?;

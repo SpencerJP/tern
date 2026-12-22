@@ -2,15 +2,18 @@ use std::{
     collections::{BTreeSet, HashSet},
     io,
     net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use tern_engine::{FxOrder, Route, UserTable, modulation, patch::table_slot};
+use tern_engine::{
+    FxOrder, Patch, Route, UserTable, layout, modulation, modules::osc, patch::table_slot,
+};
 use tern_protocol::{Command, InstanceInfo, LfoInfo, ParamInfo, Request, RouteInfo, ServerMessage};
 use tungstenite::{
     Message, WebSocket,
@@ -18,7 +21,11 @@ use tungstenite::{
     http::StatusCode,
 };
 
-use crate::{Extras, InstanceFile};
+use crate::{
+    Extras, InstanceFile,
+    history::{Edit, ExtrasText, Group, History},
+    presets,
+};
 
 /// How often each connection checks for value changes. Also bounds how long shutdown takes.
 const POLL: Duration = Duration::from_millis(16);
@@ -53,6 +60,8 @@ pub trait Target: Send + Sync + 'static {
 pub struct Listen {
     pub port: u16,
     pub token: Option<String>,
+    /// Where presets are kept, if not `~/.tern/presets`.
+    pub presets: Option<PathBuf>,
 }
 
 /// Stops and joins all its threads when dropped. That matters in a plugin: a thread that
@@ -91,6 +100,9 @@ impl Server {
             info: file.info.clone(),
             stop: stop.clone(),
             target,
+            history: Mutex::default(),
+            serial: AtomicU64::new(0),
+            presets: listen.presets.or_else(presets::default_folder),
         });
         let thread = thread::Builder::new()
             .name(ACCEPT_THREAD.into())
@@ -133,6 +145,17 @@ struct Shared {
     info: InstanceInfo,
     stop: Arc<AtomicBool>,
     target: Arc<dyn Target>,
+    /// Shared by every client, like the sound itself.
+    history: Mutex<History>,
+    /// Tells one gesture from another.
+    serial: AtomicU64,
+    presets: Option<PathBuf>,
+}
+
+impl Shared {
+    fn history(&self) -> MutexGuard<'_, History> {
+        self.history.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub fn random_token() -> io::Result<String> {
@@ -224,6 +247,8 @@ fn serve_client(stream: TcpStream, shared: &Shared) {
 #[derive(Default)]
 struct Held {
     gestures: HashSet<String>,
+    /// Everything edited while any gesture lasts is one step to undo.
+    group: Option<u64>,
     notes: BTreeSet<u8>,
 }
 
@@ -232,6 +257,7 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
     let mut known_name = shared.target.patch_name();
     let version = || shared.target.extras().map_or(0, Extras::version);
     let mut known_version = version();
+    let mut known_history = (false, false);
     while !shared.stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -246,7 +272,12 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
                             Command::NoteOff { note } => held.notes.remove(note),
                             _ => false,
                         };
-                        handle(shared, request)
+                        if held.gestures.is_empty() {
+                            held.group = None;
+                        } else if held.group.is_none() {
+                            held.group = Some(shared.serial.fetch_add(1, Ordering::Relaxed));
+                        }
+                        handle(shared, request, held.group)
                     }
                     Err(e) => ServerMessage::Error {
                         seq: 0,
@@ -266,6 +297,8 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
             Err(_) => return,
         }
         // Polling catches every source of change: host automation, other clients, state loads.
+        // Read first and sent last, so a client hears of a change before it can be undone.
+        let history = shared.history().available();
         let name = shared.target.patch_name();
         if name != known_name {
             known_name.clone_from(&name);
@@ -298,6 +331,13 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
                 if send(socket, &message).is_err() {
                     return;
                 }
+            }
+        }
+        if history != known_history {
+            known_history = history;
+            let (undo, redo) = history;
+            if send(socket, &ServerMessage::History { undo, redo }).is_err() {
+                return;
             }
         }
     }
@@ -341,10 +381,252 @@ fn extras_of(shared: &Shared) -> Result<&Extras, String> {
     shared.target.extras().ok_or_else(missing)
 }
 
-fn handle(shared: &Shared, request: Request) -> ServerMessage {
+/// The sound as a patch: parameters, and whatever else the instance has.
+pub fn capture(target: &dyn Target, name: &str) -> Patch {
+    let params = layout().params.iter();
+    let values: Vec<f32> = params
+        .map(|p| target.value(&p.id).unwrap_or(p.default))
+        .collect();
+    let mut patch = Patch::from_values(name, &values);
+    if let Some(extras) = target.extras() {
+        for (osc, table) in extras.tables() {
+            patch.set_table(osc, &table);
+        }
+        patch.set_routes(&extras.routes());
+        patch.set_lfos(&extras.lfos());
+        patch.set_fx_order(&extras.fx_order());
+    }
+    patch
+}
+
+/// What a command is about to change.
+enum Watch {
+    Param(String, f32, f32),
+    Extras(ExtrasText),
+    Name(String),
+    /// A whole patch: the parameters, extras and name.
+    All(Vec<(String, f32)>, Option<ExtrasText>, String),
+}
+
+/// Notes what `command` may change, and which earlier edits it belongs with.
+fn watch(shared: &Shared, command: &Command) -> Option<(Watch, Group)> {
+    let target = &shared.target;
+    let alone = || Group::Gesture(shared.serial.fetch_add(1, Ordering::Relaxed));
+    let kind = |name: String| Group::Kind(name);
+    let extras = || target.extras().map(|e| Watch::Extras(e.to_json()));
+    Some(match command {
+        Command::Set { id, value } => {
+            let before = target.value(id)?;
+            (Watch::Param(id.clone(), before, *value), kind(id.clone()))
+        }
+        // Slider drags join; adding or removing a route is its own step.
+        Command::SetRoutes { routes } => {
+            let same = target.extras()?.routes().len() == routes.len();
+            let group = if same { kind("mod".into()) } else { alone() };
+            (extras()?, group)
+        }
+        Command::SetLfo { .. } | Command::SetFxOrder { .. } | Command::LoadWavetable { .. } => {
+            (extras()?, alone())
+        }
+        Command::Rename { .. } => (Watch::Name(target.patch_name()), kind("name".into())),
+        Command::LoadPreset { .. } => {
+            let params = layout().params.iter();
+            let values = params
+                .filter_map(|p| Some((p.id.clone(), target.value(&p.id)?)))
+                .collect();
+            let extras = target.extras().map(Extras::to_json);
+            (Watch::All(values, extras, target.patch_name()), alone())
+        }
+        _ => return None,
+    })
+}
+
+/// The difference between what `watch` saw and what there is now.
+fn changes(shared: &Shared, watch: Watch) -> Edit {
+    let target = &shared.target;
+    let extras_now = |before: ExtrasText| {
+        let now = target.extras()?.to_json();
+        (now != before).then(|| Box::new((before, now)))
+    };
+    let mut edit = Edit::default();
+    match watch {
+        // A plugin applies the value a moment later, so it is taken from the command.
+        Watch::Param(id, before, after) => {
+            edit.params.insert(id, (before, after));
+        }
+        Watch::Extras(before) => edit.extras = extras_now(before),
+        Watch::Name(before) => edit.name = Some((before, target.patch_name())),
+        Watch::All(values, extras, name) => {
+            // Filled in from the patch that was loaded, for the same reason.
+            edit.params = values.into_iter().map(|(id, v)| (id, (v, v))).collect();
+            edit.extras = extras.and_then(extras_now);
+            edit.name = Some((name, target.patch_name()));
+        }
+    }
+    edit
+}
+
+/// Sets a value as one whole edit of the host's.
+fn set_whole(target: &dyn Target, id: &str, value: f32) -> Result<(), String> {
+    target.gesture(id, true)?;
+    let set = target.set(id, value);
+    target.gesture(id, false)?;
+    set.map(drop)
+}
+
+/// Puts the sound back to one side of an edit.
+fn restore(shared: &Shared, edit: &Edit, redo: bool) -> Vec<String> {
+    let target = &shared.target;
+    let mut problems = Vec::new();
+    // Extras first: an Imported oscillator needs its table.
+    if let (Some(both), Some(extras)) = (&edit.extras, target.extras()) {
+        let side = if redo { &both.1 } else { &both.0 };
+        problems.extend(extras.restore(side.each_ref().map(String::as_str)));
+    }
+    for (id, &(before, after)) in &edit.params {
+        if before != after {
+            let value = if redo { after } else { before };
+            problems.extend(set_whole(target.as_ref(), id, value).err());
+        }
+    }
+    if let Some((before, after)) = &edit.name {
+        target.rename(if redo { after } else { before });
+    }
+    problems
+}
+
+fn note_of(mut problems: Vec<String>) -> Option<String> {
+    problems.dedup();
+    (!problems.is_empty()).then(|| problems.join("; "))
+}
+
+fn presets_of(shared: &Shared) -> Result<&Path, String> {
+    let missing = || "there is no home folder to keep presets in".to_owned();
+    shared.presets.as_deref().ok_or_else(missing)
+}
+
+/// Each parameter a patch sets, and what of it could not be used.
+type Loaded = (Vec<(String, f32)>, Vec<String>);
+
+fn load_preset(shared: &Shared, name: &str) -> Result<Loaded, String> {
+    let text = presets::read(presets_of(shared)?, name)?;
+    let (patch, mut problems) = Patch::parse(&text)?;
+    let (values, more) = patch.values();
+    problems.extend(more);
+    let (tables, more) = patch.tables();
+    problems.extend(more);
+    let (routes, more) = patch.routes();
+    problems.extend(more);
+    let (lfos, more) = patch.lfos();
+    problems.extend(more);
+    let (order, more) = patch.fx_order();
+    problems.extend(more);
+    let target = &shared.target;
+    if let Some(extras) = target.extras() {
+        problems.extend(extras.replace(tables.into_iter().collect(), routes, lfos, order));
+    }
+    let mut wanted = Vec::new();
+    for (param, value) in layout().params.iter().zip(values) {
+        let Some(now) = target.value(&param.id) else {
+            continue;
+        };
+        wanted.push((param.id.clone(), value));
+        if now != value {
+            problems.extend(set_whole(target.as_ref(), &param.id, value).err());
+        }
+    }
+    // The file's name is what the preset is called.
+    target.rename(if name.eq_ignore_ascii_case(presets::INIT) {
+        presets::INIT
+    } else {
+        name
+    });
+    Ok((wanted, problems))
+}
+
+fn view_table(shared: &Shared, seq: u32, slot: String) -> Result<ServerMessage, String> {
+    let number = table_slot(&slot).ok_or_else(|| format!("\"{slot}\" has no wavetable"))?;
+    let value = |id: &str| shared.target.value(&format!("{slot}.{id}")).unwrap_or(0.0);
+    let imported = match shared.target.extras() {
+        Some(extras) => match extras.tables().get(&number) {
+            Some(table) => Some(table.build()?),
+            None => None,
+        },
+        None => None,
+    };
+    let frames = osc::preview(
+        value("type"),
+        value("basic.shape"),
+        value("wt.table"),
+        imported.as_deref(),
+    );
+    Ok(ServerMessage::Table {
+        seq,
+        osc: slot,
+        frames,
+    })
+}
+
+/// Does what a request asks, and remembers it if it can be undone.
+fn handle(shared: &Shared, request: Request, group: Option<u64>) -> ServerMessage {
+    // A preset is noted here but recorded where it is loaded, which knows the new values.
+    let preset = matches!(request.command, Command::LoadPreset { .. });
+    let watched = watch(shared, &request.command);
+    if preset {
+        return perform(shared, request, watched);
+    }
+    let reply = perform(shared, request, None);
+    if let (Some((watch, kind)), ServerMessage::Ok { .. }) = (watched, &reply) {
+        let group = group.map_or(kind, Group::Gesture);
+        let edit = changes(shared, watch);
+        shared.history().record(edit, group, Instant::now());
+    }
+    reply
+}
+
+fn perform(shared: &Shared, request: Request, watched: Option<(Watch, Group)>) -> ServerMessage {
     let seq = request.seq;
     let target = &shared.target;
     let result = match request.command {
+        Command::Undo | Command::Redo => {
+            let redo = request.command == Command::Redo;
+            // Held while restoring, so two clients cannot undo over each other.
+            let mut history = shared.history();
+            let step = if redo { history.redo() } else { history.undo() };
+            let note = match step {
+                Some(edit) => note_of(restore(shared, &edit, redo)),
+                None => Some(format!("nothing to {}", if redo { "redo" } else { "undo" })),
+            };
+            Ok(ServerMessage::Ok { seq, note })
+        }
+        Command::ListPresets => presets_of(shared).map(|folder| ServerMessage::Presets {
+            seq,
+            names: presets::list(folder),
+        }),
+        Command::SavePreset { name } => presets_of(shared)
+            .and_then(|folder| {
+                let patch = capture(target.as_ref(), &name);
+                presets::write(folder, &name, &patch.to_json())
+            })
+            .map(|_| {
+                target.rename(&name);
+                ServerMessage::Ok { seq, note: None }
+            }),
+        Command::LoadPreset { name } => load_preset(shared, &name).map(|(wanted, problems)| {
+            if let Some((watch, group)) = watched {
+                let mut edit = changes(shared, watch);
+                for (id, value) in wanted {
+                    if let Some(both) = edit.params.get_mut(&id) {
+                        both.1 = value;
+                    }
+                }
+                edit.params.retain(|_, (before, after)| before != after);
+                shared.history().record(edit, group, Instant::now());
+            }
+            let note = note_of(problems);
+            ServerMessage::Ok { seq, note }
+        }),
+        Command::ViewTable { osc } => view_table(shared, seq, osc),
         Command::Describe => {
             let (routes, lfos) = modulation_of(shared);
             Ok(ServerMessage::Described {
@@ -556,6 +838,7 @@ mod tests {
         let listen = |port| Listen {
             port,
             token: Some("abc".into()),
+            presets: None,
         };
         let first = Server::start_on(info("restart"), Arc::new(Fake::default()), listen(0));
         let first = first.unwrap();
@@ -601,6 +884,73 @@ mod tests {
         );
         let name = "x".repeat(MAX_NAME + 1);
         assert!(writer.request(Command::Rename { name }).is_err());
+    }
+
+    fn gain(client: &mut Client) -> f32 {
+        let id = GAIN.to_owned();
+        match client.request(Command::Get { id }).unwrap() {
+            ServerMessage::Value { value, .. } => value,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn set(client: &mut Client, value: f32) {
+        let id = GAIN.to_owned();
+        client.request(Command::Set { id, value }).unwrap();
+    }
+
+    #[test]
+    fn a_drag_is_undone_in_one_step_and_can_be_redone() {
+        let server = start("undo");
+        let mut client = Client::connect(server.instance()).unwrap();
+        let id = || GAIN.to_owned();
+        client.request(Command::GestureBegin { id: id() }).unwrap();
+        set(&mut client, -3.0);
+        set(&mut client, -9.0);
+        client.request(Command::GestureEnd { id: id() }).unwrap();
+        client.request(Command::Undo).unwrap();
+        assert_eq!(gain(&mut client), 0.0);
+        client.request(Command::Redo).unwrap();
+        assert_eq!(gain(&mut client), -9.0);
+    }
+
+    #[test]
+    fn presets_are_saved_loaded_and_the_load_undone() {
+        let folder = std::env::temp_dir().join(format!("tern-server-{}", std::process::id()));
+        let listen = Listen {
+            presets: Some(folder.clone()),
+            ..Listen::default()
+        };
+        let server = Server::start_on(info("presets"), Arc::new(Fake::default()), listen);
+        let server = server.unwrap();
+        let mut client = Client::connect(server.instance()).unwrap();
+        set(&mut client, -12.0);
+        let name = || "Quiet".to_owned();
+        client
+            .request(Command::SavePreset { name: name() })
+            .unwrap();
+        match client.request(Command::ListPresets).unwrap() {
+            ServerMessage::Presets { names, .. } => assert_eq!(names, ["Init", "Quiet"]),
+            other => panic!("{other:?}"),
+        }
+        let init = Command::LoadPreset {
+            name: "Init".into(),
+        };
+        client.request(init).unwrap();
+        // The real parameter has its own default, unlike the fake one.
+        let usual = layout().params[layout().index_of(GAIN).unwrap()].default;
+        assert_eq!(gain(&mut client), usual);
+        client
+            .request(Command::LoadPreset { name: name() })
+            .unwrap();
+        assert_eq!(gain(&mut client), -12.0);
+        client.request(Command::Undo).unwrap();
+        assert_eq!(gain(&mut client), usual);
+        let missing = Command::LoadPreset {
+            name: "Nothing".into(),
+        };
+        assert!(client.request(missing).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

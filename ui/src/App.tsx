@@ -1,8 +1,13 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { EnvEditor } from "./EnvEditor";
 import { Control } from "./Knob";
+import { LfoEditor } from "./LfoEditor";
+import { Presets } from "./Presets";
+import { Sources } from "./Sources";
+import { WaveView } from "./WaveView";
 import { Matrix } from "./Matrix";
 import { Rack } from "./Rack";
-import { type Param, plugin, rename, setNaming, store, tellWindow } from "./connection";
+import { type Param, plugin, redo, rename, setNaming, store, tellWindow, undo } from "./connection";
 
 /** Each tab shows the module slots whose names start with one of these. */
 const TABS = [
@@ -15,10 +20,25 @@ const TABS = [
 ];
 
 export function App() {
-  const { connected, params, patch, error, routes, sources, fxOrder } = useSyncExternalStore(
-    store.subscribe,
-    store.get,
-  );
+  const snapshot = useSyncExternalStore(store.subscribe, store.get);
+  const { connected, params, patch, error, routes, sources, fxOrder, lfos, history, presets } =
+    snapshot;
+  const [browsing, setBrowsing] = useState(false);
+  /** The envelope and LFO on show. */
+  const [chosen, setChosen] = useState({ env: "env1", lfo: "lfo1" });
+  // In the plugin window these keys belong to Live.
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (window.ipc || !(e.ctrlKey || e.metaKey) || e.target instanceof HTMLInputElement) return;
+      const key = e.key.toLowerCase();
+      if (key === "z") (e.shiftKey ? redo : undo)();
+      else if (key === "y") redo();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, []);
   const [tab, setTab] = useState("Osc");
   // Slots no tab names go on the first one, so a new module is never hidden.
   const tabOf = (slot: string) =>
@@ -31,6 +51,31 @@ export function App() {
     if (slot === "test" || slot === "fx") continue;
     panels.set(slot, [...(panels.get(slot) ?? []), param]);
   }
+
+  const open = (source: string) => {
+    if (source.startsWith("env")) {
+      setChosen({ ...chosen, env: source });
+      setTab("Env");
+    } else if (source.startsWith("lfo")) {
+      setChosen({ ...chosen, lfo: source });
+      setTab("LFO");
+    } else {
+      setTab("Matrix");
+    }
+  };
+  const title = (slot: string) =>
+    slot.replace(/^lfo/, "LFO").replace(/^./, (c) => c.toUpperCase()).replace(/(\d+)$/, " $1");
+  const panel = (slot: string, members: Param[]) => (
+    <section key={slot} aria-label={title(slot)}>
+      <h2>{title(slot)}</h2>
+      {/^osc\d$/.test(slot) && <WaveView osc={slot} />}
+      {members.map((param) => (
+        <Control key={param.id} param={param} label={param.name.slice(title(slot).length + 1)} />
+      ))}
+    </section>
+  );
+  const editors = tab === "Env" ? "env" : tab === "LFO" ? "lfo" : null;
+  const shown = editors ? chosen[editors] : "";
 
   return (
     <main>
@@ -46,6 +91,18 @@ export function App() {
           onChange={(e) => rename(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
+        <Presets
+          presets={presets}
+          patch={patch}
+          open={browsing}
+          toggle={() => setBrowsing(!browsing)}
+        />
+        <button type="button" disabled={!history.undo} onClick={undo}>
+          Undo
+        </button>
+        <button type="button" disabled={!history.redo} onClick={redo}>
+          Redo
+        </button>
         <span className={connected ? "status on" : "status"} role="status">
           {connected ? "Connected" : "Not connected"}
         </span>
@@ -57,19 +114,39 @@ export function App() {
           </button>
         ))}
       </nav>
+      <Sources sources={sources} onOpen={open} />
       {error && <p className="error">{error}</p>}
       <div className="panels">
-        {[...panels].filter(([slot]) => tabOf(slot) === tab).map(([slot, members]) => {
-          const title = slot.replace(/^lfo/, "LFO").replace(/^./, (c) => c.toUpperCase()).replace(/(\d+)$/, " $1");
-          return (
-            <section key={slot} aria-label={title}>
-              <h2>{title}</h2>
-              {members.map((param) => (
-                <Control key={param.id} param={param} label={param.name.slice(title.length + 1)} />
-              ))}
-            </section>
-          );
-        })}
+        {editors && (
+          <section className="slot" aria-label={title(shown)}>
+            <div className="slots">
+              {[...panels.keys()]
+                .filter((slot) => tabOf(slot) === tab)
+                .map((slot) => (
+                  <button
+                    key={slot}
+                    type="button"
+                    aria-pressed={slot === shown}
+                    onClick={() => setChosen({ ...chosen, [editors]: slot })}
+                  >
+                    {title(slot)}
+                  </button>
+                ))}
+            </div>
+            {editors === "env" ? (
+              <EnvEditor slot={shown} params={params} />
+            ) : (
+              <LfoEditor key={shown} slot={shown} params={params} drawn={lfos.get(shown)} />
+            )}
+            {panels.get(shown)?.map((param) => (
+              <Control key={param.id} param={param} label={param.name.slice(title(shown).length + 1)} />
+            ))}
+          </section>
+        )}
+        {!editors &&
+          [...panels]
+            .filter(([slot]) => tabOf(slot) === tab)
+            .map(([slot, members]) => panel(slot, members))}
         {tab === "FX" && <Rack order={fxOrder} params={params} />}
         {tab === "Matrix" && (
           <Matrix routes={routes} sources={sources} params={[...params.values()]} />

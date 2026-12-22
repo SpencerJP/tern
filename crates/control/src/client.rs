@@ -39,6 +39,8 @@ impl Client {
                 ServerMessage::Described { seq, .. }
                 | ServerMessage::Value { seq, .. }
                 | ServerMessage::Ok { seq, .. }
+                | ServerMessage::Presets { seq, .. }
+                | ServerMessage::Table { seq, .. }
                     if *seq == self.seq =>
                 {
                     return Ok(message);

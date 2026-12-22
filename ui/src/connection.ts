@@ -1,9 +1,11 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
-import type { Command, ParamInfo, RouteInfo, ServerMessage } from "./generated/protocol";
+import type { Command, LfoInfo, ParamInfo, RouteInfo, ServerMessage } from "./generated/protocol";
 
 export type Param = ParamInfo;
 export type Route = RouteInfo;
+/** x, y and the curve towards the next point. */
+export type Point = [number, number, number];
 
 type PluginInfo = { url: string | null; product: string; branch: string; commit: string };
 
@@ -30,6 +32,14 @@ export type Snapshot = {
   routes: readonly Route[];
   sources: readonly string[];
   fxOrder: readonly string[];
+  /** Drawn LFO shapes by name, such as "lfo1". */
+  lfos: ReadonlyMap<string, Point[]>;
+  history: { undo: boolean; redo: boolean };
+  presets: readonly string[];
+  /** Pictures of each oscillator's wavetable. */
+  tables: ReadonlyMap<string, number[][]>;
+  /** Goes up whenever something other than a parameter changes. */
+  revision: number;
 };
 
 let snapshot: Snapshot = {
@@ -40,12 +50,28 @@ let snapshot: Snapshot = {
   routes: [],
   sources: [],
   fxOrder: [],
+  lfos: new Map(),
+  history: { undo: false, redo: false },
+  presets: [],
+  tables: new Map(),
+  revision: 0,
 };
 const listeners = new Set<() => void>();
 /** Parameters being dragged here. Their echoes are ignored, or the knob would jump back. */
 const dragging = new Set<string>();
 /** True while the name is being typed here, for the same reason. */
 let naming = false;
+/** The LFO being drawn here, for the same reason. */
+let drawing = "";
+let forgetError: ReturnType<typeof setTimeout> | undefined;
+
+const shapes = (lfos: LfoInfo[]) => new Map(lfos.map((l) => [l.lfo, l.points]));
+
+function complain(error: string) {
+  update({ error });
+  clearTimeout(forgetError);
+  forgetError = setTimeout(() => update({ error: "" }), 6000);
+}
 let socket: WebSocket | undefined;
 let seq = 0;
 
@@ -76,21 +102,35 @@ function connect() {
   current.onopen = () => {
     update({ connected: true, error: "" });
     send({ type: "describe" });
+    send({ type: "preset.list" });
   };
   current.onmessage = (event) => {
     const message = JSON.parse(event.data as string) as ServerMessage;
     if (message.type === "described") {
       const params = new Map(message.params.map((p) => [p.id, p]));
       const { patch, routes, sources } = message;
-      update({ params, patch, routes, sources, fxOrder: message.fx_order, error: "" });
+      const lfos = shapes(message.lfos);
+      update({ params, patch, routes, sources, lfos, fxOrder: message.fx_order, error: "" });
     } else if (message.type === "modulation") {
-      update({ routes: message.routes, fxOrder: message.fx_order });
+      const lfos = shapes(message.lfos);
+      const mine = snapshot.lfos.get(drawing);
+      if (mine) lfos.set(drawing, mine);
+      const revision = snapshot.revision + 1;
+      update({ routes: message.routes, fxOrder: message.fx_order, lfos, revision });
+    } else if (message.type === "history") {
+      update({ history: { undo: message.undo, redo: message.redo } });
+    } else if (message.type === "presets") {
+      update({ presets: message.names });
+    } else if (message.type === "table") {
+      update({ tables: new Map(snapshot.tables).set(message.osc, message.frames) });
     } else if (message.type === "patch" && !naming) {
       update({ patch: message.name });
     } else if (message.type === "changed" && !dragging.has(message.id)) {
       setLocal(message.id, message.value);
     } else if (message.type === "error") {
-      update({ error: message.message });
+      complain(message.message);
+    } else if (message.type === "ok" && message.note) {
+      complain(message.note);
     }
   };
   current.onclose = () => {
@@ -149,6 +189,40 @@ export function setRoutes(routes: Route[]) {
 export function setFxOrder(order: string[]) {
   update({ fxOrder: order });
   send({ type: "fx.order", order });
+}
+
+export const undo = () => send({ type: "undo" });
+export const redo = () => send({ type: "redo" });
+
+export function loadPreset(name: string) {
+  send({ type: "preset.load", name });
+}
+
+export function savePreset(name: string) {
+  send({ type: "preset.save", name });
+  send({ type: "preset.list" });
+}
+
+export const listPresets = () => send({ type: "preset.list" });
+
+export function viewTable(osc: string) {
+  send({ type: "wavetable.view", osc });
+}
+
+export function setDrawing(lfo: string) {
+  drawing = lfo;
+}
+
+export function setLfo(lfo: string, points: Point[]) {
+  update({ lfos: new Map(snapshot.lfos).set(lfo, points) });
+  send({ type: "lfo.set", lfo, points });
+}
+
+/** One whole edit of a parameter, as a click makes. */
+export function editOnce(id: string, value: number) {
+  beginEdit(id);
+  edit(id, value);
+  endEdit(id);
 }
 
 /** Messages about the plugin window itself. Does nothing in a browser. */

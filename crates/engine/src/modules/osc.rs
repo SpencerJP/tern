@@ -84,6 +84,36 @@ pub static DESC: ModuleDesc = ModuleDesc {
     factory: Factory::Osc(|| Box::<Osc>::default()),
 };
 
+/// The most frames and points in a picture of a table.
+pub const VIEW_FRAMES: usize = 32;
+pub const VIEW_POINTS: usize = 128;
+
+/// What an oscillator with these settings reads, thinned out enough to draw. Empty if it is set
+/// to play an imported table and has none. Not for the audio thread.
+pub fn preview(kind: f32, shape: f32, table: f32, imported: Option<&Wavetable>) -> Vec<Vec<f32>> {
+    let (table, only) = match kind as usize {
+        0 => {
+            let place = shape / (SHAPES.len() - 1) as f32;
+            (Some(&tables().basic), Some(place))
+        }
+        1 => (tables().factory.get(table as usize), None),
+        _ => (imported, None),
+    };
+    let Some(table) = table else {
+        return Vec::new();
+    };
+    let count = only.map_or(table.frames().min(VIEW_FRAMES), |_| 1);
+    let reader = table.reader(1.0 / VIEW_POINTS as f32);
+    (0..count)
+        .map(|frame| {
+            let position = only.unwrap_or(frame as f32 / (count.max(2) - 1) as f32);
+            (0..VIEW_POINTS)
+                .map(|i| reader.sample(i as f32 / VIEW_POINTS as f32, position))
+                .collect()
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct Osc {
     /// One per unison copy, in cycles, 0..1.
@@ -177,5 +207,21 @@ impl Oscillator for Osc {
                 right[i] += samples[i] * to_right;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_of_a_table_follows_the_settings() {
+        let saw = preview(0.0, 1.0, 0.0, None);
+        assert_eq!((saw.len(), saw[0].len()), (1, VIEW_POINTS));
+        assert!(saw[0][VIEW_POINTS / 4] < -0.3 && saw[0][3 * VIEW_POINTS / 4] > 0.3);
+        let organ = preview(1.0, 0.0, 4.0, None);
+        assert!(organ.len() > 1 && organ.len() <= VIEW_FRAMES);
+        assert_ne!(organ[0], organ[organ.len() - 1]);
+        assert!(preview(2.0, 0.0, 0.0, None).is_empty());
     }
 }

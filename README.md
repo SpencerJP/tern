@@ -2,7 +2,7 @@
 
 A wavetable synth VST3 for Ableton Live: a Rust engine with a TypeScript UI. "Tern" is a codename.
 
-**State: milestone 5.** Three wavetable oscillators, a sub oscillator, noise, two filters, four
+**State: milestone 6.** Three wavetable oscillators, a sub oscillator, noise, two filters, four
 envelopes, eight LFOs, four macros, a modulation matrix, ten effects and 32 voices, playable in Live, in a
 browser without Live, and renderable from the command line. [PLAN.md](PLAN.md) has what comes
 next.
@@ -45,7 +45,7 @@ past them. **Filter Routing** on the Osc page puts the filters side by side or i
 **Envelopes.** Envelope 1 is the volume. Envelopes 2 to 4 do nothing until a route uses them.
 
 **LFOs.** Eight, at a rate in Hz or synced to the tempo. **Mode** is Retrigger (restarts with each
-note), Free or One Shot. There is no shape editor in the window yet; draw a shape from the command
+note), Free or One Shot. Shapes are drawn on the LFO page, or set from the command
 line.
 
 **Matrix.** A route lets a source move a control: velocity, note, mod wheel, aftertouch, an
@@ -73,6 +73,28 @@ cargo run -q -- lfo lfo1 "0,0;0.5,1;1,0"
 point is `x,y` from 0 to 1, with an optional curve from -1 to 1 towards the next point. Routes and
 shapes are saved inside the Live set or patch, but Live does not mark the set as changed by them
 alone, so save it yourself. There is no pitch bend yet.
+
+## Using the window
+
+- **Knobs:** drag up or down, or use the wheel. Shift is fine control, double-click resets, and
+  double-clicking the number lets you type one.
+- **Modulation:** drag a source (the row under the page tabs) onto a knob. The knob shows a ring
+  and a small amount label: drag the label to change the amount, double-click it to remove the
+  route. Clicking a source opens its page.
+- **Wavetable:** each oscillator draws its table. Drag it up or down to change Position.
+- **Envelopes:** drag the large dots for times and sustain, the small ones to bend a stage.
+- **LFOs:** drag points and curves. Double-click adds or removes a point. Drawing on a built-in
+  shape makes your own copy and sets Shape to Custom.
+- **Presets:** `‹` and `›` step through them; **Presets** lists, saves and loads. `Init` resets
+  everything. They are patch files in `%USERPROFILE%\.tern\presets`.
+- **Undo** and **Redo** reverse edits made in the window or from the command line, not Live's
+  automation. In a browser Ctrl+Z and Ctrl+Y work too; inside Live those keys stay Live's.
+
+```powershell
+cargo run -q -- preset ls
+```
+
+`preset load <name>`, `preset save <name>`, `undo` and `redo` work the same way.
 
 ## Effects
 
@@ -304,6 +326,6 @@ parts such as delay lines live in `crates/dsp`.
 
 ## Where Tern puts files
 
-All under `%USERPROFILE%\.tern`: `vst3` (installed plugins, unless you chose another folder),
+All under `%USERPROFILE%\.tern`: `presets` (your saved presets), `vst3` (installed plugins, unless you chose another folder),
 `config.json` (your install folder), `instances` (one small file per running
 synth, with the token needed to control it) and `webview2` (browser data for the plugin window).

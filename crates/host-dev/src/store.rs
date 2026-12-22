@@ -7,7 +7,7 @@ use std::sync::{
 
 use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
-use tern_control::{Extras, ExtrasReceiver, Target, extras, param_info};
+use tern_control::{Extras, ExtrasReceiver, Target, capture, extras, param_info};
 use tern_engine::{Engine, Event, Patch, Transport, layout};
 use tern_protocol::ParamInfo;
 
@@ -76,15 +76,7 @@ impl Store {
     }
 
     pub fn patch_json(&self) -> String {
-        let values: Vec<f32> = (0..self.values.len()).map(|i| self.get(i)).collect();
-        let mut patch = Patch::from_values(&self.patch_name(), &values);
-        for (osc, table) in self.extras.tables() {
-            patch.set_table(osc, &table);
-        }
-        patch.set_routes(&self.extras.routes());
-        patch.set_lfos(&self.extras.lfos());
-        patch.set_fx_order(&self.extras.fx_order());
-        patch.to_json()
+        capture(self, &self.patch_name()).to_json()
     }
 
     /// Returns a warning for each thing in the patch that could not be used.

@@ -20,9 +20,9 @@ main {
   box-sizing: border-box;
   min-height: 100vh;
   padding: 20px 24px;
-  display: grid;
-  grid-template-rows: auto auto auto 1fr auto;
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 header,
@@ -30,6 +30,21 @@ footer {
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+header {
+  position: relative;
+  gap: 8px;
+}
+
+header button {
+  margin: 0;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 h1 {
@@ -76,7 +91,6 @@ button {
 }
 
 nav {
-  grid-row: 2;
   display: flex;
   gap: 4px;
 }
@@ -93,13 +107,12 @@ button[aria-expanded="true"] {
 }
 
 .error {
-  grid-row: 3;
   margin: 0;
   color: #ff8f8f;
 }
 
 .panels {
-  grid-row: 4;
+  flex: 1;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
@@ -173,7 +186,7 @@ h2 {
 
 .knob path {
   fill: none;
-  stroke-width: 7;
+  stroke-width: 6;
   stroke-linecap: round;
 }
 
@@ -191,7 +204,6 @@ h2 {
 }
 
 footer {
-  grid-row: 5;
   justify-content: space-between;
   color: var(--quiet);
 }
@@ -309,4 +321,171 @@ footer {
 
 .rack h2 {
   width: 100%;
+}
+
+.knob .ring {
+  stroke-width: 2.5;
+}
+
+.knob .entry {
+  width: 56px;
+  padding: 0 2px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.knob .amount {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+/* While a source is being dragged, show where it can be dropped. */
+body.wiring [data-mod] {
+  outline: 1px dashed var(--quiet);
+  border-radius: 8px;
+}
+
+body.wiring [data-mod].over {
+  outline: 2px solid var(--signal);
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.sources > span:first-child {
+  color: var(--quiet);
+  margin-right: 4px;
+}
+
+.sources button {
+  margin: 0;
+  padding: 1px 6px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.sources .held {
+  position: fixed;
+  z-index: 2;
+  transform: translate(8px, 8px);
+  pointer-events: none;
+  font-weight: 600;
+}
+
+.wave {
+  touch-action: none;
+  cursor: ns-resize;
+}
+
+.slots {
+  width: 100%;
+  display: flex;
+  gap: 3px;
+}
+
+.slots button {
+  margin: 0;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.lfo-editor {
+  width: 100%;
+}
+
+.lfo-editor p {
+  margin: 2px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.lfo-editor p button {
+  margin: 0;
+  padding: 1px 8px;
+}
+
+.editor {
+  width: 100%;
+  max-width: 800px;
+  touch-action: none;
+}
+
+.editor .area {
+  fill: var(--raised);
+}
+
+.editor .grid {
+  stroke: var(--line);
+  pointer-events: none;
+}
+
+.editor .shape {
+  fill: none;
+  stroke: var(--signal);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.editor .dot {
+  fill: var(--signal);
+  stroke: var(--ground);
+  stroke-width: 2;
+  cursor: move;
+}
+
+.editor .dot.curve {
+  fill: var(--ground);
+  stroke: var(--signal);
+  cursor: ns-resize;
+}
+
+.browser {
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  left: 40px;
+  width: 460px;
+  padding: 10px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px #0008;
+}
+
+.browser ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 260px;
+  overflow-y: auto;
+  columns: 2;
+}
+
+.browser li button {
+  width: 100%;
+  text-align: left;
+  margin-bottom: 3px;
+}
+
+.browser p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+/* Master is the least visited panel, so the oscillators come first. */
+.panels > section[aria-label="Master"] {
+  order: 1;
 }
