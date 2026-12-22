@@ -104,21 +104,31 @@ h2 {
   font-size: 14px;
 }
 
-.menu {
+.choices {
   width: 76px;
   display: grid;
-  justify-items: center;
-  gap: 8px;
+  gap: 2px;
+  font-size: 12px;
 }
 
-select {
-  width: 100%;
+.choices strong {
+  text-align: center;
+}
+
+.choices button {
   font: inherit;
   color: inherit;
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 6px;
-  padding: 4px;
+  padding: 1px 4px;
+  cursor: pointer;
+}
+
+.choices button[aria-checked="true"] {
+  border-color: var(--signal);
+  color: var(--signal);
+  font-weight: 600;
 }
 
 .knob {

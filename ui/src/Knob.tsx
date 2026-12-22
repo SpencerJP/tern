@@ -14,27 +14,36 @@ function arc(from: number, to: number) {
   return `M ${point(from)} A 32 32 0 ${to - from > 180 ? 1 : 0} 1 ${point(to)}`;
 }
 
-/** A menu for named values, a knob for numbers. */
+/** Buttons for named values, a knob for numbers. */
 export function Control(props: Props) {
-  return props.param.choices.length ? <Menu {...props} /> : <Knob {...props} />;
+  return props.param.choices.length ? <Choices {...props} /> : <Knob {...props} />;
 }
 
-function Menu({ param, label }: Props) {
+/**
+ * Every option is on screen. A `<select>` opens its list in a separate window, which closes at once
+ * inside a plugin, because focus goes back to the host.
+ */
+function Choices({ param, label }: Props) {
   return (
-    <label className="menu">
+    <div className="choices" role="radiogroup" aria-label={param.name}>
       <strong>{label}</strong>
-      <select
-        aria-label={param.name}
-        value={param.value}
-        onChange={(e) => edit(param.id, Number(e.target.value))}
-      >
-        {param.choices.map((choice, i) => (
-          <option key={choice} value={i}>
-            {choice}
-          </option>
-        ))}
-      </select>
-    </label>
+      {param.choices.map((choice, i) => (
+        <button
+          key={choice}
+          type="button"
+          role="radio"
+          aria-checked={param.value === i}
+          onClick={() => {
+            // A whole gesture, so Live records it as one automation edit.
+            beginEdit(param.id);
+            edit(param.id, i);
+            endEdit(param.id);
+          }}
+        >
+          {choice}
+        </button>
+      ))}
+    </div>
   );
 }
 
