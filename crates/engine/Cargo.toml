@@ -9,3 +9,6 @@ workspace = true
 
 [dependencies]
 tern-dsp.workspace = true
+# The patch format is JSON.
+serde.workspace = true
+serde_json.workspace = true

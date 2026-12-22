@@ -1,16 +1,25 @@
 //! The synth engine. Knows nothing about plugins, windows, networks or audio devices.
 //!
-//! M0 version: a polyphonic sine and one gain parameter. M1 replaces the parameter table with
-//! the module registry; `process` keeps this shape.
+//! The plugin, the CLI and (later) the dev host all call `Engine::process`, so what the CLI
+//! renders is what Live plays.
 
-mod params;
-pub use params::{PARAMS, ParamDesc, STRESS_PARAM_COUNT, param_index, stress_param_id};
+mod module;
+mod modules;
+pub mod params;
+pub mod patch;
+pub mod registry;
+mod voice;
 
-use tern_dsp::{LinearSmoother, db_to_gain, note_to_hz};
+pub use module::{BlockCtx, CHUNK, ModSource, Oscillator, ParamBlock};
+pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
+pub use patch::Patch;
 
-const MAX_VOICES: usize = 16;
-const ATTACK_SECONDS: f32 = 0.002;
-const RELEASE_SECONDS: f32 = 0.02;
+use tern_dsp::{FlushToZero, LinearSmoother, Random, db_to_gain};
+use voice::Voice;
+
+pub const MAX_VOICES: usize = 32;
+/// Headroom, so a chord does not clip.
+const VOICE_GAIN: f32 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
@@ -26,229 +35,185 @@ pub struct TimedEvent {
     pub event: Event,
 }
 
+/// The host's song position. Tempo-synced LFOs will use it in M4.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Transport {
+    pub tempo: f32,
+    pub playing: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
-struct Voice {
-    active: bool,
-    held: bool,
-    note: u8,
-    phase: f32,
-    phase_inc: f32,
-    level: f32,
-    velocity: f32,
-    age: u64,
+pub struct EngineConfig {
+    /// For random phase. The same seed and notes give the same audio.
+    pub seed: u64,
 }
 
 pub struct Engine {
+    config: EngineConfig,
     sample_rate: f32,
-    voices: [Voice; MAX_VOICES],
-    gain: LinearSmoother,
-    counter: u64,
+    voices: Vec<Voice>,
+    smoothers: Vec<LinearSmoother>,
+    /// Parameter values at the start and end of the current chunk.
+    start: Vec<f32>,
+    end: Vec<f32>,
+    random: Random,
+    /// Samples processed since the last reset. Chunk boundaries follow this, not the host's
+    /// buffers, so the buffer size does not change the sound.
+    clock: u64,
+    notes_started: u64,
 }
 
 impl Default for Engine {
     fn default() -> Self {
-        Self::new()
+        Self::new(EngineConfig::default())
     }
 }
 
 impl Engine {
-    pub fn new() -> Self {
+    /// Allocates everything the engine will ever use.
+    pub fn new(config: EngineConfig) -> Self {
+        let defaults = layout().defaults();
         Self {
+            config,
             sample_rate: 48_000.0,
-            voices: [Voice::default(); MAX_VOICES],
-            gain: LinearSmoother::new(db_to_gain(PARAMS[0].default)),
-            counter: 0,
+            voices: (0..MAX_VOICES).map(|_| Voice::new(layout())).collect(),
+            smoothers: defaults.iter().map(|v| LinearSmoother::new(*v)).collect(),
+            start: defaults.clone(),
+            end: defaults,
+            random: Random::new(config.seed),
+            clock: 0,
+            notes_started: 0,
         }
     }
 
-    /// Not real-time safe in later milestones. Call before processing starts.
+    /// Not real-time. Call before processing starts.
     pub fn prepare(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;
-        self.gain.prepare(sample_rate, 10.0);
+        for (smoother, param) in self.smoothers.iter_mut().zip(&layout().params) {
+            smoother.prepare(sample_rate, param.desc.smoothing_ms);
+        }
+        for voice in &mut self.voices {
+            voice.prepare(sample_rate);
+        }
         self.reset();
     }
 
+    /// Silences everything and applies pending parameter changes at once.
     pub fn reset(&mut self) {
-        self.voices = [Voice::default(); MAX_VOICES];
-    }
-
-    pub fn set_gain_db(&mut self, db: f32) {
-        self.gain.set_target(db_to_gain(db));
-    }
-
-    /// Real-time safe. `events` must be sorted by offset. The block is split at each event, and
-    /// nothing is buffered, so the engine adds no latency.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], events: &[TimedEvent]) {
-        let len = left.len().min(right.len());
-        let mut pos = 0;
-        for timed in events {
-            let end = timed.offset.min(len);
-            if end > pos {
-                self.render(&mut left[pos..end], &mut right[pos..end]);
-                pos = end;
-            }
-            self.handle(timed.event);
+        for (i, smoother) in self.smoothers.iter_mut().enumerate() {
+            smoother.snap(smoother.target());
+            self.start[i] = smoother.target();
+            self.end[i] = smoother.target();
         }
-        if pos < len {
-            self.render(&mut left[pos..len], &mut right[pos..len]);
+        for voice in &mut self.voices {
+            voice.reset();
+        }
+        self.random = Random::new(self.config.seed);
+        self.clock = 0;
+        self.notes_started = 0;
+    }
+
+    /// Changes a parameter, by its position in `layout()`, in real units. Real-time safe.
+    pub fn set_param(&mut self, index: usize, value: f32) {
+        let Some(param) = layout().params.get(index) else {
+            return;
+        };
+        if !value.is_finite() {
+            return;
+        }
+        let value = param.desc.range.clamp(value);
+        let smoother = &mut self.smoothers[index];
+        if param.desc.smoothing_ms > 0.0 {
+            smoother.set_target(value);
+        } else {
+            smoother.snap(value);
         }
     }
 
-    fn handle(&mut self, event: Event) {
+    /// Acts on a note right now, at the current position.
+    pub fn handle(&mut self, event: Event) {
         match event {
             Event::NoteOn { note, velocity } => {
-                self.counter += 1;
+                self.notes_started += 1;
                 let index = self.pick_voice();
-                let voice = &mut self.voices[index];
-                // Keep phase and level when stealing, so the change does not click.
-                if !voice.active {
-                    voice.phase = 0.0;
-                    voice.level = 0.0;
-                }
-                voice.active = true;
-                voice.held = true;
-                voice.note = note;
-                voice.velocity = velocity;
-                voice.age = self.counter;
-                voice.phase_inc = note_to_hz(note as f32) / self.sample_rate;
+                self.voices[index].start(
+                    note,
+                    velocity.clamp(0.0, 1.0),
+                    self.notes_started,
+                    &self.smoothers,
+                    &mut self.random,
+                );
             }
             Event::NoteOff { note } => {
-                for voice in self.voices.iter_mut().filter(|v| v.note == note) {
-                    voice.held = false;
+                for voice in self.voices.iter_mut().filter(|v| v.note() == note) {
+                    voice.release();
                 }
             }
-            Event::AllNotesOff => self.voices.iter_mut().for_each(|v| v.held = false),
+            Event::AllNotesOff => self.voices.iter_mut().for_each(Voice::release),
         }
     }
 
     /// A free voice, else the oldest released one, else the oldest.
     fn pick_voice(&self) -> usize {
-        let mut best = 0;
-        for (i, voice) in self.voices.iter().enumerate() {
-            if !voice.active {
-                return i;
-            }
-            let current = &self.voices[best];
-            if (voice.held, voice.age) < (current.held, current.age) {
-                best = i;
-            }
-        }
-        best
+        let free = self.voices.iter().position(|v| !v.is_active());
+        free.unwrap_or_else(|| {
+            let ranked = self.voices.iter().enumerate();
+            ranked
+                .min_by_key(|(_, v)| (v.is_held(), v.age()))
+                .map_or(0, |(i, _)| i)
+        })
     }
 
-    fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let attack = 1.0 / (ATTACK_SECONDS * self.sample_rate);
-        let release = 1.0 / (RELEASE_SECONDS * self.sample_rate);
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let mut sum = 0.0;
-            for voice in self.voices.iter_mut().filter(|v| v.active) {
-                if voice.held {
-                    voice.level = (voice.level + attack).min(1.0);
-                } else {
-                    voice.level -= release;
-                    if voice.level <= 0.0 {
-                        voice.active = false;
-                        continue;
-                    }
-                }
-                voice.phase += voice.phase_inc;
-                voice.phase -= voice.phase.floor();
-                sum += (voice.phase * std::f32::consts::TAU).sin() * voice.level * voice.velocity;
+    /// Real-time safe. `events` must be sorted by offset. The block is split at each event and
+    /// every `CHUNK` samples, and nothing is buffered, so the engine adds no latency.
+    pub fn process(&mut self, out: [&mut [f32]; 2], events: &[TimedEvent], _transport: &Transport) {
+        let _flush = FlushToZero::enable();
+        let [left, right] = out;
+        let len = left.len().min(right.len());
+        let mut events = events.iter().peekable();
+        let mut pos = 0;
+        while pos < len {
+            while let Some(timed) = events.next_if(|e| e.offset <= pos) {
+                self.handle(timed.event);
             }
-            let out = sum * 0.25 * self.gain.next_value();
-            *l = out;
-            *r = out;
+            let to_boundary = CHUNK - (self.clock % CHUNK as u64) as usize;
+            let mut end = len.min(pos + to_boundary);
+            if let Some(next) = events.peek() {
+                end = end.min(next.offset);
+            }
+            self.render(&mut left[pos..end], &mut right[pos..end]);
+            pos = end;
         }
+        // Events at or past the end of the block still count.
+        for timed in events {
+            self.handle(timed.event);
+        }
+    }
+
+    /// At most `CHUNK` samples.
+    fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let len = left.len();
+        for (i, smoother) in self.smoothers.iter_mut().enumerate() {
+            self.start[i] = smoother.current();
+            self.end[i] = smoother.advance(len as u32);
+        }
+        left.fill(0.0);
+        right.fill(0.0);
+        for voice in self.voices.iter_mut().filter(|v| v.is_active()) {
+            voice.render(left, right, &self.start, &self.end, self.sample_rate);
+        }
+        // The master module is first in the registry, so its parameters start at 0.
+        let gain = modules::master::GAIN;
+        let from = db_to_gain(self.start[gain]) * VOICE_GAIN;
+        let step = (db_to_gain(self.end[gain]) * VOICE_GAIN - from) / len as f32;
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let gain = from + step * (i + 1) as f32;
+            *l *= gain;
+            *r *= gain;
+        }
+        self.clock += len as u64;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn note_on(offset: usize) -> TimedEvent {
-        let event = Event::NoteOn {
-            note: 69,
-            velocity: 1.0,
-        };
-        TimedEvent { offset, event }
-    }
-
-    fn note_off(offset: usize) -> TimedEvent {
-        let event = Event::NoteOff { note: 69 };
-        TimedEvent { offset, event }
-    }
-
-    fn render(total: usize, block: usize, events: &[TimedEvent], rate: f32) -> Vec<f32> {
-        let mut engine = Engine::new();
-        engine.prepare(rate);
-        let (mut left, mut right) = (vec![0.0; total], vec![0.0; total]);
-        let mut pos = 0;
-        while pos < total {
-            let end = (pos + block).min(total);
-            let local: Vec<_> = events
-                .iter()
-                .filter(|e| (pos..end).contains(&e.offset))
-                .map(|e| TimedEvent {
-                    offset: e.offset - pos,
-                    ..*e
-                })
-                .collect();
-            engine.process(&mut left[pos..end], &mut right[pos..end], &local);
-            pos = end;
-        }
-        left
-    }
-
-    #[test]
-    fn zero_latency() {
-        for start in [0, 1, 31, 32, 33, 500] {
-            let out = render(1024, 64, &[note_on(start)], 48_000.0);
-            assert!(
-                out[..start].iter().all(|s| *s == 0.0),
-                "sound before {start}"
-            );
-            assert!(out[start] != 0.0, "no sound on the note's sample, {start}");
-        }
-    }
-
-    #[test]
-    fn block_size_does_not_change_the_sound() {
-        let events = [note_on(100), note_off(3000)];
-        let reference = render(8192, 8192, &events, 48_000.0);
-        for block in [1, 17, 64, 512, 2048] {
-            let out = render(8192, block, &events, 48_000.0);
-            assert_eq!(out, reference, "block {block}");
-        }
-    }
-
-    #[test]
-    fn pitch_is_right_at_every_sample_rate() {
-        for rate in [44_100.0, 48_000.0, 96_000.0] {
-            let out = render(rate as usize, 256, &[note_on(0)], rate);
-            let crossings = out.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
-            assert!((439..=441).contains(&crossings), "{crossings} Hz at {rate}");
-        }
-    }
-
-    #[test]
-    fn released_notes_end_in_silence() {
-        let out = render(8000, 128, &[note_on(0), note_off(1000)], 48_000.0);
-        assert!(out[4000..].iter().all(|s| *s == 0.0));
-    }
-
-    #[test]
-    fn more_notes_than_voices_is_fine() {
-        let events: Vec<_> = (0..64)
-            .map(|i| TimedEvent {
-                offset: i * 10,
-                event: Event::NoteOn {
-                    note: 30 + i as u8,
-                    velocity: 1.0,
-                },
-            })
-            .collect();
-        let out = render(4096, 64, &events, 48_000.0);
-        assert!(out.iter().all(|s| s.is_finite() && s.abs() < 8.0));
-    }
-}
+mod tests;

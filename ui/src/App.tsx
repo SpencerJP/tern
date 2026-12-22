@@ -1,10 +1,16 @@
 import { useSyncExternalStore } from "react";
-import { Knob } from "./Knob";
-import { plugin, rename, setNaming, store, tellWindow } from "./connection";
+import { Control } from "./Knob";
+import { type Param, plugin, rename, setNaming, store, tellWindow } from "./connection";
 
 export function App() {
   const { connected, params, patch, error } = useSyncExternalStore(store.subscribe, store.get);
-  const visible = [...params.values()].filter((p) => !p.id.startsWith("test."));
+  // One panel per module slot: "osc1.level" belongs to "osc1", titled "Osc 1".
+  const panels = new Map<string, Param[]>();
+  for (const param of params.values()) {
+    const slot = param.id.split(".")[0] ?? "";
+    if (slot === "test") continue;
+    panels.set(slot, [...(panels.get(slot) ?? []), param]);
+  }
 
   return (
     <main>
@@ -25,11 +31,19 @@ export function App() {
         </span>
       </header>
       {error && <p className="error">{error}</p>}
-      <section aria-label="Master">
-        {visible.map((param) => (
-          <Knob key={param.id} param={param} />
-        ))}
-      </section>
+      <div className="panels">
+        {[...panels].map(([slot, members]) => {
+          const title = slot.replace(/^./, (c) => c.toUpperCase()).replace(/(\d+)$/, " $1");
+          return (
+            <section key={slot} aria-label={title}>
+              <h2>{title}</h2>
+              {members.map((param) => (
+                <Control key={param.id} param={param} label={param.name.slice(title.length + 1)} />
+              ))}
+            </section>
+          );
+        })}
+      </div>
       <footer>
         <span>
           {plugin.branch} {plugin.commit}

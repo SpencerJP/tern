@@ -9,6 +9,8 @@ workspace = true
 
 [dependencies]
 tern-control.workspace = true
+tern-dsp.workspace = true
+tern-engine.workspace = true
 tern-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true

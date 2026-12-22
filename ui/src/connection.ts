@@ -8,6 +8,9 @@ export type Param = {
   default: number;
   unit: string;
   value: number;
+  choices: string[];
+  skew: number;
+  step: number;
 };
 
 type ServerMessage =

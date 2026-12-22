@@ -11,6 +11,12 @@ pub struct ParamInfo {
     pub default: f32,
     pub unit: String,
     pub value: f32,
+    /// Names of the values 0, 1, 2, ... Empty for numbers.
+    pub choices: Vec<String>,
+    /// Knob travel is `((value - min) / (max - min)) ^ skew`.
+    pub skew: f32,
+    /// The smallest change, or 0 for any.
+    pub step: f32,
 }
 
 /// `seq` is echoed in the reply, so a client can match replies to requests.

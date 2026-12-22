@@ -297,13 +297,19 @@ fn handle(shared: &Shared, request: Request) -> ServerMessage {
 
 fn unknown(shared: &Shared, id: &str) -> String {
     let params = shared.target.params();
-    let nearest = params.iter().map(|p| (edit_distance(&p.id, id), &p.id));
-    match nearest.min() {
-        Some((distance, best)) if distance <= 3 => {
-            format!("unknown param \"{id}\"; did you mean \"{best}\"?")
-        }
-        _ => format!("unknown param \"{id}\"; run `tern describe` for the list"),
+    match nearest(id, params.iter().map(|p| p.id.as_str())) {
+        Some(best) => format!("unknown param \"{id}\"; did you mean \"{best}\"?"),
+        None => format!("unknown param \"{id}\"; run `tern describe` for the list"),
     }
+}
+
+/// The closest known name to a mistyped one, if any is close.
+pub fn nearest<'a>(wanted: &str, known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let ranked = known.map(|name| (edit_distance(name, wanted), name));
+    ranked
+        .min()
+        .filter(|(distance, _)| *distance <= 3)
+        .map(|(_, name)| name)
 }
 
 fn edit_distance(a: &str, b: &str) -> usize {
@@ -342,6 +348,9 @@ mod tests {
                 default: 0.0,
                 unit: "dB".into(),
                 value: *self.0.lock().unwrap(),
+                choices: Vec::new(),
+                skew: 1.0,
+                step: 0.0,
             }]
         }
         fn value(&self, id: &str) -> Option<f32> {

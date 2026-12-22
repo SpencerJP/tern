@@ -1974,6 +1974,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tern-control",
+ "tern-dsp",
+ "tern-engine",
  "tern-protocol",
 ]
 
@@ -1996,6 +1998,8 @@ version = "0.1.0"
 name = "tern-engine"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "tern-dsp",
 ]
 
@@ -2031,6 +2035,7 @@ name = "tern-test-host"
 version = "0.1.0"
 dependencies = [
  "tern-control",
+ "tern-engine",
  "tern-protocol",
  "vst3",
  "windows",

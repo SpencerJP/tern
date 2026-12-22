@@ -124,7 +124,12 @@ fn step_inside(name: &str, check: impl FnOnce() -> Result) -> Result {
 fn check_params(library: &Library, stress: bool) -> Result<ParamID> {
     let instance = library.instantiate()?;
     let params = instance.params();
-    let wanted = if stress { 601 } else { 1 };
+    let extra = if stress {
+        tern_engine::params::STRESS_PARAM_COUNT
+    } else {
+        0
+    };
+    let wanted = tern_engine::layout().params.len() + extra;
     ensure(params.len() == wanted, || {
         format!("expected {wanted} parameters, found {}", params.len())
     })?;

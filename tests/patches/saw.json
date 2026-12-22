@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "Saw",
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "env1.release": 0.1
+  }
+}

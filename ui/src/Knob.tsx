@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { type Param, beginEdit, edit, endEdit } from "./connection";
 
+type Props = { param: Param; label: string };
+
 const SWEEP = 270;
 const PIXELS_FOR_FULL_RANGE = 200;
 
@@ -12,11 +14,42 @@ function arc(from: number, to: number) {
   return `M ${point(from)} A 32 32 0 ${to - from > 180 ? 1 : 0} 1 ${point(to)}`;
 }
 
+/** A menu for named values, a knob for numbers. */
+export function Control(props: Props) {
+  return props.param.choices.length ? <Menu {...props} /> : <Knob {...props} />;
+}
+
+function Menu({ param, label }: Props) {
+  return (
+    <label className="menu">
+      <strong>{label}</strong>
+      <select
+        aria-label={param.name}
+        value={param.value}
+        onChange={(e) => edit(param.id, Number(e.target.value))}
+      >
+        {param.choices.map((choice, i) => (
+          <option key={choice} value={i}>
+            {choice}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 /** Drag up or down. Shift is fine control, double-click resets. */
-export function Knob({ param }: { param: Param }) {
-  const drag = useRef<{ y: number; value: number } | null>(null);
+function Knob({ param, label }: Props) {
+  /** Travel runs from 0 to 1, and is kept unrounded so stepped knobs can be dragged slowly. */
+  const drag = useRef<{ y: number; travel: number } | null>(null);
   const range = param.max - param.min;
-  const turned = ((param.value - param.min) / range) * SWEEP;
+  const travelOf = (value: number) => Math.pow((value - param.min) / range, param.skew);
+  const valueAt = (travel: number) => {
+    const value = param.min + range * Math.pow(travel, 1 / param.skew);
+    return param.step ? Math.round(value / param.step) * param.step : value;
+  };
+  const turned = travelOf(param.value) * SWEEP;
+  const decimals = param.step ? 0 : param.unit === "s" ? 3 : 1;
 
   const finish = () => {
     if (!drag.current) return;
@@ -34,16 +67,16 @@ export function Knob({ param }: { param: Param }) {
       aria-valuenow={param.value}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { y: e.clientY, value: param.value };
+        drag.current = { y: e.clientY, travel: travelOf(param.value) };
         beginEdit(param.id);
       }}
       onPointerMove={(e) => {
         if (!drag.current) return;
-        const speed = (e.shiftKey ? 0.1 : 1) * (range / PIXELS_FOR_FULL_RANGE);
-        const next = drag.current.value + (drag.current.y - e.clientY) * speed;
-        const value = Math.min(param.max, Math.max(param.min, next));
-        drag.current = { y: e.clientY, value };
-        edit(param.id, value);
+        const speed = (e.shiftKey ? 0.1 : 1) / PIXELS_FOR_FULL_RANGE;
+        const next = drag.current.travel + (drag.current.y - e.clientY) * speed;
+        const travel = Math.min(1, Math.max(0, next));
+        drag.current = { y: e.clientY, travel };
+        edit(param.id, valueAt(travel));
       }}
       onPointerUp={finish}
       onPointerCancel={finish}
@@ -53,9 +86,9 @@ export function Knob({ param }: { param: Param }) {
         <path className="track" d={arc(0, SWEEP)} />
         <path className="fill" d={arc(0, Math.max(turned, 0.1))} />
       </svg>
-      <strong>{param.name}</strong>
+      <strong>{label}</strong>
       <output>
-        {param.value.toFixed(1)} {param.unit}
+        {param.value.toFixed(decimals)} {param.unit}
       </output>
     </div>
   );

@@ -1,5 +1,12 @@
 //! Pure DSP maths. No I/O, no allocation in processing code.
 
+mod denormals;
+mod fft;
+mod random;
+pub use denormals::FlushToZero;
+pub use fft::fft;
+pub use random::Random;
+
 /// MIDI note number to frequency in Hz (A4 = note 69 = 440 Hz).
 pub fn note_to_hz(note: f32) -> f32 {
     440.0 * ((note - 69.0) / 12.0).exp2()
@@ -48,6 +55,26 @@ impl LinearSmoother {
             self.remaining = self.ramp_samples;
             self.step = (target - self.current) / self.ramp_samples as f32;
         }
+    }
+
+    pub fn target(&self) -> f32 {
+        self.target
+    }
+
+    pub fn current(&self) -> f32 {
+        self.current
+    }
+
+    /// The same as calling `next_value` `samples` times.
+    pub fn advance(&mut self, samples: u32) -> f32 {
+        let steps = samples.min(self.remaining);
+        self.remaining -= steps;
+        self.current = if self.remaining == 0 {
+            self.target
+        } else {
+            self.current + self.step * steps as f32
+        };
+        self.current
     }
 
     pub fn next_value(&mut self) -> f32 {

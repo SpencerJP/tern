@@ -81,16 +81,49 @@ button {
   color: #ff8f8f;
 }
 
-section {
+.panels {
   grid-row: 3;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+section {
   display: flex;
   flex-wrap: wrap;
-  place-content: center;
-  gap: 24px;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+h2 {
+  width: 56px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.menu {
+  width: 76px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+select {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px;
 }
 
 .knob {
-  width: 130px;
+  width: 76px;
+  font-size: 12px;
   display: grid;
   justify-items: center;
   cursor: ns-resize;
@@ -98,7 +131,7 @@ section {
 }
 
 .knob svg {
-  width: 100%;
+  width: 60px;
 }
 
 .knob path {

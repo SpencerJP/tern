@@ -2,10 +2,10 @@
 
 A wavetable synth VST3 for Ableton Live: a Rust engine with a TypeScript UI. "Tern" is a codename.
 
-**State: milestone 0.** It plays a polyphonic sine with one gain control. It exists to prove that
-the plugin, its web UI and command-line control work before the synth is built. See
-[PLAN.md](PLAN.md) for what comes next and [docs/m0-findings.md](docs/m0-findings.md) for what has
-been tested.
+**State: milestone 1.** Three oscillators (sine, saw, square, triangle), a volume envelope and
+32 voices, playable in Live and renderable from the command line. Wavetables, filters and effects
+come later; see [PLAN.md](PLAN.md). [docs/m0-findings.md](docs/m0-findings.md) records what was
+tested in Live for milestone 0.
 
 ## First-time setup
 
@@ -78,16 +78,34 @@ need `install --dev` with Live closed.
 
 Developing without Ableton (`cargo xtask dev`: real audio, UI in a browser) is milestone 2.
 
+## Hear changes without Ableton
+
+These need no running synth. `render` uses the same engine code as the plugin.
+
+```powershell
+cargo run -q --release -p tern-cli -- render --notes "C3:0:1,G3:0.5:1" -o out.wav
+```
+
+```powershell
+cargo run -q --release -p tern-cli -- analyze out.wav
+```
+
+```powershell
+cargo run -q -- describe osc1
+```
+
+`--notes` is `NOTE:START:LENGTH[:VELOCITY]`, comma-separated, in seconds. **C4 is middle C (MIDI
+60); Ableton calls the same key C3.** `render` also takes `--patch file.json`, `--set id=value`
+(repeatable, such as `--set osc1.basic.shape=square`), `--seed`, `--rate` and `--block`. See
+`tests/patches/` for a patch file. `analyze` reads any WAV and reports pitch, loudness,
+brightness, attack, length, stereo width, DC and clicks.
+
 ## Control a running synth from the command line
 
 With Tern loaded in Live:
 
 ```powershell
 cargo run -q -- ls
-```
-
-```powershell
-cargo run -q -- describe
 ```
 
 ```powershell
@@ -102,7 +120,7 @@ cargo run -q -- get master.gain
 cargo run -q -- name "Fat Bass"
 ```
 
-Add `-i <instance>` when several are running, and `--json` to `ls` or `describe` for structured
+Add `-i <instance>` when several are running, and `--json` to `ls`, `describe` or `analyze` for structured
 output. Exit codes: 0 worked, 1 failed, 2 wrong usage. To have a `tern` command everywhere, run
 `cargo install --path crates/cli`.
 
@@ -144,7 +162,7 @@ It edits that CSS file for a moment and puts it back.
 
 ```text
 crates/dsp        DSP maths
-crates/engine     voices and parameters; no I/O
+crates/engine     voices, parameters and patches; no I/O. One file per module in src/modules
 crates/protocol   messages shared by the UI, CLI and plugin
 crates/control    WebSocket server and client, instance discovery
 crates/cli        the `tern` command
@@ -154,6 +172,13 @@ crates/host-dev   standalone audio (milestone 2)
 xtask/            the commands above
 ui/               React + Vite + TypeScript
 ```
+
+## Add a parameter or module
+
+A module is one file in `crates/engine/src/modules` plus one line in `registry.rs`. The CLI, the
+plugin's parameters and the UI all follow from it. Parameter IDs are permanent: after adding one,
+add the line the failing `param_ids` test prints to `tests/golden/param_ids/`. For a whole new
+module, `$env:TERN_RECORD_IDS=1; cargo test -p tern-engine` writes its file.
 
 ## Where Tern puts files
 

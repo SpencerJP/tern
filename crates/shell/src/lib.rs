@@ -8,7 +8,7 @@ mod remote;
 use std::sync::Arc;
 
 use nice_plug::prelude::*;
-use tern_engine::{Engine, Event, TimedEvent};
+use tern_engine::{Engine, Event, Transport, layout};
 
 use editor::TernEditor;
 use params::ShellParams;
@@ -25,9 +25,18 @@ impl Default for Tern {
     fn default() -> Self {
         Self {
             params: Arc::new(ShellParams::new()),
-            engine: Engine::new(),
+            engine: Engine::default(),
             context: ContextSlot::default(),
             server: None,
+        }
+    }
+}
+
+impl Tern {
+    /// Real-time safe. The engine's parameters are first in the host's list, in the same order.
+    fn send_params(&mut self) {
+        for index in 0..layout().params.len() {
+            self.engine.set_param(index, self.params.get(index).value());
         }
     }
 }
@@ -71,6 +80,8 @@ impl Plugin for Tern {
         config: &BufferConfig,
         _context: &mut impl ActivateContext<Self>,
     ) -> bool {
+        // Before preparing, so a restored set starts at its values instead of gliding there.
+        self.send_params();
         self.engine.prepare(config.sample_rate);
         if let Some(server) = &self.server {
             server.url();
@@ -88,7 +99,12 @@ impl Plugin for Tern {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        self.engine.set_gain_db(self.params.get(0).value());
+        self.send_params();
+        let host = context.transport();
+        let transport = Transport {
+            tempo: host.tempo.unwrap_or(120.0) as f32,
+            playing: host.playing,
+        };
 
         let [left, right] = buffer.as_slice() else {
             return ProcessStatus::Error("expected a stereo output");
@@ -98,8 +114,8 @@ impl Plugin for Tern {
         let mut pos = 0;
         while let Some(note) = context.next_event() {
             let end = (note.timing() as usize).clamp(pos, len);
-            self.engine
-                .process(&mut left[pos..end], &mut right[pos..end], &[]);
+            let out = [&mut left[pos..end], &mut right[pos..end]];
+            self.engine.process(out, &[], &transport);
             pos = end;
             let event = match note {
                 NoteEvent::NoteOn { key, velocity, .. } => Event::NoteOn {
@@ -114,11 +130,10 @@ impl Plugin for Tern {
                 }
                 _ => continue,
             };
-            let now = [TimedEvent { offset: 0, event }];
-            self.engine.process(&mut [], &mut [], &now);
+            self.engine.handle(event);
         }
-        self.engine
-            .process(&mut left[pos..], &mut right[pos..], &[]);
+        let out = [&mut left[pos..], &mut right[pos..]];
+        self.engine.process(out, &[], &transport);
         ProcessStatus::KeepAlive
     }
 }

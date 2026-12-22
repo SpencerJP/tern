@@ -1,0 +1,27 @@
+osc1.on = Off|On
+osc1.level
+osc1.pan
+osc1.phase
+osc1.random
+osc1.octave
+osc1.semi
+osc1.fine
+osc1.basic.shape = Sine|Saw|Square|Triangle
+osc2.on = Off|On
+osc2.level
+osc2.pan
+osc2.phase
+osc2.random
+osc2.octave
+osc2.semi
+osc2.fine
+osc2.basic.shape = Sine|Saw|Square|Triangle
+osc3.on = Off|On
+osc3.level
+osc3.pan
+osc3.phase
+osc3.random
+osc3.octave
+osc3.semi
+osc3.fine
+osc3.basic.shape = Sine|Saw|Square|Triangle

@@ -9,7 +9,7 @@ use std::{
 };
 
 use nice_plug::prelude::*;
-use nice_plug_core::{context::gui::GuiContext, params::InternalParamMut};
+use nice_plug_core::context::gui::GuiContext;
 use tern_control::{Server, Target};
 use tern_protocol::{InstanceInfo, ParamInfo};
 
@@ -44,9 +44,7 @@ pub fn apply(edit: HostEdit, params: &ShellParams, slot: &ContextSlot) {
             }
             (Some(c), HostEdit::End(i)) => c.raw_end_set_parameter(params.get(i).as_ptr()),
             // The window was never opened: change the sound, but the host is not told.
-            (None, HostEdit::Set(i, v)) => {
-                params.get(i)._internal_set_normalized_value(v);
-            }
+            (None, HostEdit::Set(i, v)) => params.get(i).set_unseen(v),
             (None, _) => {}
         }
     }
@@ -70,31 +68,40 @@ impl Target for Remote {
     fn params(&self) -> Vec<ParamInfo> {
         self.params
             .iter()
-            .map(|(id, p)| ParamInfo {
-                id: id.to_owned(),
-                name: p.name().to_owned(),
-                min: p.preview_plain(0.0),
-                max: p.preview_plain(1.0),
-                default: p.default_plain_value(),
-                unit: p.unit().to_owned(),
-                value: p.unmodulated_plain_value(),
+            .enumerate()
+            .map(|(i, (id, p))| {
+                let desc = self.params.desc(i);
+                let choices = desc.map_or(&[][..], |d| d.range.choices());
+                let stepped = desc.is_some_and(|d| d.range.is_stepped());
+                ParamInfo {
+                    id: id.to_owned(),
+                    name: p.name().to_owned(),
+                    min: p.plain(0.0),
+                    max: p.plain(1.0),
+                    default: p.default_value(),
+                    unit: desc.map_or("", |d| d.unit.symbol()).to_owned(),
+                    value: p.value(),
+                    choices: choices.iter().map(|c| (*c).to_owned()).collect(),
+                    skew: desc.map_or(1.0, |d| d.range.skew()),
+                    step: if stepped { 1.0 } else { 0.0 },
+                }
             })
             .collect()
     }
 
     fn value(&self, id: &str) -> Option<f32> {
         let index = self.params.index_of(id)?;
-        Some(self.params.get(index).unmodulated_plain_value())
+        Some(self.params.get(index).value())
     }
 
     fn set(&self, id: &str, value: f32) -> Result<Option<String>, String> {
         let index = self.index(id)?;
         let param = self.params.get(index);
-        let (min, max) = (param.preview_plain(0.0), param.preview_plain(1.0));
+        let (min, max) = (param.plain(0.0), param.plain(1.0));
         if !(min..=max).contains(&value) {
             return Err(format!("{id} must be between {min} and {max}"));
         }
-        let normalized = param.preview_normalized(value);
+        let normalized = param.normalized(value);
         let in_gesture = lock(&self.gestures).contains(&index);
         if !in_gesture {
             self.executor.execute_gui(HostEdit::Begin(index));

@@ -11,6 +11,7 @@ workspace = true
 # own crates: it only sees what Live would see.
 [dependencies]
 tern-control.workspace = true
+tern-engine.workspace = true
 tern-protocol.workspace = true
 
 [target.'cfg(windows)'.dependencies]

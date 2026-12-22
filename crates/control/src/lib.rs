@@ -6,4 +6,4 @@ mod server;
 
 pub use client::Client;
 pub use discovery::{InstanceFile, list_instances};
-pub use server::{Server, Target};
+pub use server::{Server, Target, nearest};
