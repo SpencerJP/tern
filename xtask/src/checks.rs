@@ -4,7 +4,7 @@ use std::process::Command;
 
 use crate::{
     build,
-    util::{Result, cargo, pnpm, pnpm_program, root, run},
+    util::{Result, cargo, install_packages, pnpm, pnpm_program, root, run},
 };
 
 pub fn setup() -> Result {
@@ -20,7 +20,7 @@ pub fn setup() -> Result {
         }
         println!("ok {name}");
     }
-    run(pnpm(), ["install"])?;
+    install_packages()?;
     build::build_ui()?;
     println!("setup complete; try `cargo xtask test`");
     Ok(())

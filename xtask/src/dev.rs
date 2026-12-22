@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     build::{gen_types, is_free, save_port, saved_port},
-    util::{Result, cargo, pnpm, root, run},
+    util::{Result, cargo, install_packages, root, run},
 };
 
 /// What the standalone synth is built from. A change here restarts it.
@@ -214,7 +214,7 @@ fn open_browser(url: &str) {
 
 pub fn dev(options: Options) -> Result {
     if !root().join("ui").join("node_modules").exists() {
-        run(pnpm(), ["install"])?;
+        install_packages()?;
     }
     let engine_port = port("engine_port", 7400)?;
 

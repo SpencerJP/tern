@@ -73,7 +73,8 @@ keyboard that no other program is holding.
   one keeps playing.
 - `tern set` moves the knobs on screen.
 - `--mute` runs silently, and `--no-open` only prints the address.
-- Each worktree gets its own ports, settings (`.tern-dev/`) and synth.
+- Install UI packages with `cargo xtask setup`, not bare `pnpm install` (see `xtask/src/util.rs`).
+Each worktree gets its own ports, settings (`.tern-dev/`) and synth.
 
 Ctrl+C stops it. `cargo run -q -- serve` runs just the synth and control server.
 
