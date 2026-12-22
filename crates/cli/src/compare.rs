@@ -1,0 +1,263 @@
+//! How alike two sounds are: what `analyze` cannot say, because it looks at one.
+
+use serde::Serialize;
+
+use crate::{
+    analyze::{Report, analyze},
+    wav::Audio,
+};
+
+/// Both sounds are brought to this rate, so that slices and bands mean the same for each.
+const RATE: f64 = 48_000.0;
+/// Samples in one slice of time, and how far apart the slices start.
+const SIZE: usize = 2048;
+const HOP: usize = 512;
+/// Frequency bands, spaced evenly by ear.
+const BANDS: usize = 48;
+/// Sound this far below the loudest band counts as silence.
+const FLOOR: f64 = -60.0;
+
+#[derive(Debug, Serialize)]
+pub struct Comparison {
+    /// 100 for the same sound.
+    pub score: f64,
+    /// The average difference between the spectra over time, levels matched. What matters most.
+    pub spectrum_db: f64,
+    /// The average difference between the loudness outlines, levels matched.
+    pub outline_db: f64,
+    // The rest say which way to go: the first sound against the second.
+    pub level_db: Option<f64>,
+    pub pitch_semitones: Option<f64>,
+    pub brightness_percent: Option<f64>,
+    pub attack_ms: f64,
+    pub length_ms: f64,
+    pub width_percent: f64,
+}
+
+/// Each slice's level in each band, in dB below the loudest band of the whole sound, and each
+/// slice's overall level likewise.
+struct Picture {
+    bands: Vec<[f64; BANDS]>,
+    outline: Vec<f64>,
+}
+
+/// The same sound at `RATE`, by a windowed sinc.
+fn resample(samples: Vec<f64>, rate: f64) -> Vec<f64> {
+    if rate == RATE || samples.is_empty() {
+        return samples;
+    }
+    const REACH: i64 = 16;
+    // Going down, nothing above the new limit may be left to fold back.
+    let cut = (RATE / rate).min(1.0);
+    let length = (samples.len() as f64 * RATE / rate) as usize;
+    (0..length)
+        .map(|i| {
+            let at = i as f64 * rate / RATE;
+            let near = at as i64;
+            (near - REACH + 1..=near + REACH)
+                .filter_map(|j| {
+                    let sample = samples.get(usize::try_from(j).ok()?)?;
+                    let x = std::f64::consts::PI * (at - j as f64);
+                    let sinc = if x == 0.0 {
+                        1.0
+                    } else {
+                        (x * cut).sin() / (x * cut)
+                    };
+                    let window = 0.5 + 0.5 * (x / REACH as f64).cos();
+                    Some(sample * sinc * cut * window)
+                })
+                .sum()
+        })
+        .collect()
+}
+
+fn picture(audio: &Audio) -> Picture {
+    let mono: Vec<f64> = audio
+        .left
+        .iter()
+        .zip(&audio.right)
+        .map(|(l, r)| (f64::from(*l) + f64::from(*r)) / 2.0)
+        .collect();
+    let mono = resample(mono, f64::from(audio.rate));
+    let peak = mono.iter().fold(0.0f64, |m, s| m.max(s.abs()));
+    // Sounds are lined up where they start, so a late start is not a difference.
+    let onset = mono
+        .iter()
+        .position(|s| s.abs() > peak * 0.001)
+        .unwrap_or(0);
+    let edge = |band: usize| 30.0 * (16_000.0f64 / 30.0).powf(band as f64 / BANDS as f64);
+    let (mut bands, mut outline) = (Vec::new(), Vec::new());
+    for start in (onset..mono.len()).step_by(HOP) {
+        let mut real = vec![0.0; SIZE];
+        for (i, (to, from)) in real.iter_mut().zip(&mono[start..]).enumerate() {
+            let hann = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / SIZE as f64).cos();
+            *to = from * hann;
+        }
+        let energy = real.iter().map(|s| s * s).sum::<f64>();
+        let mut imaginary = vec![0.0; SIZE];
+        tern_dsp::fft(&mut real, &mut imaginary);
+        let power: Vec<f64> = (0..SIZE / 2)
+            .map(|bin| real[bin] * real[bin] + imaginary[bin] * imaginary[bin])
+            .collect();
+        bands.push(std::array::from_fn(|band| {
+            let bin = |hz: f64| (hz * SIZE as f64 / RATE).round() as usize;
+            let low = bin(edge(band)).min(SIZE / 2 - 1);
+            // Low bands are narrower than a bin, and share one.
+            let high = bin(edge(band + 1)).clamp(low + 1, SIZE / 2);
+            power[low..high].iter().sum::<f64>()
+        }));
+        outline.push(energy);
+    }
+    let below = |values: &mut dyn Iterator<Item = &mut f64>, top: f64| {
+        for value in values {
+            *value = if top > 0.0 && *value > 0.0 {
+                (10.0 * (*value / top).log10()).max(FLOOR)
+            } else {
+                FLOOR
+            };
+        }
+    };
+    let top = bands.iter().flatten().fold(0.0f64, |m, v| m.max(*v));
+    below(&mut bands.iter_mut().flatten(), top);
+    let loudest = outline.iter().fold(0.0f64, |m, v| m.max(*v));
+    below(&mut outline.iter_mut(), loudest);
+    Picture { bands, outline }
+}
+
+/// The average difference in dB, over the places where either sound has something.
+fn distance(pairs: impl Iterator<Item = (f64, f64)>) -> f64 {
+    let heard = pairs.filter(|(a, b)| a.max(*b) > FLOOR);
+    let (sum, count) = heard.fold((0.0, 0.0), |(sum, count), (a, b)| {
+        // Loud parts matter more than what is barely there.
+        let weight = 1.0 - a.max(b) / FLOOR;
+        (sum + weight * (a - b).abs(), count + weight)
+    });
+    if count > 0.0 { sum / count } else { 0.0 }
+}
+
+pub fn compare(a: &Audio, b: &Audio) -> Comparison {
+    let (one, two) = (picture(a), picture(b));
+    let slices = one.outline.len().max(two.outline.len());
+    // Past the end of the shorter sound there is silence.
+    let band = |p: &Picture, t: usize, i: usize| p.bands.get(t).map_or(FLOOR, |s| s[i]);
+    let level = |p: &Picture, t: usize| p.outline.get(t).copied().unwrap_or(FLOOR);
+    let spectrum_db = distance(
+        (0..slices)
+            .flat_map(|t| (0..BANDS).map(move |i| (t, i)))
+            .map(|(t, i)| (band(&one, t, i), band(&two, t, i))),
+    );
+    let outline_db = distance((0..slices).map(|t| (level(&one, t), level(&two, t))));
+
+    let (x, y): (Report, Report) = (analyze(a), analyze(b));
+    let pitch_semitones = x.f0_hz.zip(y.f0_hz).map(|(x, y)| 12.0 * (x / y).log2());
+    // Silence is nothing like a sound, whatever their shapes.
+    let one_silent = x.peak_db.is_none() != y.peak_db.is_none();
+    let penalty = 3.0 * spectrum_db
+        + 1.5 * outline_db
+        + 4.0 * pitch_semitones.map_or(0.0, |p| p.abs().min(12.0));
+    Comparison {
+        score: if one_silent {
+            0.0
+        } else {
+            (100.0 - penalty).max(0.0)
+        },
+        spectrum_db,
+        outline_db,
+        level_db: x.rms_db.zip(y.rms_db).map(|(x, y)| x - y),
+        pitch_semitones,
+        brightness_percent: x
+            .centroid_hz
+            .zip(y.centroid_hz)
+            .map(|(x, y)| 100.0 * (x / y - 1.0)),
+        attack_ms: x.attack_ms - y.attack_ms,
+        length_ms: x.length_ms - y.length_ms,
+        width_percent: x.width_percent - y.width_percent,
+    }
+}
+
+impl Comparison {
+    pub fn to_text(&self) -> String {
+        let signed = |value: Option<f64>, places: usize, unit: &str| {
+            value.map_or("none".to_owned(), |v| format!("{v:+.places$}{unit}"))
+        };
+        format!(
+            "score={:.1} spectrum={:.1}dB outline={:.1}dB\n\
+             first against second: level={} pitch={} brightness={} attack={:+.0}ms \
+             length={:+.0}ms width={:+.0}%",
+            self.score,
+            self.spectrum_db,
+            self.outline_db,
+            signed(self.level_db, 1, "dB"),
+            signed(self.pitch_semitones, 2, "st"),
+            signed(self.brightness_percent, 0, "%"),
+            self.attack_ms,
+            self.length_ms,
+            self.width_percent,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tone made of its first `partials` harmonics, fading in over `attack` seconds.
+    fn tone(rate: u32, hz: f64, partials: u32, attack: f64, gain: f64) -> Audio {
+        let samples: Vec<f32> = (0..rate)
+            .map(|i| {
+                let t = f64::from(i) / f64::from(rate);
+                let wave: f64 = (1..=partials)
+                    .map(|n| (std::f64::consts::TAU * hz * f64::from(n) * t).sin() / f64::from(n))
+                    .sum();
+                (gain * wave * (t / attack).min(1.0)) as f32
+            })
+            .collect();
+        Audio {
+            rate,
+            right: samples.clone(),
+            left: samples,
+        }
+    }
+
+    #[test]
+    fn the_same_sound_scores_full_marks_at_any_level_or_rate() {
+        let saw = tone(48_000, 110.0, 20, 0.01, 0.3);
+        assert!(compare(&saw, &saw).score > 99.9);
+        let quieter = compare(&tone(48_000, 110.0, 20, 0.01, 0.15), &saw);
+        assert!(quieter.score > 99.0, "{}", quieter.to_text());
+        assert!((quieter.level_db.unwrap() + 6.02).abs() < 0.1);
+        let other_rate = compare(&tone(44_100, 110.0, 20, 0.01, 0.3), &saw);
+        assert!(other_rate.score > 90.0, "{}", other_rate.to_text());
+    }
+
+    #[test]
+    fn a_closer_sound_scores_higher_and_says_which_way_it_differs() {
+        let target = tone(48_000, 110.0, 20, 0.01, 0.3);
+        let against =
+            |partials, attack, hz| compare(&tone(48_000, hz, partials, attack, 0.3), &target);
+        let dull = against(2, 0.01, 110.0);
+        let nearer = against(10, 0.01, 110.0);
+        assert!(dull.score + 5.0 < nearer.score);
+        assert!(nearer.score < 99.0);
+        assert!(dull.brightness_percent.unwrap() < -30.0);
+        let slow = against(20, 0.4, 110.0);
+        assert!(
+            slow.score < 95.0 && slow.attack_ms > 250.0,
+            "{}",
+            slow.to_text()
+        );
+        let sharp = against(20, 0.01, 116.54);
+        assert!((sharp.pitch_semitones.unwrap() - 1.0).abs() < 0.05);
+        assert!(sharp.score < 95.0);
+    }
+
+    #[test]
+    fn silence_is_unlike_a_sound() {
+        let silent = tone(48_000, 110.0, 1, 0.01, 0.0);
+        assert_eq!(
+            compare(&silent, &tone(48_000, 110.0, 1, 0.01, 0.3)).score,
+            0.0
+        );
+        assert!(compare(&silent, &silent).score > 99.9);
+    }
+}

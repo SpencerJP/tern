@@ -1,6 +1,7 @@
 //! `tern`: control running synths from the command line. Output is short on purpose.
 
 mod analyze;
+mod compare;
 mod describe;
 mod modulate;
 mod render;
@@ -30,6 +31,7 @@ tern render --notes <n> -o <file.wav>    render offline
     --wavetable osc1=<file.wav>   (then --set osc1.type=imported)
     --mod <source>:<id>:<percent>   --lfo lfo1=<points>   --fx-order <name>,<name>...
 tern analyze <file.wav>       pitch, loudness, brightness, envelope, width, clicks
+tern compare <a.wav> <b.wav>  score out of 100, and how the first differs
 
 play without a DAW:
 tern serve                    audio, MIDI and control, until Ctrl+C
@@ -51,7 +53,7 @@ tern fx                         the effects, in the order they run
 tern fx order <name>...         move these to the front, such as reverb delay
 
 options: -i <instance>   needed when several are running
-         --json          structured output (ls, describe, analyze)";
+         --json          structured output (ls, describe, analyze, compare)";
 
 enum Failure {
     Usage(String),
@@ -158,6 +160,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         }
         "render" if operands.is_empty() => render_file(&options),
         "analyze" if operands.len() == 1 => analyze_file(&operands[0], json),
+        "compare" if operands.len() == 2 => compare_files(&operands[0], &operands[1], json),
         "serve" if operands.is_empty() => serve::serve(
             serve::Settings {
                 port: number("--port", &options.port, 0)?,
@@ -185,7 +188,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         "get" | "set" => Err(Failure::Usage(format!(
             "`{command}` needs at least one parameter"
         ))),
-        "describe" | "render" | "analyze" | "serve" | "wavetable" | "mod" | "lfo" => {
+        "describe" | "render" | "analyze" | "compare" | "serve" | "wavetable" | "mod" | "lfo" => {
             Err(Failure::Usage(format!("wrong arguments for `{command}`")))
         }
         other => Err(Failure::Usage(format!("unknown command `{other}`"))),
@@ -305,14 +308,27 @@ fn render_file(options: &Options) -> Result<(), Failure> {
     Ok(())
 }
 
-fn analyze_file(path: &str, json: bool) -> Result<(), Failure> {
+fn read_wav(path: &str) -> Result<wav::Audio, Failure> {
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let audio = wav::decode(&bytes).map_err(|e| format!("{path}: {e}"))?;
-    let report = analyze::analyze(&audio);
+    Ok(wav::decode(&bytes).map_err(|e| format!("{path}: {e}"))?)
+}
+
+fn analyze_file(path: &str, json: bool) -> Result<(), Failure> {
+    let report = analyze::analyze(&read_wav(path)?);
     if json {
         println!("{}", to_json(&report)?);
     } else {
         println!("{}", report.to_text());
+    }
+    Ok(())
+}
+
+fn compare_files(first: &str, second: &str, json: bool) -> Result<(), Failure> {
+    let found = compare::compare(&read_wav(first)?, &read_wav(second)?);
+    if json {
+        println!("{}", to_json(&found)?);
+    } else {
+        println!("{}", found.to_text());
     }
     Ok(())
 }
