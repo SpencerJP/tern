@@ -14,7 +14,7 @@ Tested with `cargo xtask test` (a minimal VST3 host, `crates/test-host`), Rust 1
 | 4 | Page reaches the instance's WebSocket | Pass | Pass (user): shows "Connected" |
 | 5 | CLI change notifies the host with the window closed | Yes after the window has been opened once; no before that | Pass (user) |
 | 6 | Vite HMR inside the plugin window | Pass (`--hmr`, see README) | Pass (user, 2026-12-22) |
-| 7 | Runtime-built parameter list with hundreds of entries | Pass with 601 | Pass: loads with no delay (user), Live logs "parameter count is 601". Automating a test parameter was not tried |
+| 7 | Runtime-built parameter list with hundreds of entries | Pass with 601 | Pass: loads with no delay (user), Live logs "parameter count is 601". Configure adds a test parameter as a slider (user) |
 
 ## Question 5: the limit
 
