@@ -11,8 +11,8 @@ use std::{
 use nice_plug::prelude::*;
 use nice_plug_core::context::gui::GuiContext;
 use tern_control::param_info;
-use tern_control::{Server, Target};
-use tern_engine::{UserTable, layout};
+use tern_control::{Extras, Server, Target};
+use tern_engine::layout;
 use tern_protocol::{InstanceInfo, ParamInfo};
 
 use crate::{Tern, params::ShellParams, product};
@@ -87,6 +87,7 @@ impl Target for Remote {
                     choices: Vec::new(),
                     skew: 1.0,
                     step: 0.0,
+                    modulatable: false,
                 }
             })
             .collect()
@@ -137,9 +138,9 @@ impl Target for Remote {
         self.params.rename(name);
     }
 
-    // Live does not know about this, so it does not mark the set as changed.
-    fn load_table(&self, osc: usize, table: Option<UserTable>) -> Result<(), String> {
-        self.params.tables.load(osc, table)
+    // Live does not know about changes to these, so it does not mark the set as changed.
+    fn extras(&self) -> Option<&Extras> {
+        Some(&self.params.extras)
     }
 }
 

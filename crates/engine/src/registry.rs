@@ -4,7 +4,7 @@
 //! Adding a module: its own file in `modules/`, then one line in `MODULES`.
 
 use crate::{
-    module::{ModSource, Oscillator},
+    module::{ModSource, Oscillator, VoiceFilter},
     modules,
     params::ParamDesc,
 };
@@ -15,14 +15,18 @@ pub enum ModuleKind {
     Global,
     Osc,
     ModSource,
+    Filter,
 }
 
-/// How to build one instance of the module. Effects, filters and warps get their own kinds.
+/// How to build one instance of the module. Effects will get their own kind.
 #[derive(Debug, Clone, Copy)]
 pub enum Factory {
     None,
     Osc(fn() -> Box<dyn Oscillator>),
     ModSource(fn() -> Box<dyn ModSource>),
+    Filter(fn() -> Box<dyn VoiceFilter>),
+    /// Its first parameter is itself a modulation source.
+    Control,
 }
 
 #[derive(Debug)]
@@ -48,6 +52,9 @@ pub static MODULES: &[&ModuleDesc] = &[
     &modules::sub::DESC,
     &modules::noise::DESC,
     &modules::envelope::DESC,
+    &modules::filter::DESC,
+    &modules::lfo::DESC,
+    &modules::macros::DESC,
 ];
 
 pub fn module(id: &str) -> Option<&'static ModuleDesc> {

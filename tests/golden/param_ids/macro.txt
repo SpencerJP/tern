@@ -1,0 +1,4 @@
+macro1.value
+macro2.value
+macro3.value
+macro4.value

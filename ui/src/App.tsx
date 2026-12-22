@@ -1,9 +1,26 @@
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Control } from "./Knob";
+import { Matrix } from "./Matrix";
 import { type Param, plugin, rename, setNaming, store, tellWindow } from "./connection";
 
+/** Each tab shows the module slots whose names start with one of these. */
+const TABS = [
+  { name: "Osc", slots: ["osc", "sub", "noise", "master"] },
+  { name: "Filter", slots: ["filter"] },
+  { name: "Env", slots: ["env"] },
+  { name: "LFO", slots: ["lfo"] },
+  { name: "Matrix", slots: ["macro"] },
+];
+
 export function App() {
-  const { connected, params, patch, error } = useSyncExternalStore(store.subscribe, store.get);
+  const { connected, params, patch, error, routes, sources } = useSyncExternalStore(
+    store.subscribe,
+    store.get,
+  );
+  const [tab, setTab] = useState("Osc");
+  // Slots no tab names go on the first one, so a new module is never hidden.
+  const tabOf = (slot: string) =>
+    TABS.find((t) => t.slots.includes(slot.replace(/\d+$/, "")))?.name ?? "Osc";
   // One panel per module slot: "osc1.level" belongs to "osc1", titled "Osc 1".
   const panels = new Map<string, Param[]>();
   for (const param of params.values()) {
@@ -30,10 +47,17 @@ export function App() {
           {connected ? "Connected" : "Not connected"}
         </span>
       </header>
+      <nav aria-label="Pages">
+        {TABS.map(({ name }) => (
+          <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
+            {name}
+          </button>
+        ))}
+      </nav>
       {error && <p className="error">{error}</p>}
       <div className="panels">
-        {[...panels].map(([slot, members]) => {
-          const title = slot.replace(/^./, (c) => c.toUpperCase()).replace(/(\d+)$/, " $1");
+        {[...panels].filter(([slot]) => tabOf(slot) === tab).map(([slot, members]) => {
+          const title = slot.replace(/^lfo/, "LFO").replace(/^./, (c) => c.toUpperCase()).replace(/(\d+)$/, " $1");
           return (
             <section key={slot} aria-label={title}>
               <h2>{title}</h2>
@@ -43,6 +67,9 @@ export function App() {
             </section>
           );
         })}
+        {tab === "Matrix" && (
+          <Matrix routes={routes} sources={sources} params={[...params.values()]} />
+        )}
       </div>
       <footer>
         <span>

@@ -3,9 +3,9 @@
 mod client;
 mod describe;
 mod discovery;
+mod extras;
 mod server;
-mod tables;
-pub use tables::{TableReceiver, Tables, tables};
+pub use extras::{Extras, ExtrasReceiver, Lfos, extras};
 
 pub use client::Client;
 pub use describe::param_info;

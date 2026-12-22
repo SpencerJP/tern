@@ -3,11 +3,14 @@
 
 use std::{process::ExitCode, time::Instant};
 
-use tern_engine::{Engine, Event, Transport, layout};
+use tern_engine::{Engine, Event, ModTable, Route, Transport, layout};
 
 const RATE: f32 = 48_000.0;
 const BLOCK: usize = 64;
-const SECONDS: usize = 5;
+const SECONDS: usize = 3;
+/// Each block's time is the best of this many runs, which leaves out interruptions by other
+/// programs but keeps spikes the engine causes itself.
+const RUNS: usize = 5;
 
 struct Case {
     name: &'static str,
@@ -25,13 +28,13 @@ const CASES: &[Case] = &[
         budget: Some(0.5),
     },
     Case {
-        name: "8 voices, 1 osc",
+        name: "8 voices, 1 osc, filter",
         voices: 8,
-        settings: &[("osc1.type", 1.0)],
+        settings: &[("osc1.type", 1.0), ("filter1.on", 1.0)],
         budget: Some(3.0),
     },
     Case {
-        name: "8 voices, 2 osc x7 unison",
+        name: "8 voices, 2 osc x7, filter, modulation",
         voices: 8,
         settings: &[
             ("osc1.type", 1.0),
@@ -39,6 +42,8 @@ const CASES: &[Case] = &[
             ("osc2.on", 1.0),
             ("osc2.type", 1.0),
             ("osc2.unison", 7.0),
+            ("filter1.on", 1.0),
+            ("filter1.type", 1.0),
         ],
         budget: Some(15.0),
     },
@@ -60,6 +65,10 @@ const CASES: &[Case] = &[
             ("osc3.unison", 16.0),
             ("sub.on", 1.0),
             ("noise.on", 1.0),
+            ("filter1.on", 1.0),
+            ("filter1.type", 8.0),
+            ("filter2.on", 1.0),
+            ("master.routing", 1.0),
         ],
         budget: None,
     },
@@ -67,12 +76,45 @@ const CASES: &[Case] = &[
 
 /// The average and the worst block, each as a percentage of the time the audio lasts.
 fn measure(case: &Case) -> Result<(f64, f64), String> {
+    let mut best = run(case)?;
+    for _ in 1..RUNS {
+        for (best, took) in best.iter_mut().zip(run(case)?) {
+            *best = best.min(took);
+        }
+    }
+    let block_time = BLOCK as f64 / f64::from(RATE);
+    let total: f64 = best.iter().sum();
+    let worst = best.iter().fold(0.0f64, |m, t| m.max(*t));
+    Ok((
+        total / (best.len() as f64 * block_time) * 100.0,
+        worst / block_time * 100.0,
+    ))
+}
+
+/// The time each block took, in seconds.
+fn run(case: &Case) -> Result<Vec<f64>, String> {
     let mut engine = Engine::default();
     for (id, value) in case.settings {
         let index = layout().index_of(id).ok_or(format!("no parameter {id}"))?;
         engine.set_param(index, *value);
     }
     engine.prepare(RATE);
+    // Always some modulation, as a real patch would have.
+    let routes: Vec<_> = [
+        ("lfo1", "osc1.wt.position"),
+        ("env2", "filter1.cutoff"),
+        ("lfo2", "osc1.fine"),
+        ("velocity", "filter1.resonance"),
+    ]
+    .map(|(src, dst)| Route {
+        src: src.into(),
+        dst: dst.into(),
+        amount: 0.3,
+        bipolar: false,
+        via: None,
+    })
+    .into();
+    engine.swap_mods(ModTable::build(&routes).0);
     for voice in 0..case.voices {
         engine.handle(Event::NoteOn {
             note: 36 + voice * 7,
@@ -81,20 +123,15 @@ fn measure(case: &Case) -> Result<(f64, f64), String> {
     }
     let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
     let blocks = SECONDS * RATE as usize / BLOCK;
-    let block_time = BLOCK as f64 / f64::from(RATE);
-    let (mut total, mut worst) = (0.0, 0.0f64);
+    let mut times = Vec::with_capacity(blocks);
     for _ in 0..blocks {
         let started = Instant::now();
         engine.process([&mut left, &mut right], &[], &Transport::default());
         let took = started.elapsed().as_secs_f64();
         std::hint::black_box((&left, &right));
-        total += took;
-        worst = worst.max(took);
+        times.push(took);
     }
-    Ok((
-        total / (blocks as f64 * block_time) * 100.0,
-        worst / block_time * 100.0,
-    ))
+    Ok(times)
 }
 
 fn main() -> ExitCode {
@@ -104,7 +141,7 @@ fn main() -> ExitCode {
     }
     let mut failed = false;
     println!(
-        "{:<38}{:>9}{:>9}{:>9}",
+        "{:<42}{:>9}{:>9}{:>9}",
         "case", "average", "budget", "worst"
     );
     for case in CASES {
@@ -119,7 +156,7 @@ fn main() -> ExitCode {
         failed |= over;
         let budget = case.budget.map_or("-".into(), |b| format!("{b}%"));
         println!(
-            "{:<38}{:>8.2}%{budget:>9}{:>8.1}%{}",
+            "{:<42}{:>8.2}%{budget:>9}{:>8.1}%{}",
             case.name,
             average,
             worst,

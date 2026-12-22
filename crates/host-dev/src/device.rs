@@ -56,7 +56,7 @@ pub fn output(mut audio: Audio, mute: bool) -> Result<Stream, String> {
     Ok(stream)
 }
 
-/// Note on, note off and "all notes off" messages. Everything else is ignored for now.
+/// Notes, "all notes off", the mod wheel and channel pressure. Everything else is ignored.
 fn event(message: &[u8]) -> Option<Event> {
     match *message {
         [status, note, velocity] if status & 0xF0 == 0x90 && velocity > 0 => Some(Event::NoteOn {
@@ -67,6 +67,12 @@ fn event(message: &[u8]) -> Option<Event> {
             Some(Event::NoteOff { note: note & 0x7F })
         }
         [status, 120 | 123, _] if status & 0xF0 == 0xB0 => Some(Event::AllNotesOff),
+        [status, 1, value] if status & 0xF0 == 0xB0 => Some(Event::ModWheel {
+            value: f32::from(value & 0x7F) / 127.0,
+        }),
+        [status, pressure] if status & 0xF0 == 0xD0 => Some(Event::Aftertouch {
+            value: f32::from(pressure & 0x7F) / 127.0,
+        }),
         _ => None,
     }
 }
@@ -115,7 +121,12 @@ mod tests {
             assert!(matches!(event(&off), Some(Event::NoteOff { note: 60 })));
         }
         assert!(matches!(event(&[0xB0, 123, 0]), Some(Event::AllNotesOff)));
-        for ignored in [&[0xB0, 1, 64][..], &[0xF8], &[]] {
+        assert!(matches!(
+            event(&[0xB0, 1, 127]),
+            Some(Event::ModWheel { value }) if value == 1.0
+        ));
+        assert!(matches!(event(&[0xD0, 0]), Some(Event::Aftertouch { value }) if value == 0.0));
+        for ignored in [&[0xB0, 7, 64][..], &[0xF8], &[]] {
             assert!(event(ignored).is_none());
         }
     }

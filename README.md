@@ -2,9 +2,10 @@
 
 A wavetable synth VST3 for Ableton Live: a Rust engine with a TypeScript UI. "Tern" is a codename.
 
-**State: milestone 3.** Three wavetable oscillators, a sub oscillator, noise, a volume envelope
-and 32 voices, playable in Live, in a browser without Live, and renderable from the command line.
-Filters, modulation and effects come later; see [PLAN.md](PLAN.md).
+**State: milestone 4.** Three wavetable oscillators, a sub oscillator, noise, two filters, four
+envelopes, eight LFOs, four macros, a modulation matrix and 32 voices, playable in Live, in a
+browser without Live, and renderable from the command line. Effects come later; see
+[PLAN.md](PLAN.md).
 [docs/m0-findings.md](docs/m0-findings.md) records what was tested in Live for milestone 0.
 
 ## Oscillators
@@ -32,6 +33,46 @@ The file is cut into 2048-sample frames (at most 256), which suits wavetables ma
 shorter file is stretched to one cycle. The table is saved inside the Live set or patch, so the
 `.wav` is not needed afterwards. `none` instead of a file removes it. There is no import button in
 the window yet. Live does not mark the set as changed by an import alone, so save it yourself.
+
+## Filters, modulation and voices
+
+The window has five pages: **Osc**, **Filter**, **Env**, **LFO** and **Matrix**.
+
+**Filters.** Two, each off until you turn it on: low, band, high and notch (12 or 24 dB), ladder,
+comb, formant and phaser. Each oscillator's **Route** sends it to filter 1, filter 2, both, or
+past them. **Filter Routing** on the Osc page puts the filters side by side or in series.
+
+**Envelopes.** Envelope 1 is the volume. Envelopes 2 to 4 do nothing until a route uses them.
+
+**LFOs.** Eight, at a rate in Hz or synced to the tempo. **Mode** is Retrigger (restarts with each
+note), Free or One Shot. There is no shape editor in the window yet; draw a shape from the command
+line.
+
+**Matrix.** A route lets a source move a control: velocity, note, mod wheel, aftertouch, an
+envelope, an LFO or a macro. The amount is a share of the knob's travel. **Both ways** swings
+around the knob, and **via** scales the route by a second source. Switches and lists cannot be
+modulated, nor can Phase and Random Phase, which only act when a note starts.
+
+**Voice Mode** is Poly, Mono or Legato, and **Glide** slides between notes.
+
+With a synth running:
+
+```powershell
+cargo run -q -- mod add env2 filter1.cutoff 40
+```
+
+```powershell
+cargo run -q -- mod ls
+```
+
+```powershell
+cargo run -q -- lfo lfo1 "0,0;0.5,1;1,0"
+```
+
+`mod add` takes `--bipolar` and `--via <source>`; `mod rm 1` or `mod rm all` removes. Each LFO
+point is `x,y` from 0 to 1, with an optional curve from -1 to 1 towards the next point. Routes and
+shapes are saved inside the Live set or patch, but Live does not mark the set as changed by them
+alone, so save it yourself. There is no pitch bend yet.
 
 ## First-time setup
 
@@ -140,6 +181,9 @@ cargo run -q --release -p tern-cli -- analyze out.wav
 ```powershell
 cargo run -q -- describe osc1
 ```
+
+`render` uses a patch's routes and shapes, and takes more with `--mod env2:filter1.cutoff:40` and
+`--lfo lfo1=0,0;1,1` (quote the latter in PowerShell).
 
 To render with an imported wavetable, add `--wavetable osc1=table.wav --set osc1.type=imported`.
 

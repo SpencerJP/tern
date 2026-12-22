@@ -2,10 +2,12 @@
 
 mod denormals;
 mod fft;
+mod filter;
 mod random;
 mod wavetable;
 pub use denormals::FlushToZero;
 pub use fft::fft;
+pub use filter::{Filter, FilterKind, FilterSettings, soft_clip};
 pub use random::Random;
 pub use wavetable::{FRAME, Harmonics, MAX_FRAMES, Reader, Wavetable};
 

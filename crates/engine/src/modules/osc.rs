@@ -8,7 +8,10 @@ use super::{
     warps::{self, WARPS},
 };
 use crate::{
-    module::{BlockCtx, CHUNK, Oscillator, ParamBlock, both_ways, percent, shared_params, stepped},
+    module::{
+        BlockCtx, CHUNK, Oscillator, ParamBlock, both_ways, percent, route_param, shared_params,
+        stepped,
+    },
     params::{ParamDesc, Range, Unit},
     registry::{Factory, ModuleDesc, ModuleKind},
 };
@@ -67,6 +70,7 @@ const PARAMS: &[ParamDesc] = &[
     percent("width", "Width", 100.0),
     stepped("warp", "Warp", Range::Choice(warps::NAMES), 0.0),
     percent("warp.amount", "Warp Amount", 0.0),
+    route_param(),
 ];
 
 pub static DESC: ModuleDesc = ModuleDesc {
@@ -162,9 +166,7 @@ impl Oscillator for Osc {
             }
             warp.phases(&mut phases[..len], amount, cx.modulator);
             let mut samples = [0.0; CHUNK];
-            for i in 0..len {
-                samples[i] = reader.sample(phases[i], position[i]);
-            }
+            reader.render(&phases[..len], &position[..len], &mut samples[..len]);
             warp.samples(&mut samples[..len], amount, cx.modulator);
             let pan = x * width;
             let gain = weight(x) * level;

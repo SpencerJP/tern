@@ -5,3 +5,4 @@ sub.phase
 sub.random
 sub.octave
 sub.shape = Sine|Saw|Square|Triangle
+sub.route = Filter 1|Filter 2|Both|Direct

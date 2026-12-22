@@ -8,7 +8,7 @@ use std::{
 
 use nice_plug::prelude::*;
 use nice_plug_core::params::InternalParamMut;
-use tern_control::{TableReceiver, Tables};
+use tern_control::{Extras, ExtrasReceiver};
 use tern_engine::{Param as EngineParam, Range, Unit, layout, params};
 
 const DEFAULT_NAME: &str = "Init";
@@ -16,6 +16,8 @@ const DEFAULT_NAME: &str = "Init";
 const NAME_KEY: &str = "patch_name";
 /// Likewise for imported wavetables.
 const TABLES_KEY: &str = "wavetables";
+const MODS_KEY: &str = "mod";
+const LFOS_KEY: &str = "lfos";
 
 /// Stepped values are integers to the host, so Live shows names and whole steps.
 pub enum HostParam {
@@ -59,6 +61,7 @@ impl HostParam {
             Unit::Percent => (1, " %"),
             Unit::Cents => (1, " ct"),
             Unit::Semitones => (1, " st"),
+            Unit::Hz => (1, " Hz"),
             Unit::None => (2, ""),
         };
         Self::Float(
@@ -137,13 +140,13 @@ pub struct ShellParams {
     /// Saved with the Live set, but not automatable. The audio thread never touches it.
     patch_name: RwLock<String>,
     /// Also saved with the Live set.
-    pub tables: Tables,
+    pub extras: Extras,
 }
 
 impl ShellParams {
     /// The engine's parameters come first, in the same order, so positions match.
-    pub fn new() -> (Self, TableReceiver) {
-        let (tables, receiver) = tern_control::tables();
+    pub fn new() -> (Self, ExtrasReceiver) {
+        let (extras, receiver) = tern_control::extras();
         let mut all: Vec<(String, Box<HostParam>)> = layout()
             .params
             .iter()
@@ -166,7 +169,7 @@ impl ShellParams {
             params: all,
             index,
             patch_name: RwLock::new(DEFAULT_NAME.to_owned()),
-            tables,
+            extras,
         };
         (params, receiver)
     }
@@ -205,9 +208,12 @@ unsafe impl Params for ShellParams {
     }
 
     fn serialize_fields(&self) -> BTreeMap<String, String> {
+        let [tables, mods, lfos] = self.extras.to_json();
         BTreeMap::from([
             (NAME_KEY.to_owned(), self.patch_name()),
-            (TABLES_KEY.to_owned(), self.tables.to_json()),
+            (TABLES_KEY.to_owned(), tables),
+            (MODS_KEY.to_owned(), mods),
+            (LFOS_KEY.to_owned(), lfos),
         ])
     }
 
@@ -217,8 +223,9 @@ unsafe impl Params for ShellParams {
             .get(NAME_KEY)
             .map_or(DEFAULT_NAME, String::as_str);
         self.rename(name);
-        let tables = serialized.get(TABLES_KEY).map_or("", String::as_str);
-        // The plugin has nowhere to show a warning; a damaged table just stays unloaded.
-        self.tables.restore(tables);
+        let saved = |key| serialized.get(key).map_or("", String::as_str);
+        // The plugin has nowhere to show a warning; anything damaged just stays unloaded.
+        self.extras
+            .restore([saved(TABLES_KEY), saved(MODS_KEY), saved(LFOS_KEY)]);
     }
 }

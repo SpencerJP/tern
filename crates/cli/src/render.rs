@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use tern_engine::{Engine, EngineConfig, Event, TimedEvent, Transport, UserTable, layout};
+use tern_engine::{
+    Engine, EngineConfig, Event, LfoShape, ModTable, Point, Route, TimedEvent, Transport,
+    UserTable, layout, patch::lfo_source,
+};
 
 use crate::wav::Audio;
 
@@ -80,6 +83,8 @@ pub struct Settings {
     pub values: Vec<f32>,
     /// Imported wavetables by oscillator, from 0.
     pub tables: BTreeMap<usize, UserTable>,
+    pub routes: Vec<Route>,
+    pub lfos: BTreeMap<String, Vec<Point>>,
     pub notes: Vec<Note>,
     pub seed: u64,
     pub rate: u32,
@@ -122,6 +127,17 @@ pub fn render(settings: &Settings) -> Audio {
         }
     }
 
+    let (mods, warnings) = ModTable::build(&settings.routes);
+    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    drop(engine.swap_mods(mods));
+    for (name, points) in &settings.lfos {
+        match (lfo_source(name), LfoShape::from_points(points)) {
+            (Some(source), Ok(shape)) => drop(engine.swap_shape(source, Some(shape))),
+            (_, Err(e)) => eprintln!("warning: {name}: {e}"),
+            (None, _) => eprintln!("warning: there is no {name}"),
+        }
+    }
+
     let (mut left, mut right) = (vec![0.0; total], vec![0.0; total]);
     let mut next = 0;
     let mut pos = 0;
@@ -159,6 +175,8 @@ mod tests {
         Settings {
             values,
             tables: BTreeMap::new(),
+            routes: Vec::new(),
+            lfos: BTreeMap::new(),
             notes: parse_notes(notes).unwrap(),
             seed: 3,
             rate: 48_000,

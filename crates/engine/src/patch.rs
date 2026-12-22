@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    modulation::{self, Point, Route},
     params::{Param, Range, layout},
     user_table::UserTable,
 };
@@ -29,6 +30,21 @@ pub struct Patch {
 
 /// The key of the imported wavetables in a patch.
 const TABLES: &str = "wavetables";
+
+/// The keys of the modulation matrix and the drawn LFO shapes in a patch.
+const MODS: &str = "mod";
+const LFOS: &str = "lfos";
+
+#[derive(Serialize, Deserialize)]
+struct Drawn {
+    points: Vec<Point>,
+}
+
+/// Where among the modulation sources a name such as `lfo1` is, if it is an LFO's.
+pub fn lfo_source(name: &str) -> Option<usize> {
+    name.strip_prefix("lfo")?;
+    modulation::sources().iter().position(|s| s == name)
+}
 
 /// Which oscillator, from 0, a name such as `osc1` means.
 pub fn table_slot(name: &str) -> Option<usize> {
@@ -151,6 +167,60 @@ impl Patch {
         }
     }
 
+    /// The modulation matrix, with a warning for each row that cannot be read.
+    pub fn routes(&self) -> (Vec<Route>, Vec<String>) {
+        let (mut found, mut warnings) = (Vec::new(), Vec::new());
+        let rows = self.rest.get(MODS).and_then(Value::as_array);
+        for row in rows.into_iter().flatten() {
+            match serde_json::from_value(row.clone()) {
+                Ok(route) => found.push(route),
+                Err(e) => warnings.push(format!("modulation route ignored: {e}")),
+            }
+        }
+        (found, warnings)
+    }
+
+    pub fn set_routes(&mut self, routes: &[Route]) {
+        match serde_json::to_value(routes) {
+            Ok(value) if !routes.is_empty() => self.rest.insert(MODS.to_owned(), value),
+            _ => self.rest.remove(MODS),
+        };
+    }
+
+    /// Drawn LFO shapes by name, with a warning for each that cannot be read.
+    pub fn lfos(&self) -> (BTreeMap<String, Vec<Point>>, Vec<String>) {
+        let (mut found, mut warnings) = (BTreeMap::new(), Vec::new());
+        let entries = self.rest.get(LFOS).and_then(Value::as_object);
+        for (name, value) in entries.into_iter().flatten() {
+            let drawn = serde_json::from_value::<Drawn>(value.clone());
+            match (lfo_source(name), drawn) {
+                (Some(_), Ok(drawn)) => {
+                    found.insert(name.clone(), drawn.points);
+                }
+                _ => warnings.push(format!("shape for \"{name}\" ignored")),
+            }
+        }
+        (found, warnings)
+    }
+
+    pub fn set_lfos(&mut self, lfos: &BTreeMap<String, Vec<Point>>) {
+        let drawn: BTreeMap<&String, Drawn> = lfos
+            .iter()
+            .map(|(name, points)| {
+                (
+                    name,
+                    Drawn {
+                        points: points.clone(),
+                    },
+                )
+            })
+            .collect();
+        match serde_json::to_value(drawn) {
+            Ok(value) if !lfos.is_empty() => self.rest.insert(LFOS.to_owned(), value),
+            _ => self.rest.remove(LFOS),
+        };
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
@@ -203,6 +273,27 @@ mod tests {
         assert_eq!(loaded.tables(), (vec![(1, table)], vec![]));
         let (bad, _) = Patch::parse(r#"{"format":1,"wavetables":{"osc9":{}}}"#).unwrap();
         assert_eq!(bad.tables().1.len(), 1);
+    }
+
+    #[test]
+    fn modulation_and_shapes_are_saved_with_the_patch() {
+        let routes = vec![Route {
+            src: "lfo1".into(),
+            dst: "osc1.fine".into(),
+            amount: 0.25,
+            bipolar: true,
+            via: Some("modwheel".into()),
+        }];
+        let lfos = BTreeMap::from([("lfo2".to_owned(), vec![[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]])]);
+        let mut patch = Patch::from_values("T", &layout().defaults());
+        patch.set_routes(&routes);
+        patch.set_lfos(&lfos);
+        let (loaded, _) = Patch::parse(&patch.to_json()).unwrap();
+        assert_eq!(loaded.routes(), (routes, vec![]));
+        assert_eq!(loaded.lfos(), (lfos, vec![]));
+        let text = r#"{"format":1,"mod":[{"src":1}],"lfos":{"env1":{"points":[]}}}"#;
+        let (bad, _) = Patch::parse(text).unwrap();
+        assert_eq!((bad.routes().1.len(), bad.lfos().1.len()), (1, 1));
     }
 
     #[test]

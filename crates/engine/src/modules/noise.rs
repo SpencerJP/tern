@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use tern_dsp::{Random, note_to_hz};
 
 use crate::{
-    module::{BlockCtx, Oscillator, ParamBlock, shared_params, stepped},
+    module::{BlockCtx, Oscillator, ParamBlock, route_param, shared_params, stepped},
     params::{ParamDesc, Range},
     registry::{Factory, ModuleDesc, ModuleKind},
 };
@@ -34,6 +34,7 @@ const PARAMS: &[ParamDesc] = &[
     stepped("type", "Type", Range::Choice(TYPES), 0.0),
     stepped("track", "Key Track", Range::Bool, 0.0),
     stepped("oneshot", "One Shot", Range::Bool, 0.0),
+    route_param(),
 ];
 
 pub static DESC: ModuleDesc = ModuleDesc {

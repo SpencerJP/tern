@@ -4,7 +4,7 @@ use tern_dsp::{Random, note_to_hz};
 
 use super::tables::tables;
 use crate::{
-    module::{BlockCtx, Oscillator, ParamBlock, shared_params, stepped},
+    module::{BlockCtx, Oscillator, ParamBlock, route_param, shared_params, stepped},
     params::{ParamDesc, Range},
     registry::{Factory, ModuleDesc, ModuleKind},
 };
@@ -25,6 +25,7 @@ const PARAMS: &[ParamDesc] = &[
     SHARED[4],
     stepped("octave", "Octave", Range::Steps { min: -3, max: 0 }, -1.0),
     stepped("shape", "Shape", Range::Choice(SHAPES), 0.0),
+    route_param(),
 ];
 
 pub static DESC: ModuleDesc = ModuleDesc {

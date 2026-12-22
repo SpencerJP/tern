@@ -1,13 +1,12 @@
 //! Delay, attack, hold, decay, sustain, release. Envelope 1 sets each voice's volume.
 
 use crate::{
-    module::{ModSource, ParamBlock},
+    module::{ModSource, ParamBlock, SourceCtx},
     params::{ParamDesc, Range, Unit},
     registry::{Factory, ModuleDesc, ModuleKind},
 };
 
-/// More envelopes arrive with the modulation matrix in M4.
-pub const SLOTS: usize = 1;
+pub const SLOTS: usize = 4;
 
 const DELAY: usize = 0;
 const ATTACK: usize = 1;
@@ -203,7 +202,7 @@ impl ModSource for Envelope {
         }
     }
 
-    fn process(&mut self, out: &mut [f32], params: ParamBlock) {
+    fn process(&mut self, out: &mut [f32], params: ParamBlock, _cx: &SourceCtx) {
         let (from, to) = params.ramp(SUSTAIN);
         let step = (to - from) / out.len().max(1) as f32;
         let mut sustain = from;

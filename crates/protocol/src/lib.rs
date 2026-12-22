@@ -18,6 +18,29 @@ pub struct ParamInfo {
     pub skew: f32,
     /// The smallest change, or 0 for any.
     pub step: f32,
+    /// Whether the modulation matrix can move it.
+    pub modulatable: bool,
+}
+
+/// One row of the modulation matrix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RouteInfo {
+    pub src: String,
+    pub dst: String,
+    /// -1 to 1 of the knob's travel.
+    pub amount: f32,
+    #[serde(default)]
+    pub bipolar: bool,
+    /// Another source that scales this route.
+    #[serde(default)]
+    pub via: Option<String>,
+}
+
+/// A drawn LFO shape. Each point is x, y and the curve towards the next point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LfoInfo {
+    pub lfo: String,
+    pub points: Vec<[f32; 3]>,
 }
 
 /// `seq` is echoed in the reply, so a client can match replies to requests.
@@ -56,10 +79,21 @@ pub enum Command {
         name: String,
         data: Option<String>,
     },
+    /// Replaces the whole modulation matrix.
+    #[serde(rename = "mod.set")]
+    SetRoutes { routes: Vec<RouteInfo> },
+    /// Draws an LFO's custom shape, or with no points forgets it.
+    #[serde(rename = "lfo.set")]
+    SetLfo {
+        lfo: String,
+        points: Option<Vec<[f32; 3]>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type")]
+// Messages are built one at a time and serialised at once, so their size does not matter.
+#[allow(clippy::large_enum_variant)]
 pub enum ServerMessage {
     #[serde(rename = "described")]
     Described {
@@ -67,6 +101,16 @@ pub enum ServerMessage {
         instance: InstanceInfo,
         params: Vec<ParamInfo>,
         patch: String,
+        routes: Vec<RouteInfo>,
+        lfos: Vec<LfoInfo>,
+        /// Every modulation source's name.
+        sources: Vec<String>,
+    },
+    /// Sent to every client whenever the matrix or a drawn shape changes.
+    #[serde(rename = "modulation")]
+    Modulation {
+        routes: Vec<RouteInfo>,
+        lfos: Vec<LfoInfo>,
     },
     #[serde(rename = "value")]
     Value { seq: u32, id: String, value: f32 },
@@ -98,6 +142,8 @@ pub fn typescript() -> String {
     let types = [
         ParamInfo::decl(&config),
         InstanceInfo::decl(&config),
+        RouteInfo::decl(&config),
+        LfoInfo::decl(&config),
         Command::decl(&config),
         Request::decl(&config),
         ServerMessage::decl(&config),

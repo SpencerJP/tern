@@ -1,8 +1,9 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
-import type { Command, ParamInfo, ServerMessage } from "./generated/protocol";
+import type { Command, ParamInfo, RouteInfo, ServerMessage } from "./generated/protocol";
 
 export type Param = ParamInfo;
+export type Route = RouteInfo;
 
 type PluginInfo = { url: string | null; product: string; branch: string; commit: string };
 
@@ -26,9 +27,18 @@ export type Snapshot = {
   params: ReadonlyMap<string, Param>;
   patch: string;
   error: string;
+  routes: readonly Route[];
+  sources: readonly string[];
 };
 
-let snapshot: Snapshot = { connected: false, params: new Map(), patch: "", error: "" };
+let snapshot: Snapshot = {
+  connected: false,
+  params: new Map(),
+  patch: "",
+  error: "",
+  routes: [],
+  sources: [],
+};
 const listeners = new Set<() => void>();
 /** Parameters being dragged here. Their echoes are ignored, or the knob would jump back. */
 const dragging = new Set<string>();
@@ -69,7 +79,10 @@ function connect() {
     const message = JSON.parse(event.data as string) as ServerMessage;
     if (message.type === "described") {
       const params = new Map(message.params.map((p) => [p.id, p]));
-      update({ params, patch: message.patch });
+      const { patch, routes, sources } = message;
+      update({ params, patch, routes, sources, error: "" });
+    } else if (message.type === "modulation") {
+      update({ routes: message.routes });
     } else if (message.type === "patch" && !naming) {
       update({ patch: message.name });
     } else if (message.type === "changed" && !dragging.has(message.id)) {
@@ -123,6 +136,12 @@ export function noteOff(note: number) {
 export function rename(name: string) {
   update({ patch: name });
   send({ type: "patch.rename", name });
+}
+
+export function setRoutes(routes: Route[]) {
+  // Shown at once, so a slider does not wait for the round trip.
+  update({ routes });
+  send({ type: "mod.set", routes });
 }
 
 /** Messages about the plugin window itself. Does nothing in a browser. */

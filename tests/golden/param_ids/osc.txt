@@ -52,3 +52,6 @@ osc3.blend
 osc3.width
 osc3.warp = Off|Sync|Bend +|Bend -|PWM|Asym|Mirror|FM|AM|RM
 osc3.warp.amount
+osc1.route = Filter 1|Filter 2|Both|Direct
+osc2.route = Filter 1|Filter 2|Both|Direct
+osc3.route = Filter 1|Filter 2|Both|Direct

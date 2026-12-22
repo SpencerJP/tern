@@ -50,9 +50,13 @@ fn filling_a_buffer_never_touches_the_heap() {
     let mut out = vec![0.0f32; 8192];
     // Both a new table and one that replaces it, so the old one has to be handed back.
     let table = UserTable::from_samples("t", &[0.0, 1.0, 0.0, -1.0]).unwrap();
-    store.load_table(0, Some(table.clone())).unwrap();
+    store
+        .extras()
+        .unwrap()
+        .load_table(0, Some(table.clone()))
+        .unwrap();
     audio.fill(&mut out, 2);
-    store.load_table(0, Some(table)).unwrap();
+    store.extras().unwrap().load_table(0, Some(table)).unwrap();
 
     FORBIDDEN.with(|f| f.set(true));
     audio.fill(&mut out, 2);

@@ -11,6 +11,8 @@ pub const FRAME: usize = 2048;
 pub const MAX_FRAMES: usize = 256;
 /// Extra samples stored with each cycle: one before and two after, for the interpolation.
 const GUARD: usize = 3;
+/// Samples read side by side in `Reader::render`.
+const LANES: usize = 8;
 
 /// Amplitudes of harmonic number `h`: `(sine, cosine)`.
 pub type Harmonics = Box<dyn Fn(usize) -> (f64, f64)>;
@@ -187,6 +189,88 @@ impl Reader<'_> {
             value += (self.blend(frame + 1, phase) - value) * mix;
         }
         value
+    }
+
+    /// The same as `sample` for each phase and position, but much faster.
+    pub fn render(&self, phases: &[f32], positions: &[f32], out: &mut [f32]) {
+        let (phases, last_phases) = phases.as_chunks::<LANES>();
+        let (positions, last_positions) = positions.as_chunks::<LANES>();
+        let (out, last_out) = out.as_chunks_mut::<LANES>();
+        for ((phase, position), out) in phases.iter().zip(positions).zip(out) {
+            *out = self.lanes(phase, position);
+        }
+        for ((phase, position), out) in last_phases.iter().zip(last_positions).zip(last_out) {
+            *out = self.sample(*phase, *position);
+        }
+    }
+
+    #[inline]
+    fn lanes(&self, phase: &[f32; LANES], position: &[f32; LANES]) -> [f32; LANES] {
+        let top = (self.table.frames - 1) as f32;
+        let mut frame = [0; LANES];
+        let mut mix = [0.0; LANES];
+        for i in 0..LANES {
+            let place = position[i].clamp(0.0, 1.0) * top;
+            frame[i] = place as usize;
+            mix[i] = place - frame[i] as f32;
+        }
+        let mut value = self.blend_lanes(&frame, phase);
+        // Only between frames is there a second one to read.
+        if mix.iter().any(|m| *m > 0.0) {
+            let next = frame.map(|f| (f + 1).min(self.table.frames - 1));
+            let other = self.blend_lanes(&next, phase);
+            for i in 0..LANES {
+                value[i] += (other[i] - value[i]) * mix[i];
+            }
+        }
+        value
+    }
+
+    #[inline]
+    fn blend_lanes(&self, frame: &[usize; LANES], phase: &[f32; LANES]) -> [f32; LANES] {
+        let mut value = self.read_lanes(self.level, frame, phase);
+        if self.fade > 0.0 {
+            let other = self.read_lanes(self.level + 1, frame, phase);
+            for i in 0..LANES {
+                value[i] += (other[i] - value[i]) * self.fade;
+            }
+        }
+        value
+    }
+
+    #[inline]
+    fn read_lanes(
+        &self,
+        level: usize,
+        frame: &[usize; LANES],
+        phase: &[f32; LANES],
+    ) -> [f32; LANES] {
+        let Some(&Level { len, start, .. }) = self.table.levels.get(level) else {
+            return [0.0; LANES];
+        };
+        let data = self.table.data.as_slice();
+        let (size, limit) = (len as f32, len as f32 - 0.001);
+        let mut t = [0.0; LANES];
+        // The four neighbours of every lane, turned on their side.
+        let mut near = [[0.0; LANES]; 4];
+        for i in 0..LANES {
+            let at = (phase[i] * size).clamp(0.0, limit);
+            let index = at as usize;
+            t[i] = at - index as f32;
+            let first = start + frame[i] * (len + GUARD) + index;
+            if let Some(four) = data.get(first..).and_then(|d| d.first_chunk::<4>()) {
+                for (row, value) in near.iter_mut().zip(four) {
+                    row[i] = *value;
+                }
+            }
+        }
+        let [a, b, c, d] = near;
+        std::array::from_fn(|i| {
+            let c1 = 0.5 * (c[i] - a[i]);
+            let c2 = a[i] - 2.5 * b[i] + 2.0 * c[i] - 0.5 * d[i];
+            let c3 = 0.5 * (d[i] - a[i]) + 1.5 * (b[i] - c[i]);
+            ((c3 * t[i] + c2) * t[i] + c1) * t[i] + b[i]
+        })
     }
 
     /// One frame, faded between two levels.

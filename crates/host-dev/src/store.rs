@@ -7,8 +7,8 @@ use std::sync::{
 
 use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
-use tern_control::{TableReceiver, Tables, Target, param_info, tables};
-use tern_engine::{Engine, Event, Patch, Transport, UserTable, layout};
+use tern_control::{Extras, ExtrasReceiver, Target, extras, param_info};
+use tern_engine::{Engine, Event, Patch, Transport, layout};
 use tern_protocol::ParamInfo;
 
 /// Notes waiting for the next audio block.
@@ -23,7 +23,7 @@ pub struct Store {
     name: Mutex<String>,
     /// The queue has one writer end, shared by the server and MIDI threads.
     notes: Mutex<Producer<Event>>,
-    tables: Tables,
+    extras: Extras,
 }
 
 /// The audio thread's side. Never locks or allocates.
@@ -31,16 +31,16 @@ pub struct Audio {
     engine: Engine,
     store: Arc<Store>,
     notes: Consumer<Event>,
-    tables: TableReceiver,
+    extras: ExtrasReceiver,
     left: Vec<f32>,
     right: Vec<f32>,
 }
 
 pub fn new() -> (Arc<Store>, Audio) {
     let (producer, consumer) = RingBuffer::new(QUEUE);
-    let (tables, receiver) = tables();
+    let (extras, receiver) = extras();
     let store = Arc::new(Store {
-        tables,
+        extras,
         values: layout()
             .defaults()
             .iter()
@@ -53,7 +53,7 @@ pub fn new() -> (Arc<Store>, Audio) {
         engine: Engine::default(),
         store: store.clone(),
         notes: consumer,
-        tables: receiver,
+        extras: receiver,
         left: vec![0.0; FRAMES],
         right: vec![0.0; FRAMES],
     };
@@ -78,9 +78,11 @@ impl Store {
     pub fn patch_json(&self) -> String {
         let values: Vec<f32> = (0..self.values.len()).map(|i| self.get(i)).collect();
         let mut patch = Patch::from_values(&self.patch_name(), &values);
-        for (osc, table) in self.tables.loaded() {
+        for (osc, table) in self.extras.tables() {
             patch.set_table(osc, &table);
         }
+        patch.set_routes(&self.extras.routes());
+        patch.set_lfos(&self.extras.lfos());
         patch.to_json()
     }
 
@@ -95,7 +97,12 @@ impl Store {
         self.rename(&patch.name);
         let (found, more) = patch.tables();
         warnings.extend(more);
-        warnings.extend(self.tables.replace(found.into_iter().collect()));
+        let (routes, more) = patch.routes();
+        warnings.extend(more);
+        let (lfos, more) = patch.lfos();
+        warnings.extend(more);
+        let tables = found.into_iter().collect();
+        warnings.extend(self.extras.replace(tables, routes, lfos));
         Ok(warnings)
     }
 }
@@ -138,8 +145,8 @@ impl Target for Store {
         *held.unwrap_or_else(PoisonError::into_inner) = name.to_owned();
     }
 
-    fn load_table(&self, osc: usize, table: Option<UserTable>) -> Result<(), String> {
-        self.tables.load(osc, table)
+    fn extras(&self) -> Option<&Extras> {
+        Some(&self.extras)
     }
 
     fn note(&self, note: u8, velocity: Option<f32>) -> Result<(), String> {
@@ -162,13 +169,13 @@ impl Audio {
     pub fn prepare(&mut self, sample_rate: f32) {
         self.send_params();
         self.engine.prepare(sample_rate);
-        self.tables.apply(&mut self.engine);
+        self.extras.apply(&mut self.engine);
     }
 
     /// Fills an interleaved buffer. Real-time safe.
     pub fn fill<T: Sample + FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
         self.send_params();
-        self.tables.apply(&mut self.engine);
+        self.extras.apply(&mut self.engine);
         while let Ok(event) = self.notes.pop() {
             self.engine.handle(event);
         }
@@ -195,6 +202,8 @@ impl Audio {
 
 #[cfg(test)]
 mod tests {
+    use tern_engine::UserTable;
+
     use super::*;
 
     fn peak(out: &[f32]) -> f32 {
@@ -243,7 +252,7 @@ mod tests {
         let (store, mut audio) = new();
         audio.prepare(48_000.0);
         let table = UserTable::from_samples("mine", &[0.0, 1.0, 0.0, -1.0]).unwrap();
-        store.load_table(0, Some(table.clone())).unwrap();
+        store.extras.load_table(0, Some(table.clone())).unwrap();
         store.set("osc1.type", 2.0).unwrap();
         store.note(60, Some(1.0)).unwrap();
         let mut out = vec![0.0f32; 6000];
@@ -252,10 +261,10 @@ mod tests {
 
         let (again, _audio) = new();
         assert!(again.load(&store.patch_json()).unwrap().is_empty());
-        assert_eq!(again.tables.loaded().get(&0), Some(&table));
+        assert_eq!(again.extras.tables().get(&0), Some(&table));
         // Opening a patch without one takes it away.
         again.load(r#"{"format":1}"#).unwrap();
-        assert!(again.tables.loaded().is_empty());
+        assert!(again.extras.tables().is_empty());
     }
 
     #[test]

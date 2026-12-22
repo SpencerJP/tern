@@ -13,6 +13,7 @@ pub fn param_info(param: &Param, value: f32) -> ParamInfo {
         default: param.default,
         unit: param.desc.unit.symbol().to_owned(),
         value,
+        modulatable: param.desc.modulatable,
         choices: range.choices().iter().map(|c| (*c).to_owned()).collect(),
         skew: range.skew(),
         step: if range.is_stepped() { 1.0 } else { 0.0 },

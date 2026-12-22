@@ -67,6 +67,26 @@ impl Range {
         }
     }
 
+    /// Where a knob showing `value` points, from 0 to 1.
+    pub fn to_position(&self, value: f32) -> f32 {
+        let span = self.max() - self.min();
+        let linear = ((value - self.min()) / span.max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+        match *self {
+            Range::Skewed { factor, .. } => linear.powf(factor),
+            _ => linear,
+        }
+    }
+
+    /// The reverse of `to_position`.
+    pub fn from_position(&self, position: f32) -> f32 {
+        let position = position.clamp(0.0, 1.0);
+        let linear = match *self {
+            Range::Skewed { factor, .. } => position.powf(1.0 / factor),
+            _ => position,
+        };
+        self.clamp(self.min() + linear * (self.max() - self.min()))
+    }
+
     /// The nearest allowed value.
     pub fn clamp(&self, value: f32) -> f32 {
         let value = value.clamp(self.min(), self.max());
@@ -86,6 +106,7 @@ pub enum Unit {
     Seconds,
     Semitones,
     Cents,
+    Hz,
 }
 
 impl Unit {
@@ -97,6 +118,7 @@ impl Unit {
             Unit::Seconds => "s",
             Unit::Semitones => "st",
             Unit::Cents => "ct",
+            Unit::Hz => "Hz",
         }
     }
 }

@@ -1,0 +1,16 @@
+filter1.on = Off|On
+filter1.type = Low 12|Low 24|Band 12|Band 24|High 12|High 24|Notch 12|Notch 24|Ladder|Comb|Formant|Phaser
+filter1.cutoff
+filter1.resonance
+filter1.drive
+filter1.mix
+filter1.pan
+filter1.character
+filter2.on = Off|On
+filter2.type = Low 12|Low 24|Band 12|Band 24|High 12|High 24|Notch 12|Notch 24|Ladder|Comb|Formant|Phaser
+filter2.cutoff
+filter2.resonance
+filter2.drive
+filter2.mix
+filter2.pan
+filter2.character

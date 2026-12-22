@@ -130,9 +130,15 @@ fn check_params(library: &Library, stress: bool) -> Result<ParamID> {
         0
     };
     let wanted = tern_engine::layout().params.len() + extra;
-    ensure(params.len() == wanted, || {
-        format!("expected {wanted} parameters, found {}", params.len())
+    // To receive controllers such as the mod wheel, the wrapper adds hidden parameters for them.
+    let shown = params
+        .iter()
+        .filter(|p| !p.1.starts_with("MIDI Ch. "))
+        .count();
+    ensure(shown == wanted, || {
+        format!("expected {wanted} parameters, found {shown}")
     })?;
+    ensure(shown < params.len(), || "no MIDI controller inputs".into())?;
     let mut ids: Vec<_> = params.iter().map(|p| p.0).collect();
     ids.sort_unstable();
     ids.dedup();

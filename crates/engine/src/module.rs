@@ -2,7 +2,10 @@
 
 use tern_dsp::{Random, Wavetable};
 
-use crate::params::{ParamDesc, Range, Unit};
+use crate::{
+    modulation::LfoShape,
+    params::{ParamDesc, Range, Unit},
+};
 
 /// The longest stretch of samples processed in one go. Chunks also end at every note event.
 pub const CHUNK: usize = 32;
@@ -54,6 +57,31 @@ pub trait Oscillator: Send {
     fn process(&mut self, left: &mut [f32], right: &mut [f32], params: ParamBlock, cx: &BlockCtx);
 }
 
+/// Where a sound source goes. Only add at the end.
+pub const ROUTES: &[&str] = &["Filter 1", "Filter 2", "Both", "Direct"];
+
+/// Every sound source ends its first set of parameters with this one.
+pub const fn route_param() -> ParamDesc {
+    stepped("route", "Route", Range::Choice(ROUTES), 0.0)
+}
+
+/// Per-voice filter. Works in place on at most `CHUNK` samples.
+pub trait VoiceFilter: Send {
+    fn prepare(&mut self, sample_rate: f32);
+    fn reset(&mut self);
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], params: ParamBlock);
+}
+
+/// What a modulation source may need to know.
+#[derive(Clone, Copy)]
+pub struct SourceCtx<'a> {
+    pub tempo: f32,
+    /// Samples since playback began, at the start of the chunk.
+    pub clock: u64,
+    /// The shape drawn for this slot, if any.
+    pub shape: Option<&'a LfoShape>,
+}
+
 /// Per-voice control signal in 0..1.
 pub trait ModSource: Send {
     fn prepare(&mut self, sample_rate: f32);
@@ -61,7 +89,7 @@ pub trait ModSource: Send {
     /// Restarts from the current level, so retriggering does not click.
     fn note_on(&mut self);
     fn note_off(&mut self);
-    fn process(&mut self, out: &mut [f32], params: ParamBlock);
+    fn process(&mut self, out: &mut [f32], params: ParamBlock, cx: &SourceCtx);
     fn is_finished(&self) -> bool;
 }
 
@@ -128,7 +156,13 @@ pub const fn shared_params(random: f32) -> [ParamDesc; 5] {
         },
         percent("level", "Level", 75.0),
         both_ways("pan", "Pan", Unit::Percent),
-        percent("phase", "Phase", 25.0),
-        percent("random", "Random Phase", random),
+        ParamDesc {
+            modulatable: false,
+            ..percent("phase", "Phase", 25.0)
+        },
+        ParamDesc {
+            modulatable: false,
+            ..percent("random", "Random Phase", random)
+        },
     ]
 }

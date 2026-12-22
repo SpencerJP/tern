@@ -276,3 +276,252 @@ fn a_loaded_wavetable_plays_and_can_be_taken_back() {
     assert!(synth.swap_table(0, None).is_some());
     assert!(synth.swap_table(9, None).is_none());
 }
+
+fn route(src: &str, dst: &str, amount: f32) -> Route {
+    Route {
+        src: src.into(),
+        dst: dst.into(),
+        amount,
+        bipolar: false,
+        via: None,
+    }
+}
+
+fn source(name: &str) -> usize {
+    modulation::sources()
+        .iter()
+        .position(|s| s == name)
+        .unwrap()
+}
+
+fn modulate(engine: &mut Engine, routes: &[Route]) {
+    let (table, warnings) = ModTable::build(routes);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    engine.swap_mods(table);
+}
+
+/// The biggest jump between neighbouring samples.
+fn jump(samples: &[f32]) -> f32 {
+    samples
+        .windows(2)
+        .fold(0.0, |most, w| most.max((w[1] - w[0]).abs()))
+}
+
+fn loudness(samples: &[f32]) -> f32 {
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt()
+}
+
+/// Upward zero crossings per second, which for a sine is its pitch.
+fn pitch(samples: &[f32], rate: f32) -> f32 {
+    let crossings = samples.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0);
+    crossings.count() as f32 * rate / samples.len() as f32
+}
+
+const SINE: (&str, f32) = ("osc1.basic.shape", 0.0);
+
+#[test]
+fn a_filter_takes_the_highs_away_and_routes_can_go_round_it() {
+    let bright = |settings: &[(&str, f32)]| {
+        let mut synth = engine(48_000.0, settings);
+        let (out, _) = render_with(&mut synth, 9600, 512, &[note_on(0, 45)]);
+        jump(&out[4800..])
+    };
+    let open = bright(&[]);
+    let shut = bright(&[("filter1.on", 1.0), ("filter1.cutoff", 200.0)]);
+    assert!(shut < open / 10.0, "{shut} {open}");
+    let past = bright(&[
+        ("filter1.on", 1.0),
+        ("filter1.cutoff", 200.0),
+        ("osc1.route", 3.0),
+    ]);
+    assert!((past - open).abs() < 1e-4);
+    // In series, the second filter also gets what comes out of the first.
+    let second = [("filter2.on", 1.0), ("filter2.cutoff", 200.0)];
+    assert!((bright(&second) - open).abs() < 1e-4, "parallel");
+    let series = bright(&[second[0], second[1], ("master.routing", 1.0)]);
+    assert!(series < open / 10.0);
+}
+
+#[test]
+fn modulation_reaches_the_sound() {
+    let level = |routes: &[Route]| {
+        let mut synth = engine(48_000.0, &[SINE, ("macro1.value", 100.0)]);
+        modulate(&mut synth, routes);
+        let (out, _) = render_with(&mut synth, 9600, 512, &[note_on(0, 69)]);
+        loudness(&out[4800..])
+    };
+    let plain = level(&[]);
+    assert!(level(&[route("macro1", "osc1.level", -0.5)]) < plain * 0.5);
+    assert!(level(&[route("velocity", "master.gain", -0.3)]) < plain * 0.2);
+    // An LFO on the pitch, which wobbles around the note when bipolar.
+    let mut synth = engine(48_000.0, &[SINE, ("lfo1.rate", 5.0), ("lfo1.shape", 4.0)]);
+    let wobble = Route {
+        bipolar: true,
+        ..route("lfo1", "osc1.fine", 0.5)
+    };
+    modulate(&mut synth, &[wobble]);
+    let (out, _) = render_with(&mut synth, 9600, 512, &[note_on(0, 69)]);
+    let (up, down) = (pitch(&out[..4800], 48_000.0), pitch(&out[4800..], 48_000.0));
+    assert!(up >= 460.0 && down <= 420.0, "{up} {down}");
+}
+
+#[test]
+fn controllers_modulate() {
+    let mut synth = engine(48_000.0, &[SINE]);
+    modulate(
+        &mut synth,
+        &[
+            route("modwheel", "osc1.level", -0.5),
+            route("aftertouch", "osc1.level", -0.5),
+        ],
+    );
+    let (out, _) = render_with(&mut synth, 4800, 512, &[note_on(0, 69)]);
+    let plain = loudness(&out[2400..]);
+    synth.handle(Event::ModWheel { value: 1.0 });
+    let (out, _) = render_with(&mut synth, 4800, 512, &[]);
+    let half = loudness(&out[2400..]);
+    synth.handle(Event::Aftertouch { value: 1.0 });
+    let (out, _) = render_with(&mut synth, 4800, 512, &[]);
+    assert!(half < plain * 0.5 && loudness(&out[2400..]) < plain * 0.01);
+}
+
+#[test]
+fn drawn_and_synced_lfos_work() {
+    let mut synth = engine(48_000.0, &[SINE, ("lfo1.shape", 5.0), ("lfo1.sync", 1.0)]);
+    modulate(&mut synth, &[route("lfo1", "osc1.level", -1.0)]);
+    let shape = LfoShape::from_points(&[[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]]).unwrap();
+    assert!(synth.swap_shape(source("lfo1"), Some(shape)).is_none());
+    let (out, _) = render_with(&mut synth, 9600, 512, &[note_on(0, 69)]);
+    // A shape that is always at the top holds the level at nothing.
+    assert!(loudness(&out[4800..]) < 1e-3, "{}", loudness(&out[4800..]));
+}
+
+#[test]
+fn mono_returns_to_the_held_key_and_legato_keeps_the_envelope() {
+    let play = |mode: f32| {
+        let settings = [SINE, ("master.mode", mode), ("env1.attack", 0.05)];
+        let mut synth = engine(48_000.0, &settings);
+        let events = [note_on(0, 57), note_on(9600, 69), note_off(19_200, 69)];
+        render_with(&mut synth, 28_800, 512, &events).0
+    };
+    for mode in [1.0, 2.0] {
+        let out = play(mode);
+        assert!((pitch(&out[12_000..19_200], 48_000.0) - 440.0).abs() < 6.0);
+        assert!((pitch(&out[21_600..], 48_000.0) - 220.0).abs() < 6.0);
+        assert!(jump(&out) < 0.04, "mode {mode}: {}", jump(&out));
+    }
+    let poly = play(0.0);
+    assert!(loudness(&poly[12_000..19_200]) > loudness(&play(1.0)[12_000..19_200]) * 1.2);
+}
+
+#[test]
+fn glide_slides_between_notes() {
+    let settings = [SINE, ("master.mode", 1.0), ("master.glide", 0.2)];
+    let mut synth = engine(48_000.0, &settings);
+    let events = [note_on(0, 57), note_on(9600, 69)];
+    let (out, _) = render_with(&mut synth, 28_800, 512, &events);
+    let middle = pitch(&out[12_000..16_800], 48_000.0);
+    assert!(middle > 250.0 && middle < 420.0, "{middle}");
+    assert!((pitch(&out[21_600..], 48_000.0) - 440.0).abs() < 6.0);
+}
+
+#[test]
+fn stealing_and_retriggering_do_not_click() {
+    let settings = [SINE, ("env1.attack", 0.005), ("env1.release", 0.1)];
+    let mut synth = engine(48_000.0, &settings);
+    // The same key again and again, then more keys than there are voices.
+    let mut events: Vec<_> = (1..8).map(|i| note_on(i * 777, 57)).collect();
+    events.extend((0..40).map(|i| note_on(6000 + i * 100, 57)));
+    let (out, _) = render_with(&mut synth, 14_400, 512, &events);
+    let steady = jump(&out[12_000..]);
+    assert!(jump(&out) <= steady * 1.5 + 0.01, "{} {steady}", jump(&out));
+}
+
+#[test]
+fn switching_a_filter_does_not_click() {
+    let mut synth = engine(48_000.0, &[SINE, ("filter1.cutoff", 100.0)]);
+    let (mut out, _) = render_with(&mut synth, 4800, 512, &[note_on(0, 69)]);
+    let plain = jump(&out);
+    for on in [1.0, 0.0, 1.0] {
+        synth.set_param(index("filter1.on"), on);
+        out.extend(render_with(&mut synth, 4800, 512, &[]).0);
+    }
+    assert!(jump(&out) < plain * 1.5, "{} {plain}", jump(&out));
+}
+
+#[test]
+fn modulated_sound_does_not_depend_on_the_block_size() {
+    let settings = [
+        ("filter1.on", 1.0),
+        ("filter1.resonance", 60.0),
+        ("lfo1.rate", 7.0),
+        ("env2.decay", 0.1),
+        ("env2.sustain", 20.0),
+    ];
+    let play = |block: usize| {
+        let mut synth = engine(48_000.0, &settings);
+        modulate(
+            &mut synth,
+            &[
+                route("lfo1", "osc1.fine", 0.2),
+                route("env2", "filter1.cutoff", -0.4),
+            ],
+        );
+        let events = [note_on(5, 52), note_off(3001, 52)];
+        render_with(&mut synth, 4096, block, &events).0
+    };
+    let reference = play(64);
+    for block in [1, 17, 512, 2048] {
+        let worst = play(block)
+            .iter()
+            .zip(&reference)
+            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(worst < 0.01, "block {block}: {worst}");
+    }
+}
+
+#[test]
+fn random_settings_with_fast_modulation_stay_finite() {
+    let params = &layout().params;
+    let names = modulation::sources();
+    let targets: Vec<_> = params.iter().filter(|p| p.desc.modulatable).collect();
+    let mut random = tern_dsp::Random::new(5);
+    let mut any = |n: usize| ((random.next_value() * n as f32) as usize).min(n - 1);
+    let rates = [44_100.0, 48_000.0, 96_000.0];
+    for round in 0..12 {
+        let mut synth = Engine::default();
+        for (i, param) in params.iter().enumerate() {
+            let value = param.desc.range.from_position(any(101) as f32 / 100.0);
+            synth.set_param(i, value);
+        }
+        synth.prepare(rates[round % rates.len()]);
+        let routes: Vec<_> = (0..modulation::MAX_ROUTES)
+            .map(|_| Route {
+                src: names[any(names.len())].clone(),
+                dst: targets[any(targets.len())].id.clone(),
+                amount: any(201) as f32 / 100.0 - 1.0,
+                bipolar: any(2) == 1,
+                via: (any(3) == 0).then(|| names[any(names.len())].clone()),
+            })
+            .collect();
+        modulate(&mut synth, &routes);
+        synth.handle(Event::ModWheel { value: 0.7 });
+        synth.handle(Event::Aftertouch { value: 0.3 });
+        let events: Vec<_> = (0..40)
+            .map(|i| {
+                let note = any(128) as u8;
+                if i % 4 == 3 {
+                    note_off(i * 200, note)
+                } else {
+                    note_on(i * 200, note)
+                }
+            })
+            .collect();
+        let (left, right) = render_with(&mut synth, 8192, 137, &events);
+        let peak = left
+            .iter()
+            .chain(&right)
+            .fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(peak.is_finite() && peak < 1000.0, "round {round}: {peak}");
+    }
+}

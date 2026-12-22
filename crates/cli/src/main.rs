@@ -2,6 +2,7 @@
 
 mod analyze;
 mod describe;
+mod modulate;
 mod render;
 mod serve;
 mod wav;
@@ -27,6 +28,7 @@ tern render --notes <n> -o <file.wav>    render offline
     <n> is NOTE:START:LENGTH[:VELOCITY],... in seconds, such as C3:0:1,E3:0.5:1
     --patch <file.json>  --set <id>=<value>  --seed <n>  --rate <hz>  --block <samples>
     --wavetable osc1=<file.wav>   (then --set osc1.type=imported)
+    --mod <source>:<id>:<percent>   --lfo lfo1=<points>
 tern analyze <file.wav>       pitch, loudness, brightness, envelope, width, clicks
 
 play without a DAW:
@@ -39,6 +41,10 @@ tern get <id>...              read parameters
 tern set <id>=<value>...      change parameters, in real units (dB, %, s, ...)
 tern name [<new name>]        show or change the patch name
 tern wavetable <osc> <file.wav|none>    import a wavetable, such as osc1 my.wav
+tern mod ls                   the modulation routes
+tern mod add <source> <id> <percent>    [--bipolar] [--via <source>]
+tern mod rm <number>|all
+tern lfo <lfo1..> <points|none>    draw a shape: x,y[,curve];... with x and y 0 to 1
 
 options: -i <instance>   needed when several are running
          --json          structured output (ls, describe, analyze)";
@@ -76,6 +82,10 @@ struct Options {
     output: Option<String>,
     sets: Vec<String>,
     tables: Vec<String>,
+    mods: Vec<String>,
+    lfos: Vec<String>,
+    via: Option<String>,
+    bipolar: bool,
     seed: Option<String>,
     rate: Option<String>,
     block: Option<String>,
@@ -116,6 +126,10 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             "-o" => options.output = Some(value()?),
             "--set" => options.sets.push(value()?),
             "--wavetable" => options.tables.push(value()?),
+            "--mod" => options.mods.push(value()?),
+            "--lfo" => options.lfos.push(value()?),
+            "--via" => options.via = Some(value()?),
+            "--bipolar" => options.bipolar = true,
             "--seed" => options.seed = Some(value()?),
             "--rate" => options.rate = Some(value()?),
             "--block" => options.block = Some(value()?),
@@ -149,6 +163,10 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         ),
         "name" => name(connect(wanted)?, operands),
         "wavetable" if operands.len() == 2 => wavetable(&operands[0], &operands[1], wanted),
+        "mod" if !operands.is_empty() => {
+            modulate::matrix(operands, options.bipolar, options.via, wanted)
+        }
+        "lfo" if operands.len() == 2 => modulate::lfo(&operands[0], &operands[1], wanted),
         "get" if !operands.is_empty() => get(connect(wanted)?, operands),
         "set" if !operands.is_empty() => {
             // Parse everything first, so a typo does not leave the change half done.
@@ -158,7 +176,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         "get" | "set" => Err(Failure::Usage(format!(
             "`{command}` needs at least one parameter"
         ))),
-        "describe" | "render" | "analyze" | "serve" | "wavetable" => {
+        "describe" | "render" | "analyze" | "serve" | "wavetable" | "mod" | "lfo" => {
             Err(Failure::Usage(format!("wrong arguments for `{command}`")))
         }
         other => Err(Failure::Usage(format!("unknown command `{other}`"))),
@@ -232,9 +250,24 @@ fn render_file(options: &Options) -> Result<(), Failure> {
     if !(8_000..=384_000).contains(&rate) {
         return Err(Failure::Usage("--rate must be 8000 to 384000".into()));
     }
+    let (mut routes, warnings) = patch.routes();
+    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    for entry in &options.mods {
+        routes.push(modulate::parse_route(entry).map_err(Failure::Usage)?);
+    }
+    let (mut lfos, warnings) = patch.lfos();
+    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    for entry in &options.lfos {
+        let bad = || Failure::Usage(format!("expected lfo1=<points>, got `{entry}`"));
+        let (name, points) = entry.split_once('=').ok_or_else(bad)?;
+        let points = modulate::parse_points(points).map_err(Failure::Usage)?;
+        lfos.insert(name.to_owned(), points);
+    }
     let settings = render::Settings {
         values,
         tables,
+        routes,
+        lfos,
         notes: render::parse_notes(notes).map_err(Failure::Usage)?,
         seed: number("--seed", &options.seed, 0)?,
         rate,

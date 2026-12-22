@@ -1,7 +1,7 @@
 //! `tern describe`: what exists, from the registry. Needs no running instance.
 
 use serde_json::json;
-use tern_engine::{Param, layout, registry::ModuleKind};
+use tern_engine::{Param, layout, modulation, registry::ModuleKind};
 
 fn range(param: &Param) -> String {
     let range = param.desc.range;
@@ -38,27 +38,48 @@ fn as_json(param: &Param) -> serde_json::Value {
 pub fn describe(what: Option<&str>, json: bool) -> Result<String, String> {
     let layout = layout();
     let Some(what) = what else {
-        let lines: Vec<String> = layout
-            .slots
-            .iter()
-            .map(|s| {
-                let kind = match s.module.kind {
-                    ModuleKind::Global => "global",
-                    ModuleKind::Osc => "oscillator",
-                    ModuleKind::ModSource => "modulation source",
+        // One line per module, however many slots it has.
+        let mut lines = Vec::new();
+        for (i, s) in layout.slots.iter().enumerate() {
+            let same = |other: &tern_engine::registry::ModuleDesc| other.id == s.module.id;
+            if layout.slots[..i].iter().any(|o| same(o.module)) {
+                continue;
+            }
+            let kind = match s.module.kind {
+                ModuleKind::Global => "global",
+                ModuleKind::Osc => "oscillator",
+                ModuleKind::Filter => "filter",
+                ModuleKind::ModSource => "modulation source",
+            };
+            let count = s.module.params.len();
+            let slots: Vec<&str> = layout
+                .slots
+                .iter()
+                .filter(|o| same(o.module))
+                .map(|o| o.prefix.as_str())
+                .collect();
+            lines.push(if json {
+                slots
+                    .iter()
+                    .map(|id| json!({"id": id, "kind": kind, "params": count}).to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            } else {
+                let ids = match slots.as_slice() {
+                    [first, .., last] => format!("{first}..{last}"),
+                    _ => s.prefix.clone(),
                 };
-                let count = s.module.params.len();
-                if json {
-                    json!({"id": s.prefix, "kind": kind, "params": count}).to_string()
-                } else {
-                    format!("{}  {kind}, {count} params", s.prefix)
-                }
-            })
-            .collect();
+                format!("{ids}  {kind}, {count} params")
+            });
+        }
         return Ok(if json {
             format!("[{}]", lines.join(","))
         } else {
-            lines.join("\n") + "\nrun `tern describe <id>` for details"
+            format!(
+                "{}\nmodulation sources: {}\nrun `tern describe <id>` for details",
+                lines.join("\n"),
+                modulation::sources().join(" ")
+            )
         });
     };
     let matches: Vec<&Param> = layout
@@ -99,7 +120,7 @@ mod tests {
         let index = describe(None, false).unwrap();
         assert!(index.lines().count() < 12, "{index}");
         let slot = describe(Some("osc2"), false).unwrap();
-        assert_eq!(slot.lines().count(), 18);
+        assert_eq!(slot.lines().count(), 19);
         let one = describe(Some("osc1.basic.shape"), false).unwrap();
         assert!(
             one.contains("Sine|Saw|Square|Triangle  default Saw"),

@@ -1,9 +1,14 @@
-//! One playing note: its oscillators and its volume envelope.
+//! One playing note: its sound sources, filters and modulation sources.
 
 use tern_dsp::{LinearSmoother, Random, Wavetable};
 
 use crate::{
-    module::{BlockCtx, CHUNK, LEVEL, ModSource, ON, Oscillator, PAN, PHASE, ParamBlock, RANDOM},
+    modulation::{self, LfoShape, ModTable},
+    module::{
+        BlockCtx, CHUNK, LEVEL, ModSource, ON, Oscillator, PAN, PHASE, ParamBlock, RANDOM,
+        SourceCtx, VoiceFilter,
+    },
+    modules::{filter, master},
     params::{Layout, Slot},
     registry::Factory,
 };
@@ -14,18 +19,57 @@ const VELOCITY_MS: f32 = 2.0;
 struct Osc {
     unit: Box<dyn Oscillator>,
     slot: &'static Slot,
+    /// Where its `route` parameter is.
+    route: usize,
 }
 
-struct Env {
-    unit: Box<dyn ModSource>,
+struct Filtered {
+    unit: Box<dyn VoiceFilter>,
     slot: &'static Slot,
+}
+
+struct Source {
+    /// `None` for a plain knob, such as a macro.
+    unit: Option<Box<dyn ModSource>>,
+    slot: &'static Slot,
+    /// Its place in `modulation::sources()`.
+    index: usize,
+}
+
+/// What every voice reads during one chunk.
+pub struct Chunk<'a> {
+    /// Unmodulated parameter values at the start and end.
+    pub start: &'a [f32],
+    pub end: &'a [f32],
+    pub sample_rate: f32,
+    pub imported: &'a [Option<Box<Wavetable>>],
+    pub mods: &'a ModTable,
+    pub shapes: &'a [Option<Box<LfoShape>>],
+    pub tempo: f32,
+    pub clock: u64,
+    pub modwheel: f32,
+    pub aftertouch: f32,
 }
 
 pub struct Voice {
     oscillators: Vec<Osc>,
-    /// Envelope 1, which sets the volume.
-    amp: Option<Env>,
+    filters: Vec<Filtered>,
+    /// The first one that makes a signal is envelope 1, which sets the volume.
+    sources: Vec<Source>,
+    /// The latest value of each modulation source.
+    values: Vec<f32>,
+    /// This voice's parameter values, with its modulation applied.
+    start: Vec<f32>,
+    end: Vec<f32>,
+    /// Where modulated parameters ended the last chunk.
+    previous: Vec<f32>,
+    /// No chunk has been rendered since `previous` stopped being true.
+    fresh: bool,
     note: u8,
+    /// In semitones, on its way to `note` while gliding.
+    pitch: f32,
+    glide_from: f32,
+    glide_done: f32,
     held: bool,
     active: bool,
     velocity: LinearSmoother,
@@ -40,29 +84,57 @@ fn block<'a>(slot: &Slot, start: &'a [f32], end: &'a [f32]) -> ParamBlock<'a> {
     }
 }
 
+/// A stereo bus for one chunk.
+type Bus = [[f32; CHUNK]; 2];
+
 impl Voice {
     pub fn new(layout: &'static Layout) -> Self {
-        let mut oscillators = Vec::new();
-        let mut amp = None;
+        let (mut oscillators, mut filters, mut sources) = (Vec::new(), Vec::new(), Vec::new());
+        let names = modulation::sources();
         for slot in &layout.slots {
+            let index = names.iter().position(|name| *name == slot.prefix);
             match slot.module.factory {
                 Factory::Osc(build) => oscillators.push(Osc {
                     unit: build(),
                     slot,
+                    route: slot
+                        .module
+                        .params
+                        .iter()
+                        .position(|p| p.id == "route")
+                        .unwrap_or(0),
                 }),
-                Factory::ModSource(build) if amp.is_none() => {
-                    amp = Some(Env {
-                        unit: build(),
-                        slot,
-                    });
-                }
-                _ => {}
+                Factory::Filter(build) => filters.push(Filtered {
+                    unit: build(),
+                    slot,
+                }),
+                Factory::ModSource(build) => sources.push(Source {
+                    unit: Some(build()),
+                    slot,
+                    index: index.unwrap_or(0),
+                }),
+                Factory::Control => sources.push(Source {
+                    unit: None,
+                    slot,
+                    index: index.unwrap_or(0),
+                }),
+                Factory::None => {}
             }
         }
+        let defaults = layout.defaults();
         Self {
             oscillators,
-            amp,
+            filters,
+            sources,
+            values: vec![0.0; names.len()],
+            start: defaults.clone(),
+            end: defaults.clone(),
+            previous: defaults,
+            fresh: true,
             note: 0,
+            pitch: 0.0,
+            glide_from: 0.0,
+            glide_done: 1.0,
             held: false,
             active: false,
             velocity: LinearSmoother::new(0.0),
@@ -72,17 +144,26 @@ impl Voice {
 
     pub fn prepare(&mut self, sample_rate: f32) {
         self.velocity.prepare(sample_rate, VELOCITY_MS);
-        if let Some(amp) = &mut self.amp {
-            amp.unit.prepare(sample_rate);
+        for filter in &mut self.filters {
+            filter.unit.prepare(sample_rate);
+        }
+        for unit in self.sources.iter_mut().filter_map(|s| s.unit.as_mut()) {
+            unit.prepare(sample_rate);
         }
     }
 
     pub fn reset(&mut self) {
         self.active = false;
         self.held = false;
-        if let Some(amp) = &mut self.amp {
-            amp.unit.reset();
+        self.fresh = true;
+        for unit in self.sources.iter_mut().filter_map(|s| s.unit.as_mut()) {
+            unit.reset();
         }
+    }
+
+    /// The routes changed, so there is nothing to ramp from.
+    pub fn refresh(&mut self) {
+        self.fresh = true;
     }
 
     pub fn note(&self) -> u8 {
@@ -101,10 +182,17 @@ impl Voice {
         self.age
     }
 
+    /// This voice's value of a parameter, with its modulation.
+    pub fn param(&self, index: usize) -> f32 {
+        self.end[index]
+    }
+
+    /// `glide_from` is the pitch to slide from, if any.
     pub fn start(
         &mut self,
         note: u8,
         velocity: f32,
+        glide_from: Option<f32>,
         age: u64,
         params: &[LinearSmoother],
         random: &mut Random,
@@ -114,18 +202,43 @@ impl Voice {
             self.velocity.set_target(velocity);
         } else {
             self.velocity.snap(velocity);
+            self.fresh = true;
             for osc in &mut self.oscillators {
                 let phase = params[osc.slot.first + PHASE].target();
                 let spread = params[osc.slot.first + RANDOM].target();
                 osc.unit.reset(phase / 100.0, spread / 100.0, random);
             }
+            for filter in &mut self.filters {
+                filter.unit.reset();
+            }
+            for unit in self.sources.iter_mut().filter_map(|s| s.unit.as_mut()) {
+                unit.reset();
+            }
         }
         self.note = note;
+        self.glide_from = glide_from.unwrap_or(f32::from(note));
+        self.pitch = self.glide_from;
+        self.glide_done = 0.0;
         self.age = age;
         self.held = true;
         self.active = true;
-        if let Some(amp) = &mut self.amp {
-            amp.unit.note_on();
+        self.trigger();
+    }
+
+    /// Moves a held voice to another note, gliding from where it is.
+    pub fn retarget(&mut self, note: u8, velocity: f32, retrigger: bool) {
+        self.glide_from = self.pitch;
+        self.glide_done = 0.0;
+        self.note = note;
+        if retrigger {
+            self.velocity.set_target(velocity);
+            self.trigger();
+        }
+    }
+
+    fn trigger(&mut self) {
+        for unit in self.sources.iter_mut().filter_map(|s| s.unit.as_mut()) {
+            unit.note_on();
         }
     }
 
@@ -134,31 +247,129 @@ impl Voice {
             return;
         }
         self.held = false;
-        if let Some(amp) = &mut self.amp {
-            amp.unit.note_off();
+        for unit in self.sources.iter_mut().filter_map(|s| s.unit.as_mut()) {
+            unit.note_off();
         }
     }
 
+    /// Runs the modulation sources and works out this chunk's parameter values. Fills `volume`
+    /// with envelope 1.
+    fn modulate(&mut self, volume: &mut [f32], chunk: &Chunk) {
+        self.start.copy_from_slice(chunk.start);
+        self.end.copy_from_slice(chunk.end);
+        // Sources that are themselves modulated carry on from the last chunk.
+        if !self.fresh {
+            for dst in chunk.mods.destinations() {
+                self.start[dst] = self.previous[dst];
+                self.end[dst] = self.previous[dst];
+            }
+        }
+
+        self.values[modulation::VELOCITY] = self.velocity.target();
+        self.values[modulation::NOTE] = self.pitch / 127.0;
+        self.values[modulation::MODWHEEL] = chunk.modwheel;
+        self.values[modulation::AFTERTOUCH] = chunk.aftertouch;
+        let mut amp = true;
+        for source in &mut self.sources {
+            let index = source.index;
+            let Some(unit) = &mut source.unit else {
+                self.values[index] = self.end[source.slot.first] / 100.0;
+                continue;
+            };
+            let is_amp = std::mem::replace(&mut amp, false);
+            if !is_amp && chunk.mods.used & (1 << index) == 0 {
+                continue;
+            }
+            let mut out = [0.0; CHUNK];
+            let out = &mut out[..volume.len()];
+            let cx = SourceCtx {
+                tempo: chunk.tempo,
+                clock: chunk.clock,
+                shape: chunk.shapes.get(index).and_then(Option::as_deref),
+            };
+            unit.process(out, block(source.slot, &self.start, &self.end), &cx);
+            self.values[index] = out.last().copied().unwrap_or(0.0);
+            if is_amp {
+                volume.copy_from_slice(out);
+            }
+        }
+
+        chunk.mods.apply(&self.values, chunk.end, &mut self.end);
+        for dst in chunk.mods.destinations() {
+            self.start[dst] = if self.fresh {
+                self.end[dst]
+            } else {
+                self.previous[dst]
+            };
+            self.previous[dst] = self.end[dst];
+        }
+        self.fresh = false;
+    }
+
+    fn glide(&mut self, len: usize, sample_rate: f32) {
+        if self.glide_done < 1.0 {
+            let samples = self.end[master::GLIDE] * sample_rate;
+            self.glide_done = if samples >= 1.0 {
+                (self.glide_done + len as f32 / samples).min(1.0)
+            } else {
+                1.0
+            };
+        }
+        let to = f32::from(self.note);
+        self.pitch = to + (self.glide_from - to) * (1.0 - self.glide_done);
+    }
+
     /// Adds this voice to the buffers, which hold at most `CHUNK` samples.
-    pub fn render(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        start: &[f32],
-        end: &[f32],
-        sample_rate: f32,
-        imported: &[Option<Box<Wavetable>>],
-    ) {
+    pub fn render(&mut self, left: &mut [f32], right: &mut [f32], chunk: &Chunk) {
         let len = left.len();
         let mut volume = [0.0; CHUNK];
         let volume = &mut volume[..len];
-        if let Some(amp) = &mut self.amp {
-            amp.unit.process(volume, block(amp.slot, start, end));
-        }
+        self.modulate(volume, chunk);
         for value in volume.iter_mut() {
             *value *= self.velocity.next_value();
         }
+        self.glide(len, chunk.sample_rate);
 
+        // What goes into each filter, and what goes past them.
+        let mut into: [Bus; 2] = [[[0.0; CHUNK]; 2]; 2];
+        let mut direct: Bus = [[0.0; CHUNK]; 2];
+        self.sound(len, chunk, &mut into, &mut direct);
+
+        let series = self.end[master::ROUTING] >= 0.5;
+        for (number, filter) in self.filters.iter_mut().enumerate().take(into.len()) {
+            let params = block(filter.slot, &self.start, &self.end);
+            let (from, to) = params.ramp(filter::ON);
+            if from != 0.0 || to != 0.0 {
+                let [l, r] = &mut into[number];
+                filter.unit.process(&mut l[..len], &mut r[..len], params);
+            }
+            let output = into[number];
+            let target = if series && number == 0 {
+                &mut into[1]
+            } else {
+                &mut direct
+            };
+            for (to, from) in target.iter_mut().zip(&output) {
+                for (to, from) in to.iter_mut().zip(from).take(len) {
+                    *to += from;
+                }
+            }
+        }
+
+        for i in 0..len {
+            left[i] += direct[0][i] * volume[i];
+            right[i] += direct[1][i] * volume[i];
+        }
+
+        let amp = self.sources.iter().find_map(|s| s.unit.as_ref());
+        if amp.is_none_or(|unit| unit.is_finished()) {
+            self.active = false;
+            self.held = false;
+        }
+    }
+
+    /// Runs the oscillators, sub and noise into the buses their routes name.
+    fn sound(&mut self, len: usize, chunk: &Chunk, into: &mut [Bus; 2], direct: &mut Bus) {
         // Last to first, so each oscillator can be modulated by the one after it.
         let mut samples = [[0.0; CHUNK]; 2];
         let mut previous = [0.0; CHUNK];
@@ -172,17 +383,17 @@ impl Voice {
             previous = [0.0; CHUNK];
             previous_kind = kind;
 
-            let params = block(osc.slot, start, end);
+            let params = block(osc.slot, &self.start, &self.end);
             let (on_from, on_to) = params.ramp(ON);
             if on_from == 0.0 && on_to == 0.0 {
                 continue;
             }
             let cx = BlockCtx {
-                sample_rate,
-                note: f32::from(self.note),
+                sample_rate: chunk.sample_rate,
+                note: self.pitch,
                 modulator: &modulator[..len],
                 // Numbered slots come first in the list, so this is the slot's number.
-                imported: imported.get(index).and_then(Option::as_deref),
+                imported: chunk.imported.get(index).and_then(Option::as_deref),
             };
             let [from_left, from_right] = &mut samples;
             osc.unit
@@ -203,14 +414,26 @@ impl Voice {
             let step_right = (to.1 - from.1) / len as f32;
             for i in 0..len {
                 let t = (i + 1) as f32;
-                left[i] += from_left[i] * volume[i] * (from.0 + step_left * t);
-                right[i] += from_right[i] * volume[i] * (from.1 + step_right * t);
+                from_left[i] *= from.0 + step_left * t;
+                from_right[i] *= from.1 + step_right * t;
             }
-        }
-
-        if self.amp.as_ref().is_none_or(|amp| amp.unit.is_finished()) {
-            self.active = false;
-            self.held = false;
+            let send = |bus: &mut Bus, level: f32| {
+                for i in 0..len {
+                    bus[0][i] += from_left[i] * level;
+                    bus[1][i] += from_right[i] * level;
+                }
+            };
+            let [first, second] = into;
+            match params.get(osc.route) as usize {
+                0 => send(first, 1.0),
+                1 => send(second, 1.0),
+                // Half to each, so that with both filters off it is as loud as before.
+                2 => {
+                    send(first, 0.5);
+                    send(second, 0.5);
+                }
+                _ => send(direct, 1.0),
+            }
         }
     }
 }

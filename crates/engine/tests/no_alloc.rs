@@ -6,7 +6,9 @@ use std::{
     cell::Cell,
 };
 
-use tern_engine::{Engine, Event, TimedEvent, Transport, layout};
+use tern_engine::{
+    Engine, Event, LfoShape, ModTable, Route, TimedEvent, Transport, layout, modulation,
+};
 
 thread_local! {
     static FORBIDDEN: Cell<bool> = const { Cell::new(false) };
@@ -56,7 +58,23 @@ fn processing_never_touches_the_heap() {
         })
         .collect();
 
+    let routes: Vec<_> = modulation::sources()
+        .iter()
+        .map(|src| Route {
+            src: src.clone(),
+            dst: "filter1.cutoff".into(),
+            amount: 0.1,
+            bipolar: true,
+            via: Some("macro1".into()),
+        })
+        .collect();
+    let (mods, _) = ModTable::build(&routes);
+    let shape = LfoShape::from_points(&[[0.0, 0.0, 0.5], [1.0, 1.0, 0.0]]).unwrap();
+
     FORBIDDEN.with(|f| f.set(true));
+    // Whatever is swapped out is kept until heap use is allowed again.
+    let old_mods = engine.swap_mods(mods);
+    let old_shape = engine.swap_shape(8, Some(shape));
     for (i, param) in params.iter().enumerate() {
         engine.set_param(i, param.desc.range.max());
         let out = [&mut left[..], &mut right[..]];
@@ -73,7 +91,26 @@ fn processing_never_touches_the_heap() {
         let out = [&mut left[..], &mut right[..]];
         engine.process(out, &events, &Transport::default());
     }
+    // Mono and legato, with their list of held keys.
+    let mode = layout().index_of("master.mode").unwrap_or(0);
+    for choice in [1.0, 2.0] {
+        engine.set_param(mode, choice);
+        for note in 0..=127 {
+            engine.handle(Event::NoteOn {
+                note,
+                velocity: 0.5,
+            });
+        }
+        for note in 0..=127 {
+            engine.handle(Event::NoteOff { note });
+        }
+        let out = [&mut left[..], &mut right[..]];
+        engine.process(out, &events, &Transport::default());
+    }
+    engine.handle(Event::ModWheel { value: 0.5 });
+    engine.handle(Event::Aftertouch { value: 0.5 });
     engine.handle(Event::AllNotesOff);
     engine.reset();
     FORBIDDEN.with(|f| f.set(false));
+    drop((old_mods, old_shape));
 }

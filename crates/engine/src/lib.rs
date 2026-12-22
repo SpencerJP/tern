@@ -3,6 +3,7 @@
 //! The plugin, the CLI and (later) the dev host all call `Engine::process`, so what the CLI
 //! renders is what Live plays.
 
+pub mod modulation;
 mod module;
 pub mod modules;
 pub mod params;
@@ -11,14 +12,15 @@ pub mod registry;
 mod user_table;
 mod voice;
 
-pub use module::{BlockCtx, CHUNK, ModSource, Oscillator, ParamBlock};
+pub use modulation::{LfoShape, ModTable, Point, Route};
+pub use module::{BlockCtx, CHUNK, ModSource, Oscillator, ParamBlock, SourceCtx, VoiceFilter};
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::Patch;
 pub use user_table::UserTable;
 
 pub use tern_dsp::Wavetable as Table;
 use tern_dsp::{FlushToZero, LinearSmoother, Random, Wavetable, db_to_gain};
-use voice::Voice;
+use voice::{Chunk, Voice};
 
 pub const MAX_VOICES: usize = 32;
 /// Headroom, so a chord does not clip.
@@ -26,9 +28,22 @@ const VOICE_GAIN: f32 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
-    NoteOn { note: u8, velocity: f32 },
-    NoteOff { note: u8 },
+    NoteOn {
+        note: u8,
+        velocity: f32,
+    },
+    NoteOff {
+        note: u8,
+    },
     AllNotesOff,
+    /// The modulation wheel, 0 to 1.
+    ModWheel {
+        value: f32,
+    },
+    /// Channel aftertouch, 0 to 1.
+    Aftertouch {
+        value: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,7 +53,7 @@ pub struct TimedEvent {
     pub event: Event,
 }
 
-/// The host's song position. Tempo-synced LFOs will use it in M4.
+/// The host's song position.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Transport {
     pub tempo: f32,
@@ -49,6 +64,13 @@ pub struct Transport {
 pub struct EngineConfig {
     /// For random phase. The same seed and notes give the same audio.
     pub seed: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum VoiceMode {
+    Poly,
+    Mono,
+    Legato,
 }
 
 pub struct Engine {
@@ -66,6 +88,18 @@ pub struct Engine {
     /// buffers, so the buffer size does not change the sound.
     clock: u64,
     notes_started: u64,
+    mods: Box<ModTable>,
+    /// Drawn LFO shapes, by modulation source.
+    shapes: Vec<Option<Box<LfoShape>>>,
+    modwheel: f32,
+    aftertouch: f32,
+    tempo: f32,
+    /// Keys that are down, newest last, for mono and legato. Never grows past its capacity.
+    held: Vec<(u8, f32)>,
+    /// The last note played, to glide from.
+    last_note: Option<u8>,
+    /// The master gain the last chunk ended on, in dB.
+    gain: Option<f32>,
 }
 
 impl Default for Engine {
@@ -81,6 +115,7 @@ impl Engine {
         // Built now, because the first use allocates.
         modules::tables::tables();
         modules::noise::samples();
+        let sources = modulation::sources().len();
         Self {
             config,
             sample_rate: 48_000.0,
@@ -92,6 +127,36 @@ impl Engine {
             imported: Default::default(),
             clock: 0,
             notes_started: 0,
+            mods: Box::default(),
+            shapes: (0..sources).map(|_| None).collect(),
+            modwheel: 0.0,
+            aftertouch: 0.0,
+            tempo: 120.0,
+            held: Vec::with_capacity(128),
+            last_note: None,
+            gain: None,
+        }
+    }
+
+    /// Replaces the modulation matrix. Real-time safe, but the returned one must be dropped off
+    /// the audio thread.
+    pub fn swap_mods(&mut self, mods: Box<ModTable>) -> Box<ModTable> {
+        for voice in &mut self.voices {
+            voice.refresh();
+        }
+        std::mem::replace(&mut self.mods, mods)
+    }
+
+    /// Gives a modulation source (by its place in `modulation::sources()`) a drawn shape, or
+    /// takes it away. As `swap_mods`.
+    pub fn swap_shape(
+        &mut self,
+        source: usize,
+        shape: Option<Box<LfoShape>>,
+    ) -> Option<Box<LfoShape>> {
+        match self.shapes.get_mut(source) {
+            Some(slot) => std::mem::replace(slot, shape),
+            None => shape,
         }
     }
 
@@ -133,6 +198,9 @@ impl Engine {
         self.random = Random::new(self.config.seed);
         self.clock = 0;
         self.notes_started = 0;
+        self.held.clear();
+        self.last_note = None;
+        self.gain = None;
     }
 
     /// Changes a parameter, by its position in `layout()`, in real units. Real-time safe.
@@ -152,26 +220,92 @@ impl Engine {
         }
     }
 
-    /// Acts on a note right now, at the current position.
+    /// Acts on a note or controller right now, at the current position.
     pub fn handle(&mut self, event: Event) {
+        let unit = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
         match event {
-            Event::NoteOn { note, velocity } => {
-                self.notes_started += 1;
-                let index = self.pick_voice();
-                self.voices[index].start(
-                    note,
-                    velocity.clamp(0.0, 1.0),
-                    self.notes_started,
-                    &self.smoothers,
-                    &mut self.random,
-                );
+            Event::NoteOn { note, velocity } => self.note_on(note, unit(velocity)),
+            Event::NoteOff { note } => self.note_off(note),
+            Event::AllNotesOff => {
+                self.held.clear();
+                self.voices.iter_mut().for_each(Voice::release);
             }
-            Event::NoteOff { note } => {
-                for voice in self.voices.iter_mut().filter(|v| v.note() == note) {
-                    voice.release();
-                }
+            Event::ModWheel { value } => self.modwheel = unit(value),
+            Event::Aftertouch { value } => self.aftertouch = unit(value),
+        }
+    }
+
+    fn voice_mode(&self) -> VoiceMode {
+        match self.smoothers[modules::master::MODE].target() as usize {
+            1 => VoiceMode::Mono,
+            2 => VoiceMode::Legato,
+            _ => VoiceMode::Poly,
+        }
+    }
+
+    fn note_on(&mut self, note: u8, velocity: f32) {
+        self.held.retain(|(n, _)| *n != note);
+        if self.held.len() < self.held.capacity() {
+            self.held.push((note, velocity));
+        }
+        let mode = self.voice_mode();
+        let index = if mode == VoiceMode::Poly {
+            self.pick_voice()
+        } else {
+            // One voice. Any left over from playing chords are let go.
+            self.voices.iter_mut().skip(1).for_each(Voice::release);
+            0
+        };
+        let last = self.last_note.replace(note).map(f32::from);
+        self.notes_started += 1;
+        let voice = &mut self.voices[index];
+        if mode != VoiceMode::Poly && voice.is_held() {
+            voice.retarget(note, velocity, mode == VoiceMode::Mono);
+            return;
+        }
+        // Legato only glides between keys that overlap.
+        let glide_from = last.filter(|_| mode != VoiceMode::Legato);
+        voice.start(
+            note,
+            velocity,
+            glide_from,
+            self.notes_started,
+            &self.smoothers,
+            &mut self.random,
+        );
+    }
+
+    fn note_off(&mut self, note: u8) {
+        let held = self.held.len();
+        self.held.retain(|(n, _)| *n != note);
+        let was_down = self.held.len() < held;
+        let mode = self.voice_mode();
+        let others = usize::from(mode != VoiceMode::Poly);
+        for voice in self.voices.iter_mut().skip(others) {
+            if voice.note() == note {
+                voice.release();
             }
-            Event::AllNotesOff => self.voices.iter_mut().for_each(Voice::release),
+        }
+        if mode == VoiceMode::Poly {
+            return;
+        }
+        let voice = &mut self.voices[0];
+        if !(was_down && voice.is_held() && voice.note() == note) {
+            return;
+        }
+        // Back to the newest key that is still down.
+        match self.held.last() {
+            Some(&(note, velocity)) => {
+                voice.retarget(note, velocity, mode == VoiceMode::Mono);
+                self.last_note = Some(note);
+            }
+            None => voice.release(),
         }
     }
 
@@ -188,8 +322,9 @@ impl Engine {
 
     /// Real-time safe. `events` must be sorted by offset. The block is split at each event and
     /// every `CHUNK` samples, and nothing is buffered, so the engine adds no latency.
-    pub fn process(&mut self, out: [&mut [f32]; 2], events: &[TimedEvent], _transport: &Transport) {
+    pub fn process(&mut self, out: [&mut [f32]; 2], events: &[TimedEvent], transport: &Transport) {
         let _flush = FlushToZero::enable();
+        self.tempo = transport.tempo;
         let [left, right] = out;
         let len = left.len().min(right.len());
         let mut events = events.iter().peekable();
@@ -221,20 +356,32 @@ impl Engine {
         }
         left.fill(0.0);
         right.fill(0.0);
+        let chunk = Chunk {
+            start: &self.start,
+            end: &self.end,
+            sample_rate: self.sample_rate,
+            imported: &self.imported,
+            mods: &self.mods,
+            shapes: &self.shapes,
+            tempo: self.tempo,
+            clock: self.clock,
+            modwheel: self.modwheel,
+            aftertouch: self.aftertouch,
+        };
+        // Settings of the whole synth follow the newest voice's modulation.
+        let gain_param = modules::master::GAIN;
+        let mut newest = (0, self.end[gain_param]);
         for voice in self.voices.iter_mut().filter(|v| v.is_active()) {
-            voice.render(
-                left,
-                right,
-                &self.start,
-                &self.end,
-                self.sample_rate,
-                &self.imported,
-            );
+            voice.render(left, right, &chunk);
+            if voice.age() >= newest.0 {
+                newest = (voice.age(), voice.param(gain_param));
+            }
         }
         // The master module is first in the registry, so its parameters start at 0.
-        let gain = modules::master::GAIN;
-        let from = db_to_gain(self.start[gain]) * VOICE_GAIN;
-        let step = (db_to_gain(self.end[gain]) * VOICE_GAIN - from) / len as f32;
+        let db = newest.1;
+        let from = db_to_gain(self.gain.unwrap_or(db)) * VOICE_GAIN;
+        self.gain = Some(db);
+        let step = (db_to_gain(db) * VOICE_GAIN - from) / len as f32;
         for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let gain = from + step * (i + 1) as f32;
             *l *= gain;

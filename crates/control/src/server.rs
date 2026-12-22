@@ -10,15 +10,15 @@ use std::{
     time::Duration,
 };
 
-use tern_engine::{UserTable, patch::table_slot};
-use tern_protocol::{Command, InstanceInfo, ParamInfo, Request, ServerMessage};
+use tern_engine::{Route, UserTable, modulation, patch::table_slot};
+use tern_protocol::{Command, InstanceInfo, LfoInfo, ParamInfo, Request, RouteInfo, ServerMessage};
 use tungstenite::{
     Message, WebSocket,
     handshake::server::{ErrorResponse, Request as HttpRequest, Response},
     http::StatusCode,
 };
 
-use crate::InstanceFile;
+use crate::{Extras, InstanceFile};
 
 /// How often each connection checks for value changes. Also bounds how long shutdown takes.
 const POLL: Duration = Duration::from_millis(16);
@@ -38,9 +38,9 @@ pub trait Target: Send + Sync + 'static {
     fn gesture(&self, id: &str, begin: bool) -> Result<(), String>;
     fn patch_name(&self) -> String;
     fn rename(&self, name: &str);
-    /// Gives oscillator `osc`, from 0, an imported wavetable, or takes it away.
-    fn load_table(&self, _osc: usize, _table: Option<UserTable>) -> Result<(), String> {
-        Err("this instance cannot load wavetables".into())
+    /// The wavetables, modulation and LFO shapes, if this instance has them.
+    fn extras(&self) -> Option<&Extras> {
+        None
     }
     /// A velocity starts the note, `None` ends it. Hosts that send their own notes keep this.
     fn note(&self, _note: u8, _velocity: Option<f32>) -> Result<(), String> {
@@ -230,6 +230,8 @@ struct Held {
 fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Held) {
     let mut known = shared.target.params();
     let mut known_name = shared.target.patch_name();
+    let version = || shared.target.extras().map_or(0, Extras::version);
+    let mut known_version = version();
     while !shared.stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -271,6 +273,13 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
                 return;
             }
         }
+        if version() != known_version {
+            known_version = version();
+            let (routes, lfos) = modulation_of(shared);
+            if send(socket, &ServerMessage::Modulation { routes, lfos }).is_err() {
+                return;
+            }
+        }
         for param in &mut known {
             let Some(value) = shared.target.value(&param.id) else {
                 continue;
@@ -297,16 +306,60 @@ fn send(
     socket.send(Message::text(text)).map_err(Box::new)
 }
 
+fn modulation_of(shared: &Shared) -> (Vec<RouteInfo>, Vec<LfoInfo>) {
+    let Some(extras) = shared.target.extras() else {
+        return Default::default();
+    };
+    let routes = extras.routes().into_iter().map(|r| RouteInfo {
+        src: r.src,
+        dst: r.dst,
+        amount: r.amount,
+        bipolar: r.bipolar,
+        via: r.via,
+    });
+    let lfos = extras.lfos().into_iter();
+    (
+        routes.collect(),
+        lfos.map(|(lfo, points)| LfoInfo { lfo, points }).collect(),
+    )
+}
+
+fn extras_of(shared: &Shared) -> Result<&Extras, String> {
+    let missing = || "this instance has no wavetables or modulation".to_owned();
+    shared.target.extras().ok_or_else(missing)
+}
+
 fn handle(shared: &Shared, request: Request) -> ServerMessage {
     let seq = request.seq;
     let target = &shared.target;
     let result = match request.command {
-        Command::Describe => Ok(ServerMessage::Described {
-            seq,
-            instance: shared.info.clone(),
-            params: target.params(),
-            patch: target.patch_name(),
-        }),
+        Command::Describe => {
+            let (routes, lfos) = modulation_of(shared);
+            Ok(ServerMessage::Described {
+                seq,
+                instance: shared.info.clone(),
+                params: target.params(),
+                patch: target.patch_name(),
+                routes,
+                lfos,
+                sources: modulation::sources().to_vec(),
+            })
+        }
+        Command::SetRoutes { routes } => {
+            let routes = routes.into_iter().map(|r| Route {
+                src: r.src,
+                dst: r.dst,
+                amount: r.amount,
+                bipolar: r.bipolar,
+                via: r.via,
+            });
+            extras_of(shared)
+                .and_then(|extras| extras.set_routes(routes.collect()))
+                .map(|_| ServerMessage::Ok { seq, note: None })
+        }
+        Command::SetLfo { lfo, points } => extras_of(shared)
+            .and_then(|extras| extras.set_lfo(&lfo, points))
+            .map(|_| ServerMessage::Ok { seq, note: None }),
         Command::Rename { name } if name.chars().count() > MAX_NAME => {
             Err(format!("a patch name has at most {MAX_NAME} characters"))
         }
@@ -326,8 +379,8 @@ fn handle(shared: &Shared, request: Request) -> ServerMessage {
         Command::LoadWavetable { osc, name, data } => match table_slot(&osc) {
             Some(slot) => {
                 let table = data.map(|data| UserTable { name, data });
-                target
-                    .load_table(slot, table)
+                extras_of(shared)
+                    .and_then(|extras| extras.load_table(slot, table))
                     .map(|_| ServerMessage::Ok { seq, note: None })
             }
             None => Err(format!(
@@ -413,6 +466,7 @@ mod tests {
                 choices: Vec::new(),
                 skew: 1.0,
                 step: 0.0,
+                modulatable: true,
             }]
         }
         fn value(&self, id: &str) -> Option<f32> {

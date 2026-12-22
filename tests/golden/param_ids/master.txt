@@ -1,1 +1,4 @@
 master.gain
+master.mode = Poly|Mono|Legato
+master.glide
+master.routing = Parallel|Series
