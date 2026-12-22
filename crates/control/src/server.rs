@@ -22,6 +22,9 @@ use crate::InstanceFile;
 /// How often each connection checks for value changes. Also bounds how long shutdown takes.
 const POLL: Duration = Duration::from_millis(16);
 
+/// Longest patch name accepted, in characters.
+pub const MAX_NAME: usize = 64;
+
 const ACCEPT_THREAD: &str = "tern-control";
 const CLIENT_THREAD: &str = "tern-client";
 
@@ -32,6 +35,8 @@ pub trait Target: Send + Sync + 'static {
     /// Returns a note for the caller when the change worked, but with a limitation.
     fn set(&self, id: &str, value: f32) -> Result<Option<String>, String>;
     fn gesture(&self, id: &str, begin: bool) -> Result<(), String>;
+    fn patch_name(&self) -> String;
+    fn rename(&self, name: &str);
 }
 
 /// Stops and joins all its threads when dropped. That matters in a plugin: a thread that
@@ -187,6 +192,7 @@ fn serve_client(stream: TcpStream, shared: &Shared) {
 
 fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, gestures: &mut HashSet<String>) {
     let mut known = shared.target.params();
+    let mut known_name = shared.target.patch_name();
     while !shared.stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -217,6 +223,13 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, gestures: &mut
             Err(_) => return,
         }
         // Polling catches every source of change: host automation, other clients, state loads.
+        let name = shared.target.patch_name();
+        if name != known_name {
+            known_name.clone_from(&name);
+            if send(socket, &ServerMessage::Patch { name }).is_err() {
+                return;
+            }
+        }
         for param in &mut known {
             let Some(value) = shared.target.value(&param.id) else {
                 continue;
@@ -251,7 +264,15 @@ fn handle(shared: &Shared, request: Request) -> ServerMessage {
             seq,
             instance: shared.info.clone(),
             params: target.params(),
+            patch: target.patch_name(),
         }),
+        Command::Rename { name } if name.chars().count() > MAX_NAME => {
+            Err(format!("a patch name has at most {MAX_NAME} characters"))
+        }
+        Command::Rename { name } => {
+            target.rename(&name);
+            Ok(ServerMessage::Ok { seq, note: None })
+        }
         Command::Get { id } => match target.value(&id) {
             Some(value) => Ok(ServerMessage::Value { seq, id, value }),
             None => Err(unknown(shared, &id)),
@@ -309,7 +330,7 @@ mod tests {
 
     const GAIN: &str = "master.gain";
 
-    struct Fake(Mutex<f32>);
+    struct Fake(Mutex<f32>, Mutex<String>);
 
     impl Target for Fake {
         fn params(&self) -> Vec<ParamInfo> {
@@ -333,6 +354,12 @@ mod tests {
         fn gesture(&self, _: &str, _: bool) -> Result<(), String> {
             Ok(())
         }
+        fn patch_name(&self) -> String {
+            self.1.lock().unwrap().clone()
+        }
+        fn rename(&self, name: &str) {
+            *self.1.lock().unwrap() = name.into();
+        }
     }
 
     fn start(name: &str) -> Server {
@@ -344,7 +371,7 @@ mod tests {
             commit: String::new(),
             worktree: String::new(),
         };
-        Server::start(info, Arc::new(Fake(Mutex::new(0.0)))).unwrap()
+        Server::start(info, Arc::new(Fake(Mutex::new(0.0), Mutex::default()))).unwrap()
     }
 
     #[test]
@@ -360,6 +387,24 @@ mod tests {
             value,
         };
         assert_eq!(listener.next_message().unwrap(), expected);
+    }
+
+    #[test]
+    fn a_new_patch_name_reaches_other_clients() {
+        let server = start("name");
+        let mut writer = Client::connect(server.instance()).unwrap();
+        let mut listener = Client::connect(server.instance()).unwrap();
+        listener.request(Command::Describe).unwrap();
+        let name = "Bass 1".to_owned();
+        writer
+            .request(Command::Rename { name: name.clone() })
+            .unwrap();
+        assert_eq!(
+            listener.next_message().unwrap(),
+            ServerMessage::Patch { name }
+        );
+        let name = "x".repeat(MAX_NAME + 1);
+        assert!(writer.request(Command::Rename { name }).is_err());
     }
 
     #[test]

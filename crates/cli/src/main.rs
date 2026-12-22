@@ -10,6 +10,7 @@ tern ls                       list running instances
 tern describe                 list parameters and ranges
 tern get <id>...              read parameters
 tern set <id>=<value>...      change parameters, in real units (dB, Hz, ...)
+tern name [<new name>]        show or change the patch name
 
 options: -i <instance>   needed when several are running
          --json          structured output (ls, describe)";
@@ -62,6 +63,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     match command.as_str() {
         "ls" => list(json),
         "describe" => describe(connect(wanted)?, json),
+        "name" => name(connect(wanted)?, operands),
         "get" if !operands.is_empty() => get(connect(wanted)?, operands),
         "set" if !operands.is_empty() => {
             // Parse everything first, so a typo does not leave the change half done.
@@ -104,14 +106,26 @@ fn describe(mut client: Client, json: bool) -> Result<(), Failure> {
         println!("{}", to_json(&reply)?);
         return Ok(());
     }
-    let ServerMessage::Described { params, .. } = reply else {
+    let ServerMessage::Described { params, patch, .. } = reply else {
         return Err(Failure::Failed("unexpected reply".into()));
     };
+    println!("patch: {patch}");
     for p in params {
         println!(
             "{} = {:.4} {}  [{} .. {}]",
             p.id, p.value, p.unit, p.min, p.max
         );
+    }
+    Ok(())
+}
+
+fn name(mut client: Client, words: &[String]) -> Result<(), Failure> {
+    if !words.is_empty() {
+        let name = words.join(" ");
+        client.request(Command::Rename { name })?;
+    }
+    if let ServerMessage::Described { patch, .. } = client.request(Command::Describe)? {
+        println!("{patch}");
     }
     Ok(())
 }

@@ -35,6 +35,8 @@ pub enum Command {
     GestureBegin { id: String },
     #[serde(rename = "gesture.end")]
     GestureEnd { id: String },
+    #[serde(rename = "patch.rename")]
+    Rename { name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,6 +47,7 @@ pub enum ServerMessage {
         seq: u32,
         instance: InstanceInfo,
         params: Vec<ParamInfo>,
+        patch: String,
     },
     #[serde(rename = "value")]
     Value { seq: u32, id: String, value: f32 },
@@ -55,6 +58,9 @@ pub enum ServerMessage {
     /// Sent to every client whenever a value changes, whoever changed it.
     #[serde(rename = "changed")]
     Changed { id: String, value: f32 },
+    /// Sent to every client whenever the patch name changes.
+    #[serde(rename = "patch")]
+    Patch { name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

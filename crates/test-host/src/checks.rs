@@ -175,6 +175,11 @@ fn check_state(library: &Library, gain: ParamID) -> Result {
     let first = library.instantiate()?;
     // SAFETY: a valid parameter ID.
     unsafe { first.controller.setParamNormalized(gain, 0.25) };
+    // Activated only now: afterwards, values are expected to arrive through the audio callback.
+    first.activate()?;
+    let name = "Saved name".to_owned();
+    let rename = Command::Rename { name: name.clone() };
+    send(&find_instance()?, vec![rename])?;
     let state = first.save()?;
     first.terminate()?;
 
@@ -184,6 +189,13 @@ fn check_state(library: &Library, gain: ParamID) -> Result {
     let value = unsafe { second.controller.getParamNormalized(gain) };
     ensure((value - 0.25).abs() < 1e-4, || {
         format!("saved 0.25, restored {value}")
+    })?;
+    second.activate()?;
+    let replies = send(&find_instance()?, vec![Command::Describe])?;
+    let restored =
+        matches!(&replies[..], [ServerMessage::Described { patch, .. }] if *patch == name);
+    ensure(restored, || {
+        format!("saved the name {name}, got {replies:?}")
     })?;
     second.terminate()
 }

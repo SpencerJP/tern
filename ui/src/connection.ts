@@ -11,7 +11,8 @@ export type Param = {
 };
 
 type ServerMessage =
-  | { type: "described"; seq: number; params: Param[] }
+  | { type: "described"; seq: number; params: Param[]; patch: string }
+  | { type: "patch"; name: string }
   | { type: "changed"; id: string; value: number }
   | { type: "value"; seq: number; id: string; value: number }
   | { type: "ok"; seq: number; note: string | null }
@@ -34,12 +35,19 @@ export const plugin: PluginInfo = window.__TERN__ ?? {
   commit: "",
 };
 
-export type Snapshot = { connected: boolean; params: ReadonlyMap<string, Param>; error: string };
+export type Snapshot = {
+  connected: boolean;
+  params: ReadonlyMap<string, Param>;
+  patch: string;
+  error: string;
+};
 
-let snapshot: Snapshot = { connected: false, params: new Map(), error: "" };
+let snapshot: Snapshot = { connected: false, params: new Map(), patch: "", error: "" };
 const listeners = new Set<() => void>();
 /** Parameters being dragged here. Their echoes are ignored, or the knob would jump back. */
 const dragging = new Set<string>();
+/** True while the name is being typed here, for the same reason. */
+let naming = false;
 let socket: WebSocket | undefined;
 let seq = 0;
 
@@ -74,7 +82,10 @@ function connect() {
   current.onmessage = (event) => {
     const message = JSON.parse(event.data as string) as ServerMessage;
     if (message.type === "described") {
-      update({ params: new Map(message.params.map((p) => [p.id, p])) });
+      const params = new Map(message.params.map((p) => [p.id, p]));
+      update({ params, patch: message.patch });
+    } else if (message.type === "patch" && !naming) {
+      update({ patch: message.name });
     } else if (message.type === "changed" && !dragging.has(message.id)) {
       setLocal(message.id, message.value);
     } else if (message.type === "error") {
@@ -109,6 +120,15 @@ export function edit(id: string, value: number) {
 export function endEdit(id: string) {
   dragging.delete(id);
   send({ type: "gesture.end", id });
+}
+
+export function setNaming(active: boolean) {
+  naming = active;
+}
+
+export function rename(name: string) {
+  update({ patch: name });
+  send({ type: "patch.rename", name });
 }
 
 /** Messages about the plugin window itself. Does nothing in a browser. */

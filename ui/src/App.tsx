@@ -1,10 +1,9 @@
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { Knob } from "./Knob";
-import { plugin, store, tellWindow } from "./connection";
+import { plugin, rename, setNaming, store, tellWindow } from "./connection";
 
 export function App() {
-  const { connected, params, error } = useSyncExternalStore(store.subscribe, store.get);
-  const [name, setName] = useState("Init");
+  const { connected, params, patch, error } = useSyncExternalStore(store.subscribe, store.get);
   const visible = [...params.values()].filter((p) => !p.id.startsWith("test."));
 
   return (
@@ -13,8 +12,12 @@ export function App() {
         <h1>{plugin.product}</h1>
         <input
           aria-label="Patch name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
+          value={patch}
+          maxLength={64}
+          disabled={!connected}
+          onFocus={() => setNaming(true)}
+          onBlur={() => setNaming(false)}
+          onChange={(e) => rename(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
         <span className={connected ? "status on" : "status"} role="status">

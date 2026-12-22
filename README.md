@@ -98,6 +98,10 @@ cargo run -q -- set master.gain=-12
 cargo run -q -- get master.gain
 ```
 
+```powershell
+cargo run -q -- name "Fat Bass"
+```
+
 Add `-i <instance>` when several are running, and `--json` to `ls` or `describe` for structured
 output. Exit codes: 0 worked, 1 failed, 2 wrong usage. To have a `tern` command everywhere, run
 `cargo install --path crates/cli`.

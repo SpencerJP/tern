@@ -1,13 +1,22 @@
-use std::collections::HashMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{PoisonError, RwLock},
+};
 
 use nice_plug::prelude::*;
 use tern_engine::PARAMS;
+
+const DEFAULT_NAME: &str = "Init";
+/// The name's key in the saved state. Changing it loses the names in existing Live sets.
+const NAME_KEY: &str = "patch_name";
 
 /// Host parameters, built at runtime from the engine's table instead of nice-plug's derive macro.
 pub struct ShellParams {
     /// Boxed so the pointers given to nice-plug stay valid. Never changed after `new`.
     params: Vec<(String, Box<FloatParam>)>,
     index: HashMap<String, usize>,
+    /// Saved with the Live set, but not automatable. The audio thread never touches it.
+    patch_name: RwLock<String>,
 }
 
 impl ShellParams {
@@ -33,7 +42,22 @@ impl ShellParams {
             .enumerate()
             .map(|(i, (id, _))| (id.clone(), i))
             .collect();
-        Self { params, index }
+        let patch_name = RwLock::new(DEFAULT_NAME.to_owned());
+        Self {
+            params,
+            index,
+            patch_name,
+        }
+    }
+
+    pub fn patch_name(&self) -> String {
+        let name = self.patch_name.read();
+        name.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub fn rename(&self, name: &str) {
+        let held = self.patch_name.write();
+        *held.unwrap_or_else(PoisonError::into_inner) = name.to_owned();
     }
 
     pub fn index_of(&self, id: &str) -> Option<usize> {
@@ -57,5 +81,17 @@ unsafe impl Params for ShellParams {
             .iter()
             .map(|(id, param)| (id.clone(), param.as_ptr(), String::new()))
             .collect()
+    }
+
+    fn serialize_fields(&self) -> BTreeMap<String, String> {
+        BTreeMap::from([(NAME_KEY.to_owned(), self.patch_name())])
+    }
+
+    fn deserialize_fields(&self, serialized: &BTreeMap<String, String>) {
+        // State saved before names existed has none.
+        let name = serialized
+            .get(NAME_KEY)
+            .map_or(DEFAULT_NAME, String::as_str);
+        self.rename(name);
     }
 }

@@ -118,6 +118,14 @@ impl Target for Remote {
         }
         Ok(())
     }
+
+    fn patch_name(&self) -> String {
+        self.params.patch_name()
+    }
+
+    fn rename(&self, name: &str) {
+        self.params.rename(name);
+    }
 }
 
 /// Starts the server on first use, so that a host merely scanning plugins opens no port.
