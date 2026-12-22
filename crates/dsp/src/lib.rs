@@ -3,9 +3,11 @@
 mod denormals;
 mod fft;
 mod random;
+mod wavetable;
 pub use denormals::FlushToZero;
 pub use fft::fft;
 pub use random::Random;
+pub use wavetable::{FRAME, Harmonics, MAX_FRAMES, Reader, Wavetable};
 
 /// MIDI note number to frequency in Hz (A4 = note 69 = 440 Hz).
 pub fn note_to_hz(note: f32) -> f32 {
