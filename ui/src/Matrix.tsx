@@ -82,7 +82,7 @@ export function Matrix({ routes, sources, params }: Props) {
   );
 
   return (
-    <section className="matrix" aria-label="Modulation matrix">
+    <section className="module matrix" aria-label="Modulation matrix">
       <div className="head">
         <h2>Routes</h2>
         <button
@@ -125,7 +125,7 @@ export function Matrix({ routes, sources, params }: Props) {
             Both ways
           </button>
           <span className="via">
-            via {button(row, "via", route.via ? title(route.via) : "none")}
+            via {button(row, "via", route.via ? title(route.via) : "None")}
           </span>
           <button
             type="button"
@@ -163,7 +163,7 @@ export function Matrix({ routes, sources, params }: Props) {
                 </>
               ) : (
                 <div className="pills">
-                  {picking.field === "via" && choice("none", "none", !route.via, () => pick(null))}
+                  {picking.field === "via" && choice("none", "None", !route.via, () => pick(null))}
                   {sources.map((source) =>
                     choice(source, title(source), source === route[picking.field], () => pick(source)),
                   )}

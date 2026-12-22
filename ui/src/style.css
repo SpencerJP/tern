@@ -55,6 +55,9 @@
   --dial: 52px;
   --editor: clamp(150px, 100dvh - 340px, 380px);
 
+  /* Inside a card that holds one group. */
+  --inset: var(--space-2);
+
   --quick: 120ms ease-out;
 
   font: var(--type-body);
@@ -64,9 +67,10 @@
   :root {
     --target: 32px;
     --chip: 28px;
-    --knob: 92px;
-    --dial: 84px;
-    --editor: clamp(150px, 100dvh - 400px, 460px);
+    --knob: 86px;
+    --dial: 80px;
+    --inset: var(--space-3);
+    --editor: clamp(150px, 100dvh - 420px, 460px);
   }
 }
 
@@ -249,6 +253,14 @@ button:disabled {
   background-image: radial-gradient(circle, var(--on-accent) 5px, transparent 5.8px);
   background-position: 6px 0;
   background-color: var(--accent);
+}
+
+/* On and Off take the same room, so the switch stays put. */
+.bar > .switch,
+.head > .switch {
+  flex: none;
+  min-width: 56px;
+  justify-content: flex-start;
 }
 
 /* ---- The top, which stays in reach however far the page scrolls. */
@@ -515,6 +527,27 @@ body.wiring [data-mod].over {
   background: var(--card);
 }
 
+/* Fades out where there is more to scroll to. A row that fits has nothing to animate. */
+@supports (animation-timeline: scroll()) {
+  .slots {
+    animation: more linear both;
+    animation-timeline: scroll(self x);
+  }
+}
+
+@keyframes more {
+  from {
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  }
+  1%,
+  99% {
+    mask-image: linear-gradient(to right, transparent, #000 40px calc(100% - 40px), transparent);
+  }
+  to {
+    mask-image: linear-gradient(to right, transparent, #000 40px);
+  }
+}
+
 .slots button {
   flex: none;
   padding: 0 12px;
@@ -588,8 +621,8 @@ section.open,
 }
 
 .open .group {
-  flex-basis: calc(var(--weight) * (var(--knob) + var(--space-1)) + 2 * var(--space-2));
-  padding: var(--space-2) var(--space-2) var(--space-1);
+  flex-basis: calc(var(--weight) * (var(--knob) + var(--space-1)) + 2 * var(--inset));
+  padding: var(--inset);
   border-radius: var(--radius);
   background: var(--card);
 }
@@ -879,6 +912,51 @@ section.open,
   cursor: ns-resize;
 }
 
+/* The drawing takes whatever height the controls leave. */
+@media (min-width: 720px) and (min-height: 480px) {
+  .open:has(.editor) {
+    flex: 1;
+    grid-template-rows: minmax(var(--editor), 1fr) auto;
+  }
+
+  .open .editor {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .lfo-editor {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .lfo-editor .editor {
+    flex: 1;
+  }
+}
+
+/* The same width whether it shows a rate or divisions, so nothing moves as Sync is switched. */
+.open [data-group="Speed"] {
+  --weight: 4.5 !important;
+}
+
+.open [data-group="Speed"] .controls {
+  justify-content: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+
+.open [data-group="Speed"] .choices .pills {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+[data-group="Start"] .pills {
+  flex-direction: column;
+}
+
+.lfo-editor .switch {
+  color: var(--text);
+}
+
 .lfo-editor p {
   margin-top: var(--space-1);
   display: flex;
@@ -994,14 +1072,11 @@ section.open,
 .patching {
   display: grid;
   grid-template-columns: calc(2 * var(--knob) + 2 * var(--space-4)) minmax(0, 1fr);
-  align-items: start;
   gap: var(--space-2);
 }
 
 .matrix {
-  display: grid;
   gap: var(--space-2);
-  padding-left: var(--space-2);
 }
 
 .matrix p {
@@ -1010,12 +1085,13 @@ section.open,
 
 .route {
   display: grid;
-  grid-template-columns: 84px auto minmax(0, 1.2fr) minmax(60px, 1fr) 46px auto auto auto;
+  /* Fixed where the words vary, so the columns line up from one route to the next. */
+  grid-template-columns: 80px auto minmax(0, 1.3fr) minmax(56px, 1fr) 42px auto 104px auto;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius);
-  background: var(--card);
+  background: var(--raised);
 }
 
 .route > .icon {
@@ -1025,8 +1101,12 @@ section.open,
 .route .pick,
 .route .both {
   overflow: hidden;
-  background: var(--raised);
+  background: var(--lifted);
   font: var(--type-label);
+}
+
+.route .via .pick {
+  flex: 1;
 }
 
 .route .both {
@@ -1066,9 +1146,9 @@ section.open,
   border-radius: var(--round);
   background: linear-gradient(
     to right,
-    var(--lifted) min(50%, var(--at)),
+    var(--well) min(50%, var(--at)),
     var(--accent) min(50%, var(--at)) max(50%, var(--at)),
-    var(--lifted) max(50%, var(--at))
+    var(--well) max(50%, var(--at))
   );
 }
 
@@ -1090,6 +1170,10 @@ section.open,
 
 .picker .pills button {
   flex: none;
+}
+
+.picker .pills button:not([aria-pressed="true"]) {
+  background: var(--lifted);
 }
 
 /* ---- Presets */
@@ -1199,6 +1283,7 @@ footer {
   justify-content: space-between;
   gap: var(--space-3);
   min-height: 24px;
+  margin-top: var(--space-1);
   color: var(--quiet);
   font: var(--type-hint);
 }
@@ -1326,12 +1411,9 @@ footer button {
     flex-basis: 100%;
   }
 
-  .matrix {
-    padding: 0;
-  }
-
   .route {
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: 84px auto minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
   }
 
   .route input {
@@ -1361,7 +1443,19 @@ footer button {
   }
 
   .rack .module {
+    position: relative;
     margin-bottom: var(--space-2);
+  }
+
+  /* The row above already names it, and has room for these. */
+  .rack .head h2 {
+    display: none;
+  }
+
+  .rack .head {
+    position: absolute;
+    right: var(--target);
+    bottom: calc(100% + var(--space-1));
   }
 }
 

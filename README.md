@@ -36,7 +36,7 @@ the window yet. Live does not mark the set as changed by an import alone, so sav
 
 ## Filters, modulation and voices
 
-The window has five pages: **Osc**, **Filter**, **Env**, **LFO** and **Matrix**.
+The window has six pages: **Osc**, **Filter**, **Env**, **LFO**, **Matrix** and **FX**.
 
 **Filters.** Two, each off until you turn it on: low, band, high and notch (12 or 24 dB), ladder,
 comb, formant and phaser. Each oscillator's **Route** sends it to filter 1, filter 2, both, or

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EnvEditor } from "./EnvEditor";
 import { Controls } from "./Group";
 import { Icon, type IconName } from "./Icon";
@@ -87,11 +87,18 @@ export function App() {
   };
   const power = (slot: string) => {
     const on = params.get(`${slot}.on`);
-    return on && <Switch param={on} label="On" />;
+    return on && <Switch param={on} label={on.value >= 0.5 ? "On" : "Off"} />;
   };
   // Pages with several of a thing show one at a time.
   const picked = ({ Osc: "osc", Env: "env", LFO: "lfo" } as const)[tab as "Osc" | "Env" | "LFO"];
   const shown = picked ? chosen[picked] : "";
+  // Opened from its source, the one on show may be past the end of a narrow screen's row.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    row.current
+      ?.querySelector('[aria-pressed="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [shown]);
   const here = [...panels.keys()].filter((slot) => tabOf(slot) === tab);
   const undoKeys = window.ipc ? ["", ""] : [" (Ctrl Z)", " (Ctrl Y)"];
 
@@ -176,7 +183,7 @@ export function App() {
       <div className="page">
         {picked && (
           <div className="bar">
-            <div className="slots">
+            <div className="slots" ref={row}>
               {here
                 .sort((a, b) => Number(a === "master") - Number(b === "master"))
                 .map((slot) => (
@@ -224,7 +231,9 @@ export function App() {
         {tab === "Matrix" && (
           <div className="patching">
             <section className="module macros" aria-label="Macros">
-              <h2>Macros</h2>
+              <div className="head">
+                <h2>Macros</h2>
+              </div>
               <div className="controls">
                 {here.flatMap((slot) =>
                   (panels.get(slot) ?? []).map((param) => (

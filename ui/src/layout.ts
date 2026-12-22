@@ -80,13 +80,18 @@ const PLANS: Record<string, Plan[]> = {
   ],
   lfo: [
     { title: "Shape", icon: "wave", ids: ["shape"], names: { shape: "" } },
-    { title: "Speed", icon: "time", ids: ["rate", "division", "sync"], names: { division: "" } },
+    { title: "Speed", icon: "time", ids: ["sync", "rate", "division"], names: { division: "" } },
     { title: "Start", icon: "phase", ids: ["phase", "mode"], names: { mode: "" } },
   ],
   "fx.eq": [
-    { title: "Low", ids: ["low.frequency", "low.gain"], names: freq("low") },
-    { title: "Mid", ids: ["mid.frequency", "mid.gain", "mid.q"], names: { ...freq("mid"), "mid.q": "Q" } },
-    { title: "High", ids: ["high.frequency", "high.gain"], names: freq("high") },
+    { title: "Low", icon: "low", ids: ["low.frequency", "low.gain"], names: freq("low") },
+    {
+      title: "Mid",
+      icon: "mid",
+      ids: ["mid.frequency", "mid.gain", "mid.q"],
+      names: { ...freq("mid"), "mid.q": "Q" },
+    },
+    { title: "High", icon: "high", ids: ["high.frequency", "high.gain"], names: freq("high") },
     OUTPUT,
   ],
 };
