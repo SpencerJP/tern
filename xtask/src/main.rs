@@ -15,6 +15,7 @@ cargo xtask <command>
   test                unit tests, then the plugin loaded in a test host
   bundle [--dev]      build the plugin into dist/vst3/
   install [--dev]     bundle, then copy to the folder Live scans
+  vst3-dir [folder]   show or set the folder that install copies to
   validate            run pluginval on the bundle";
 
 fn main() -> ExitCode {
@@ -29,6 +30,8 @@ fn main() -> ExitCode {
         ["bundle", "--dev"] => build::bundle(true).map(drop),
         ["install"] => build::install(false),
         ["install", "--dev"] => build::install(true),
+        ["vst3-dir"] => build::vst3_dir(None),
+        ["vst3-dir", folder] => build::vst3_dir(Some(folder)),
         ["validate"] => checks::validate(),
         _ => {
             eprintln!("{USAGE}");

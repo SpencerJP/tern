@@ -29,9 +29,26 @@ The Rust version is pinned in `rust-toolchain.toml`; rustup downloads it on firs
 
 ## Put it in Ableton
 
-1. In Live: Settings, Plug-Ins, turn on **Use VST3 Plug-In Custom Folder**, and choose
-   `%USERPROFILE%\.tern\vst3`.
-2. Build and copy the plugin:
+`cargo xtask install` needs to copy into a folder Live scans for VST3 plugins.
+
+**If you already use a VST3 custom folder** (Live: Settings, Plug-Ins), keep it, and give Tern its
+own subfolder. If it is under Program Files, create the subfolder once, in PowerShell **run as
+administrator**. This lets your account write to that one subfolder:
+
+```powershell
+New-Item -ItemType Directory -Force "C:\Program Files\VSTPlugIns\Tern"; icacls "C:\Program Files\VSTPlugIns\Tern" /grant "${env:USERNAME}:(OI)(CI)M"
+```
+
+Then, in a normal terminal, tell Tern to use it (remembered for every checkout):
+
+```powershell
+cargo xtask vst3-dir "C:\Program Files\VSTPlugIns\Tern"
+```
+
+**Otherwise**, turn on **Use VST3 Plug-In Custom Folder** in Live and choose
+`%USERPROFILE%\.tern\vst3`, which is where `install` copies by default.
+
+Either way, build and copy the plugin:
 
 ```powershell
 cargo xtask install
@@ -97,7 +114,8 @@ told about it, and the command says so.
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
 | `cargo xtask bundle [--dev]` | Builds the plugin into `dist/vst3/` |
-| `cargo xtask install [--dev]` | Bundles, then copies to `%USERPROFILE%\.tern\vst3` |
+| `cargo xtask install [--dev]` | Bundles, then copies to the install folder |
+| `cargo xtask vst3-dir [folder]` | Shows or sets the install folder |
 | `cargo xtask validate` | Runs [pluginval](https://github.com/Tracktion/pluginval) (put `pluginval.exe` in `tools/`) |
 
 The commands in PLAN.md that are not listed here (`dev`, `bench`, `wt`, `new-module`) arrive with
@@ -135,5 +153,6 @@ ui/               React + Vite + TypeScript
 
 ## Where Tern puts files
 
-All under `%USERPROFILE%\.tern`: `vst3` (installed plugins), `instances` (one small file per running
+All under `%USERPROFILE%\.tern`: `vst3` (installed plugins, unless you chose another folder),
+`config.json` (your install folder), `instances` (one small file per running
 synth, with the token needed to control it) and `webview2` (browser data for the plugin window).

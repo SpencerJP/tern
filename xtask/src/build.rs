@@ -80,39 +80,82 @@ pub fn bundle(dev: bool) -> Result<PathBuf> {
     Ok(bundle)
 }
 
+/// Settings for this user, shared by every worktree. Never committed: paths differ per computer.
+fn config_file() -> Result<PathBuf> {
+    let home = std::env::var_os("USERPROFILE").ok_or("USERPROFILE is not set")?;
+    Ok(Path::new(&home).join(".tern").join("config.json"))
+}
+
+/// Where `install` puts the plugin: a folder that Live scans for VST3s.
+fn install_dir() -> Result<PathBuf> {
+    let file = config_file()?;
+    let fallback = file.with_file_name("vst3");
+    let Ok(text) = fs::read_to_string(&file) else {
+        return Ok(fallback);
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{} is invalid: {e}", file.display()))?;
+    Ok(value["vst3_dir"].as_str().map_or(fallback, PathBuf::from))
+}
+
+/// Shows the install folder, or remembers a new one.
+pub fn vst3_dir(new: Option<&str>) -> Result {
+    if let Some(folder) = new {
+        if !Path::new(folder).is_absolute() {
+            return Err(format!("give the full path, not {folder}"));
+        }
+        let file = config_file()?;
+        let parent = file.parent().ok_or("no parent folder")?;
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let text = serde_json::json!({ "vst3_dir": folder }).to_string();
+        fs::write(&file, text).map_err(|e| e.to_string())?;
+    }
+    println!("install folder: {}", install_dir()?.display());
+    Ok(())
+}
+
 pub fn install(dev: bool) -> Result {
     let bundle = bundle(dev)?;
-    let home = std::env::var_os("USERPROFILE").ok_or("USERPROFILE is not set")?;
-    let folder = Path::new(&home).join(".tern").join("vst3");
+    let folder = install_dir()?;
     let name = format!("{}.vst3", product(dev));
-    let relative = Path::new(&name)
-        .join("Contents")
-        .join("x86_64-win")
-        .join(&name);
-    let (from, to) = (
-        bundle.join("Contents").join("x86_64-win").join(&name),
-        folder.join(relative),
-    );
-    copy(&from, &to)?;
+    let inside = Path::new("Contents").join("x86_64-win").join(&name);
+    let to = folder.join(&name).join(&inside);
+    copy(&bundle.join(inside), &to)?;
     println!("installed {}", to.display());
-    println!("Live's VST3 custom folder must be {}", folder.display());
+    println!("Live must scan {} for VST3 plugins", folder.display());
     Ok(())
 }
 
 fn copy(from: &Path, to: &Path) -> Result {
     let folder = to.parent().ok_or("no parent folder")?;
-    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    match fs::copy(from, to) {
-        Ok(_) => Ok(()),
-        Err(error) if is_locked(&error) => Err(format!(
-            "{} is in use. Close Live, then run again.",
-            to.display()
-        )),
-        Err(error) => Err(format!("could not copy to {}: {error}", to.display())),
+    fs::create_dir_all(folder).map_err(|e| explain(&e, to))?;
+    fs::copy(from, to).map_err(|e| explain(&e, to))?;
+    Ok(())
+}
+
+/// Turns Windows' file errors into what to do about them.
+fn explain(error: &io::Error, to: &Path) -> String {
+    let path = to.display();
+    match error.raw_os_error() {
+        // "Used by another process" and "has a mapped section open": the plugin is loaded.
+        Some(32 | 1224) => format!("{path} is in use. Close Live, then run again."),
+        // "Access denied" means either a loaded plugin or a folder we may not write to.
+        Some(5) if to.exists() && is_writable(to.parent()) => {
+            format!("{path} is in use. Close Live, then run again.")
+        }
+        Some(5) => format!(
+            "no permission to write {path}. See \"Put it in Ableton\" in README.md for the \
+             one-time admin command."
+        ),
+        _ => format!("could not copy to {path}: {error}"),
     }
 }
 
-/// Windows reports a loaded DLL as "access denied" or "used by another process".
-fn is_locked(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(5 | 32 | 1224))
+fn is_writable(folder: Option<&Path>) -> bool {
+    let Some(probe) = folder.map(|f| f.join(".tern-write-test")) else {
+        return false;
+    };
+    let written = fs::write(&probe, []).is_ok();
+    let _ = fs::remove_file(probe);
+    written
 }
