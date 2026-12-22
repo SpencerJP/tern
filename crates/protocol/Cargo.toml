@@ -8,6 +8,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Writes the protocol's TypeScript types for the UI, so the two cannot drift apart.
+ts-rs = "=12.0.1"
 serde.workspace = true
 
 [dev-dependencies]

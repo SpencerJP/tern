@@ -48,15 +48,19 @@ export function App() {
         <span>
           {plugin.branch} {plugin.commit}
         </span>
-        <span>
-          Window size
-          <button onClick={() => tellWindow({ type: "resize", width: 900, height: 560 })}>
-            Normal
-          </button>
-          <button onClick={() => tellWindow({ type: "resize", width: 1200, height: 750 })}>
-            Large
-          </button>
-        </span>
+        {window.ipc ? (
+          <span>
+            Window size
+            <button onClick={() => tellWindow({ type: "resize", width: 900, height: 560 })}>
+              Normal
+            </button>
+            <button onClick={() => tellWindow({ type: "resize", width: 1200, height: 750 })}>
+              Large
+            </button>
+          </span>
+        ) : (
+          <span>Play with A to K, black keys above. Z and X change octave.</span>
+        )}
       </footer>
     </main>
   );

@@ -1,8 +1,9 @@
 //! Messages shared by the UI, the CLI and the plugin. Plain data only.
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ParamInfo {
     pub id: String,
     pub name: String,
@@ -20,7 +21,7 @@ pub struct ParamInfo {
 }
 
 /// `seq` is echoed in the reply, so a client can match replies to requests.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Request {
     #[serde(default)]
     pub seq: u32,
@@ -28,7 +29,7 @@ pub struct Request {
     pub command: Command,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type")]
 pub enum Command {
     #[serde(rename = "describe")]
@@ -43,9 +44,13 @@ pub enum Command {
     GestureEnd { id: String },
     #[serde(rename = "patch.rename")]
     Rename { name: String },
+    #[serde(rename = "note.on")]
+    NoteOn { note: u8, velocity: f32 },
+    #[serde(rename = "note.off")]
+    NoteOff { note: u8 },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type")]
 pub enum ServerMessage {
     #[serde(rename = "described")]
@@ -69,7 +74,7 @@ pub enum ServerMessage {
     Patch { name: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct InstanceInfo {
     pub id: String,
     pub product: String,
@@ -79,9 +84,45 @@ pub struct InstanceInfo {
     pub worktree: String,
 }
 
+/// The same types for the UI. `cargo xtask gen` writes this to `ui/src/generated`.
+pub fn typescript() -> String {
+    let config = ts_rs::Config::default();
+    let types = [
+        ParamInfo::decl(&config),
+        InstanceInfo::decl(&config),
+        Command::decl(&config),
+        Request::decl(&config),
+        ServerMessage::decl(&config),
+    ];
+    let mut out =
+        "// Generated from crates/protocol by `cargo xtask gen`. Do not edit.\n".to_owned();
+    for declaration in types {
+        out += &format!("\nexport {declaration}\n");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_types_are_current() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/src/generated/protocol.ts"
+        );
+        let now = typescript();
+        if std::env::var_os("TERN_WRITE_TYPES").is_some() {
+            std::fs::create_dir_all(std::path::Path::new(file).parent().unwrap()).unwrap();
+            std::fs::write(file, &now).unwrap();
+        }
+        let saved = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(
+            saved.replace('\r', "") == now,
+            "stale: run `cargo xtask gen`"
+        );
+    }
 
     #[test]
     fn requests_are_flat_json() {

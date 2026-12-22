@@ -8,7 +8,7 @@ use std::{
 
 use nice_plug::prelude::*;
 use nice_plug_core::params::InternalParamMut;
-use tern_engine::{Param as EngineParam, ParamDesc, Range, Unit, layout, params};
+use tern_engine::{Param as EngineParam, Range, Unit, layout, params};
 
 const DEFAULT_NAME: &str = "Init";
 /// The name's key in the saved state. Changing it loses the names in existing Live sets.
@@ -179,11 +179,6 @@ impl ShellParams {
 
     pub fn get(&self, index: usize) -> &HostParam {
         &self.params[index].1
-    }
-
-    /// The engine's description, for the parameters that have one.
-    pub fn desc(&self, index: usize) -> Option<&'static ParamDesc> {
-        layout().params.get(index).map(|p| p.desc)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &HostParam)> {

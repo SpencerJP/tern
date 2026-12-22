@@ -10,7 +10,9 @@ use std::{
 
 use nice_plug::prelude::*;
 use nice_plug_core::context::gui::GuiContext;
+use tern_control::param_info;
 use tern_control::{Server, Target};
+use tern_engine::layout;
 use tern_protocol::{InstanceInfo, ParamInfo};
 
 use crate::{Tern, params::ShellParams, product};
@@ -70,20 +72,21 @@ impl Target for Remote {
             .iter()
             .enumerate()
             .map(|(i, (id, p))| {
-                let desc = self.params.desc(i);
-                let choices = desc.map_or(&[][..], |d| d.range.choices());
-                let stepped = desc.is_some_and(|d| d.range.is_stepped());
+                if let Some(param) = layout().params.get(i) {
+                    return param_info(param, p.value());
+                }
+                // Only the stress build has parameters the engine does not know.
                 ParamInfo {
                     id: id.to_owned(),
                     name: p.name().to_owned(),
-                    min: p.plain(0.0),
-                    max: p.plain(1.0),
+                    min: 0.0,
+                    max: 1.0,
                     default: p.default_value(),
-                    unit: desc.map_or("", |d| d.unit.symbol()).to_owned(),
+                    unit: String::new(),
                     value: p.value(),
-                    choices: choices.iter().map(|c| (*c).to_owned()).collect(),
-                    skew: desc.map_or(1.0, |d| d.range.skew()),
-                    step: if stepped { 1.0 } else { 0.0 },
+                    choices: Vec::new(),
+                    skew: 1.0,
+                    step: 0.0,
                 }
             })
             .collect()

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io,
     net::{TcpListener, TcpStream},
     sync::{
@@ -37,6 +37,17 @@ pub trait Target: Send + Sync + 'static {
     fn gesture(&self, id: &str, begin: bool) -> Result<(), String>;
     fn patch_name(&self) -> String;
     fn rename(&self, name: &str);
+    /// A velocity starts the note, `None` ends it. Hosts that send their own notes keep this.
+    fn note(&self, _note: u8, _velocity: Option<f32>) -> Result<(), String> {
+        Err("this instance takes no notes; play it from its host, or run `tern serve`".into())
+    }
+}
+
+/// Where to listen. The default is a free port and a new token.
+#[derive(Default)]
+pub struct Listen {
+    pub port: u16,
+    pub token: Option<String>,
 }
 
 /// Stops and joins all its threads when dropped. That matters in a plugin: a thread that
@@ -49,12 +60,23 @@ pub struct Server {
 
 impl Server {
     pub fn start(info: InstanceInfo, target: Arc<dyn Target>) -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        Self::start_on(info, target, Listen::default())
+    }
+
+    pub fn start_on(
+        info: InstanceInfo,
+        target: Arc<dyn Target>,
+        listen: Listen,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", listen.port))?;
         listener.set_nonblocking(true)?;
         let mut file = InstanceFile {
             port: listener.local_addr()?.port(),
             pid: std::process::id(),
-            token: random_token()?,
+            token: match listen.token {
+                Some(token) => token,
+                None => random_token()?,
+            },
             info,
         };
         file.claim()?;
@@ -108,7 +130,7 @@ struct Shared {
     target: Arc<dyn Target>,
 }
 
-fn random_token() -> io::Result<String> {
+pub fn random_token() -> io::Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
@@ -180,17 +202,27 @@ fn serve_client(stream: TcpStream, shared: &Shared) {
         return;
     }
 
-    let mut gestures = HashSet::new();
-    run_client(&mut socket, shared, &mut gestures);
-    // A client that vanished mid-drag must not leave the host waiting for the end of the edit.
-    for id in gestures {
+    let mut held = Held::default();
+    run_client(&mut socket, shared, &mut held);
+    // A client that vanished must not leave a note ringing, or the host waiting for an edit's end.
+    for note in held.notes {
+        let _ = shared.target.note(note, None);
+    }
+    for id in held.gestures {
         let _ = shared.target.gesture(&id, false);
     }
     let _ = socket.close(None);
     let _ = socket.flush();
 }
 
-fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, gestures: &mut HashSet<String>) {
+/// What one client has started and not yet ended.
+#[derive(Default)]
+struct Held {
+    gestures: HashSet<String>,
+    notes: BTreeSet<u8>,
+}
+
+fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Held) {
     let mut known = shared.target.params();
     let mut known_name = shared.target.patch_name();
     while !shared.stop.load(Ordering::Relaxed) {
@@ -199,8 +231,12 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, gestures: &mut
                 let reply = match serde_json::from_str::<Request>(&text) {
                     Ok(request) => {
                         match &request.command {
-                            Command::GestureBegin { id } => gestures.insert(id.clone()),
-                            Command::GestureEnd { id } => gestures.remove(id),
+                            Command::GestureBegin { id } => held.gestures.insert(id.clone()),
+                            Command::GestureEnd { id } => held.gestures.remove(id),
+                            Command::NoteOn { note, .. } if *note <= 127 => {
+                                held.notes.insert(*note)
+                            }
+                            Command::NoteOff { note } => held.notes.remove(note),
                             _ => false,
                         };
                         handle(shared, request)
@@ -273,6 +309,15 @@ fn handle(shared: &Shared, request: Request) -> ServerMessage {
             target.rename(&name);
             Ok(ServerMessage::Ok { seq, note: None })
         }
+        Command::NoteOn { note, velocity } if note > 127 || !(0.0..=1.0).contains(&velocity) => {
+            Err("a note is 0 to 127, with a velocity from 0 to 1".into())
+        }
+        Command::NoteOn { note, velocity } => target
+            .note(note, Some(velocity))
+            .map(|_| ServerMessage::Ok { seq, note: None }),
+        Command::NoteOff { note } => target
+            .note(note, None)
+            .map(|_| ServerMessage::Ok { seq, note: None }),
         Command::Get { id } => match target.value(&id) {
             Some(value) => Ok(ServerMessage::Value { seq, id, value }),
             None => Err(unknown(shared, &id)),
@@ -336,7 +381,8 @@ mod tests {
 
     const GAIN: &str = "master.gain";
 
-    struct Fake(Mutex<f32>, Mutex<String>);
+    #[derive(Default)]
+    struct Fake(Mutex<f32>, Mutex<String>, Arc<Mutex<Vec<(u8, bool)>>>);
 
     impl Target for Fake {
         fn params(&self) -> Vec<ParamInfo> {
@@ -363,6 +409,10 @@ mod tests {
         fn gesture(&self, _: &str, _: bool) -> Result<(), String> {
             Ok(())
         }
+        fn note(&self, note: u8, velocity: Option<f32>) -> Result<(), String> {
+            self.2.lock().unwrap().push((note, velocity.is_some()));
+            Ok(())
+        }
         fn patch_name(&self) -> String {
             self.1.lock().unwrap().clone()
         }
@@ -372,15 +422,66 @@ mod tests {
     }
 
     fn start(name: &str) -> Server {
-        let info = InstanceInfo {
+        Server::start(info(name), Arc::new(Fake::default())).unwrap()
+    }
+
+    fn info(name: &str) -> InstanceInfo {
+        InstanceInfo {
             id: format!("test-{name}-{}", std::process::id()),
             product: "Test".into(),
             version: "0".into(),
             branch: String::new(),
             commit: String::new(),
             worktree: String::new(),
+        }
+    }
+
+    #[test]
+    fn notes_held_by_a_vanished_client_are_released() {
+        let target = Arc::new(Fake::default());
+        let notes = target.2.clone();
+        let server = Server::start(info("notes"), target).unwrap();
+        let mut client = Client::connect(server.instance()).unwrap();
+        for note in [60, 64] {
+            let on = Command::NoteOn {
+                note,
+                velocity: 0.5,
+            };
+            client.request(on).unwrap();
+        }
+        client.request(Command::NoteOff { note: 60 }).unwrap();
+        let too_high = Command::NoteOn {
+            note: 200,
+            velocity: 0.5,
         };
-        Server::start(info, Arc::new(Fake(Mutex::new(0.0), Mutex::default()))).unwrap()
+        assert!(client.request(too_high).is_err());
+        drop(client);
+        let start = Instant::now();
+        while notes.lock().unwrap().len() < 4 {
+            assert!(start.elapsed() < Duration::from_secs(2), "never released");
+            thread::sleep(POLL);
+        }
+        let expected = [(60, true), (64, true), (60, false), (64, false)];
+        assert_eq!(*notes.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn a_restart_can_keep_its_address_and_name() {
+        let listen = |port| Listen {
+            port,
+            token: Some("abc".into()),
+        };
+        let first = Server::start_on(info("restart"), Arc::new(Fake::default()), listen(0));
+        let first = first.unwrap();
+        let (port, url) = (first.instance().port, first.url());
+        // As left behind by a process that was killed.
+        let stale = first.instance().clone();
+        drop(first);
+        stale.leave_behind();
+        let again = Server::start_on(info("restart"), Arc::new(Fake::default()), listen(port));
+        let again = again.unwrap();
+        assert_eq!(again.url(), url);
+        assert_eq!(again.instance().info.id, stale.info.id);
     }
 
     #[test]

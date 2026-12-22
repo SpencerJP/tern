@@ -8,17 +8,27 @@ use std::{
 
 use crate::util::{Result, cargo, pnpm, root, run};
 
-/// The Vite port of this worktree. Chosen once and remembered, because `Tern Dev` has it built in.
-fn saved_port() -> Result<Option<u16>> {
+fn saved_ports() -> Result<serde_json::Map<String, serde_json::Value>> {
     let Ok(text) = fs::read_to_string(root().join(".tern-dev.json")) else {
-        return Ok(None);
+        return Ok(Default::default());
     };
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!(".tern-dev.json is invalid: {e}"))?;
-    Ok(value["vite_port"].as_u64().and_then(|p| p.try_into().ok()))
+    serde_json::from_str(&text).map_err(|e| format!(".tern-dev.json is invalid: {e}"))
 }
 
-fn is_free(port: u16) -> bool {
+/// This worktree's ports are chosen once and remembered. `Tern Dev` has the UI's built in.
+pub fn saved_port(key: &str) -> Result<Option<u16>> {
+    let value = saved_ports()?.get(key).and_then(serde_json::Value::as_u64);
+    Ok(value.and_then(|p| p.try_into().ok()))
+}
+
+pub fn save_port(key: &str, port: u16) -> Result {
+    let mut ports = saved_ports()?;
+    ports.insert(key.to_owned(), port.into());
+    let text = serde_json::Value::from(ports).to_string();
+    fs::write(root().join(".tern-dev.json"), text).map_err(|e| e.to_string())
+}
+
+pub fn is_free(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
@@ -26,13 +36,12 @@ fn pick_port() -> Result<u16> {
     let port = (5173..5273)
         .find(|p| is_free(*p))
         .ok_or("no free port between 5173 and 5272")?;
-    let text = serde_json::json!({ "vite_port": port }).to_string();
-    fs::write(root().join(".tern-dev.json"), text).map_err(|e| e.to_string())?;
+    save_port("vite_port", port)?;
     Ok(port)
 }
 
 pub fn ui() -> Result {
-    let before = saved_port()?;
+    let before = saved_port("vite_port")?;
     let port = match before {
         Some(port) if is_free(port) => port,
         _ => pick_port()?,
@@ -56,7 +65,7 @@ pub fn product(dev: bool) -> &'static str {
 
 /// Builds `dist/vst3/<name>.vst3` and returns its path.
 pub fn bundle(dev: bool) -> Result<PathBuf> {
-    let port = match saved_port()? {
+    let port = match saved_port("vite_port")? {
         Some(port) => port,
         None => pick_port()?,
     };
@@ -158,4 +167,18 @@ fn is_writable(folder: Option<&Path>) -> bool {
     let written = fs::write(&probe, []).is_ok();
     let _ = fs::remove_file(probe);
     written
+}
+
+/// Writes `ui/src/generated` from the Rust protocol types.
+pub fn gen_types() -> Result {
+    let mut command = cargo();
+    command.env("TERN_WRITE_TYPES", "1");
+    let args = [
+        "test",
+        "--quiet",
+        "--package",
+        "tern-protocol",
+        "generated_types",
+    ];
+    run(command, args)
 }

@@ -3,6 +3,7 @@
 node_modules/
 /ui/dist/
 .tern-dev.json
+.tern-dev/
 .claude/worktrees/
 *.wav.tmp
 tools/

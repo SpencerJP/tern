@@ -1,25 +1,8 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
-export type Param = {
-  id: string;
-  name: string;
-  min: number;
-  max: number;
-  default: number;
-  unit: string;
-  value: number;
-  choices: string[];
-  skew: number;
-  step: number;
-};
+import type { Command, ParamInfo, ServerMessage } from "./generated/protocol";
 
-type ServerMessage =
-  | { type: "described"; seq: number; params: Param[]; patch: string }
-  | { type: "patch"; name: string }
-  | { type: "changed"; id: string; value: number }
-  | { type: "value"; seq: number; id: string; value: number }
-  | { type: "ok"; seq: number; note: string | null }
-  | { type: "error"; seq: number; message: string };
+export type Param = ParamInfo;
 
 type PluginInfo = { url: string | null; product: string; branch: string; commit: string };
 
@@ -65,7 +48,7 @@ function setLocal(id: string, value: number) {
   update({ params: new Map(snapshot.params).set(id, { ...param, value }) });
 }
 
-function send(command: Record<string, unknown>) {
+function send(command: Command) {
   if (socket?.readyState !== WebSocket.OPEN) return;
   seq += 1;
   socket.send(JSON.stringify({ seq, ...command }));
@@ -127,6 +110,14 @@ export function endEdit(id: string) {
 
 export function setNaming(active: boolean) {
   naming = active;
+}
+
+export function noteOn(note: number, velocity: number) {
+  send({ type: "note.on", note, velocity });
+}
+
+export function noteOff(note: number) {
+  send({ type: "note.off", note });
 }
 
 export function rename(name: string) {

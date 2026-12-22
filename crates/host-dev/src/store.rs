@@ -1,0 +1,237 @@
+//! The state shared with the audio thread: parameters as atomics, notes through a queue.
+
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicU32, Ordering},
+};
+
+use cpal::{FromSample, Sample};
+use rtrb::{Consumer, Producer, RingBuffer};
+use tern_control::{Target, param_info};
+use tern_engine::{Engine, Event, Patch, Transport, layout};
+use tern_protocol::ParamInfo;
+
+/// Notes waiting for the next audio block.
+const QUEUE: usize = 1024;
+/// The most frames handed to the engine at once.
+const FRAMES: usize = 1024;
+
+/// Everything outside the audio thread talks to this.
+pub struct Store {
+    /// Real values as `f32` bits, in `layout()` order.
+    values: Vec<AtomicU32>,
+    name: Mutex<String>,
+    /// The queue has one writer end, shared by the server and MIDI threads.
+    notes: Mutex<Producer<Event>>,
+}
+
+/// The audio thread's side. Never locks or allocates.
+pub struct Audio {
+    engine: Engine,
+    store: Arc<Store>,
+    notes: Consumer<Event>,
+    left: Vec<f32>,
+    right: Vec<f32>,
+}
+
+pub fn new() -> (Arc<Store>, Audio) {
+    let (producer, consumer) = RingBuffer::new(QUEUE);
+    let store = Arc::new(Store {
+        values: layout()
+            .defaults()
+            .iter()
+            .map(|v| AtomicU32::new(v.to_bits()))
+            .collect(),
+        name: Mutex::new("Init".into()),
+        notes: Mutex::new(producer),
+    });
+    let audio = Audio {
+        engine: Engine::default(),
+        store: store.clone(),
+        notes: consumer,
+        left: vec![0.0; FRAMES],
+        right: vec![0.0; FRAMES],
+    };
+    (store, audio)
+}
+
+impl Store {
+    fn get(&self, index: usize) -> f32 {
+        f32::from_bits(self.values[index].load(Ordering::Relaxed))
+    }
+
+    fn put(&self, index: usize, value: f32) {
+        self.values[index].store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn play(&self, event: Event) {
+        let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        // Full only if audio has stopped, and then nothing can be heard anyway.
+        let _ = notes.push(event);
+    }
+
+    pub fn patch_json(&self) -> String {
+        let values: Vec<f32> = (0..self.values.len()).map(|i| self.get(i)).collect();
+        Patch::from_values(&self.patch_name(), &values).to_json()
+    }
+
+    /// Returns a warning for each thing in the patch that could not be used.
+    pub fn load(&self, text: &str) -> Result<Vec<String>, String> {
+        let (patch, mut warnings) = Patch::parse(text).map_err(|e| e.to_string())?;
+        let (values, more) = patch.values();
+        warnings.extend(more);
+        for (index, value) in values.iter().enumerate() {
+            self.put(index, *value);
+        }
+        self.rename(&patch.name);
+        Ok(warnings)
+    }
+}
+
+impl Target for Store {
+    fn params(&self) -> Vec<ParamInfo> {
+        let params = layout().params.iter().enumerate();
+        params.map(|(i, p)| param_info(p, self.get(i))).collect()
+    }
+
+    fn value(&self, id: &str) -> Option<f32> {
+        layout().index_of(id).map(|i| self.get(i))
+    }
+
+    fn set(&self, id: &str, value: f32) -> Result<Option<String>, String> {
+        let index = layout()
+            .index_of(id)
+            .ok_or_else(|| format!("unknown param \"{id}\""))?;
+        let range = layout().params[index].desc.range;
+        let (min, max) = (range.min(), range.max());
+        if !(min..=max).contains(&value) {
+            return Err(format!("{id} must be between {min} and {max}"));
+        }
+        self.put(index, range.clamp(value));
+        Ok(None)
+    }
+
+    // There is no host to record the gesture.
+    fn gesture(&self, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn patch_name(&self) -> String {
+        let name = self.name.lock();
+        name.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn rename(&self, name: &str) {
+        let held = self.name.lock();
+        *held.unwrap_or_else(PoisonError::into_inner) = name.to_owned();
+    }
+
+    fn note(&self, note: u8, velocity: Option<f32>) -> Result<(), String> {
+        self.play(match velocity {
+            Some(velocity) => Event::NoteOn { note, velocity },
+            None => Event::NoteOff { note },
+        });
+        Ok(())
+    }
+}
+
+impl Audio {
+    fn send_params(&mut self) {
+        for index in 0..self.store.values.len() {
+            self.engine.set_param(index, self.store.get(index));
+        }
+    }
+
+    /// Call once, before the first `fill`.
+    pub fn prepare(&mut self, sample_rate: f32) {
+        self.send_params();
+        self.engine.prepare(sample_rate);
+    }
+
+    /// Fills an interleaved buffer. Real-time safe.
+    pub fn fill<T: Sample + FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
+        self.send_params();
+        while let Ok(event) = self.notes.pop() {
+            self.engine.handle(event);
+        }
+        let channels = channels.max(1);
+        for part in out.chunks_mut(FRAMES * channels) {
+            let frames = part.len() / channels;
+            let (left, right) = (&mut self.left[..frames], &mut self.right[..frames]);
+            self.engine
+                .process([&mut *left, &mut *right], &[], &Transport::default());
+            for (i, frame) in part.chunks_exact_mut(channels).enumerate() {
+                if let [only] = frame {
+                    *only = T::from_sample((left[i] + right[i]) / 2.0);
+                    continue;
+                }
+                // The first two channels are the speakers; any others stay silent.
+                for (channel, sample) in frame.iter_mut().enumerate() {
+                    let value = [left[i], right[i]].get(channel).copied().unwrap_or(0.0);
+                    *sample = T::from_sample(value);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peak(out: &[f32]) -> f32 {
+        out.iter().fold(0.0, |m, s| m.max(s.abs()))
+    }
+
+    #[test]
+    fn notes_and_settings_reach_the_audio() {
+        let (store, mut audio) = new();
+        audio.prepare(48_000.0);
+        let mut out = vec![0.0f32; 6000];
+        audio.fill(&mut out, 2);
+        assert_eq!(peak(&out), 0.0);
+
+        store.note(69, Some(1.0)).unwrap();
+        audio.fill(&mut out, 2);
+        let loud = peak(&out);
+        assert!(loud > 0.01);
+
+        store.set("master.gain", -60.0).unwrap();
+        audio.fill(&mut out, 2);
+        audio.fill(&mut out, 2);
+        assert!(peak(&out) < loud / 100.0);
+
+        store.set("master.gain", 0.0).unwrap();
+        store.note(69, None).unwrap();
+        audio.fill(&mut out, 2);
+        audio.fill(&mut out, 2);
+        assert_eq!(peak(&out), 0.0);
+    }
+
+    #[test]
+    fn any_channel_count_is_filled() {
+        let (store, mut audio) = new();
+        audio.prepare(48_000.0);
+        store.note(60, Some(1.0)).unwrap();
+        for channels in [1, 2, 6] {
+            let mut out = vec![9.0f32; 600 * channels];
+            audio.fill(&mut out, channels);
+            assert!(out.iter().all(|s| s.abs() < 1.0), "{channels}");
+        }
+    }
+
+    #[test]
+    fn a_patch_survives_a_restart() {
+        let (store, _audio) = new();
+        store.set("osc2.on", 1.0).unwrap();
+        store.set("env1.release", 0.5).unwrap();
+        store.rename("Kept");
+        assert!(store.set("env1.release", 99.0).is_err());
+
+        let (again, _audio) = new();
+        assert!(again.load(&store.patch_json()).unwrap().is_empty());
+        assert_eq!(again.value("osc2.on"), Some(1.0));
+        assert_eq!(again.value("env1.release"), Some(0.5));
+        assert_eq!(again.patch_name(), "Kept");
+    }
+}

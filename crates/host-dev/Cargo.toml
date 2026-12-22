@@ -8,4 +8,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-
+tern-control.workspace = true
+tern-engine.workspace = true
+tern-protocol.workspace = true
+serde_json.workspace = true
+# Audio output, so the synth can be heard without a DAW.
+cpal = "=0.18.2"
+# MIDI keyboard input.
+midir = "=0.11.2"
+# Lock-free queue that carries notes to the audio thread.
+rtrb = "=0.4.1"

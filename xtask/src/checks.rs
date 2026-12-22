@@ -29,6 +29,9 @@ pub fn setup() -> Result {
 pub fn check() -> Result {
     dependency_rules()?;
     run(cargo(), ["fmt", "--all", "--check"])?;
+    // Fails if the UI's generated types no longer match the Rust protocol.
+    let types = ["test", "--quiet", "-p", "tern-protocol", "generated_types"];
+    run(cargo(), types)?;
     run(pnpm(), ["check"])?;
     let strict = ["--", "-D", "warnings"];
     let all = ["clippy", "--workspace", "--all-targets"];

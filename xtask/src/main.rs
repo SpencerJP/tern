@@ -2,6 +2,7 @@
 
 mod build;
 mod checks;
+mod dev;
 mod util;
 
 use std::process::ExitCode;
@@ -10,7 +11,10 @@ const USAGE: &str = "\
 cargo xtask <command>
 
   setup               check prerequisites and install UI packages
+  dev [--mute] [--no-open]
+                      the synth and UI without Ableton, reloading as you edit
   ui                  start the UI dev server (for Tern Dev, or a browser)
+  gen                 rewrite the UI's types from the Rust protocol
   check               formatting, lints, TypeScript types, dependency rules
   test                unit tests, then the plugin loaded in a test host
   bundle [--dev]      build the plugin into dist/vst3/
@@ -24,6 +28,13 @@ fn main() -> ExitCode {
     let result = match words.as_slice() {
         ["setup"] => checks::setup(),
         ["ui"] => build::ui(),
+        ["dev", flags @ ..] if flags.iter().all(|f| matches!(*f, "--mute" | "--no-open")) => {
+            dev::dev(dev::Options {
+                mute: flags.contains(&"--mute"),
+                open: !flags.contains(&"--no-open"),
+            })
+        }
+        ["gen"] => build::gen_types(),
         ["check"] => checks::check(),
         ["test"] => checks::test(),
         ["bundle"] => build::bundle(false).map(drop),

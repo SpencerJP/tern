@@ -2,8 +2,8 @@
 
 A wavetable synth VST3 for Ableton Live: a Rust engine with a TypeScript UI. "Tern" is a codename.
 
-**State: milestone 1.** Three oscillators (sine, saw, square, triangle), a volume envelope and
-32 voices, playable in Live and renderable from the command line. Wavetables, filters and effects
+**State: milestone 2.** Three oscillators (sine, saw, square, triangle), a volume envelope and
+32 voices, playable in Live, in a browser without Live, and renderable from the command line. Wavetables, filters and effects
 come later; see [PLAN.md](PLAN.md). [docs/m0-findings.md](docs/m0-findings.md) records what was
 tested in Live for milestone 0.
 
@@ -58,7 +58,29 @@ cargo xtask install
 
 If `install` says the file is in use, close Live and run it again.
 
-## Work on the UI with hot reload
+## Develop without Ableton
+
+```powershell
+cargo xtask dev
+```
+
+This plays the synth through your default sound output and opens its UI in the browser. Play with
+the computer keyboard (A to K, black keys on the row above, Z and X change octave) or any MIDI
+keyboard that no other program is holding.
+
+- Editing `ui/src` updates the page at once, without interrupting the sound.
+- Editing Rust rebuilds and restarts the synth with the same settings. If the build fails, the old
+  one keeps playing.
+- `tern set` moves the knobs on screen.
+- `--mute` runs silently, and `--no-open` only prints the address.
+- Each worktree gets its own ports, settings (`.tern-dev/`) and synth.
+
+Ctrl+C stops it. `cargo run -q -- serve` runs just the synth and control server.
+
+The first plain `git worktree add` build takes a few minutes, because each worktree has its own
+`target` folder.
+
+## Work on the plugin UI with hot reload
 
 Once, install the development plugin. It is a separate plugin, **Tern Dev**, so it never breaks
 saved sets that use Tern.
@@ -75,8 +97,6 @@ cargo xtask ui
 
 Open Tern Dev in Live. Edits to `ui/src` show up in its window at once. Changes to Rust code still
 need `install --dev` with Live closed.
-
-Developing without Ableton (`cargo xtask dev`: real audio, UI in a browser) is milestone 2.
 
 ## Hear changes without Ableton
 
@@ -102,7 +122,7 @@ brightness, attack, length, stereo width, DC and clicks.
 
 ## Control a running synth from the command line
 
-With Tern loaded in Live:
+With `cargo xtask dev` running, or Tern loaded in Live:
 
 ```powershell
 cargo run -q -- ls
@@ -120,7 +140,8 @@ cargo run -q -- get master.gain
 cargo run -q -- name "Fat Bass"
 ```
 
-Add `-i <instance>` when several are running, and `--json` to `ls`, `describe` or `analyze` for structured
+Inside a checkout or worktree, commands go to the synth belonging to it. Add `-i <instance>` when
+it has more than one (say Live and `dev` together), and `--json` to `ls`, `describe` or `analyze` for structured
 output. Exit codes: 0 worked, 1 failed, 2 wrong usage. To have a `tern` command everywhere, run
 `cargo install --path crates/cli`.
 
@@ -132,7 +153,9 @@ told about it, and the command says so.
 | Command | Does |
 |---|---|
 | `cargo xtask setup` | Checks prerequisites, installs UI packages, builds the UI |
-| `cargo xtask ui` | Starts the UI dev server on this checkout's port |
+| `cargo xtask dev [--mute] [--no-open]` | Synth and UI without Ableton, reloading as you edit |
+| `cargo xtask ui` | Starts only the UI dev server, for Tern Dev |
+| `cargo xtask gen` | Rewrites the UI's types from the Rust protocol |
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
 | `cargo xtask bundle [--dev]` | Builds the plugin into `dist/vst3/` |
@@ -140,7 +163,7 @@ told about it, and the command says so.
 | `cargo xtask vst3-dir [folder]` | Shows or sets the install folder |
 | `cargo xtask validate` | Runs [pluginval](https://github.com/Tracktion/pluginval) (put `pluginval.exe` in `tools/`) |
 
-The commands in PLAN.md that are not listed here (`dev`, `bench`, `wt`, `new-module`) arrive with
+The commands in PLAN.md that are not listed here (`bench`, `wt`, `new-module`) arrive with
 later milestones.
 
 ### The test host
@@ -168,7 +191,7 @@ crates/control    WebSocket server and client, instance discovery
 crates/cli        the `tern` command
 crates/shell      the VST3 plugin; the only crate using nice-plug or wry
 crates/test-host  loads the plugin without a DAW
-crates/host-dev   standalone audio (milestone 2)
+crates/host-dev   standalone audio and MIDI
 xtask/            the commands above
 ui/               React + Vite + TypeScript
 ```

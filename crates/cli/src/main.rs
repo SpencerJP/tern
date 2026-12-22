@@ -3,11 +3,12 @@
 mod analyze;
 mod describe;
 mod render;
+mod serve;
 mod wav;
 
-use std::{fs, path::Path, process::ExitCode};
+use std::{fs, path::PathBuf, process::ExitCode};
 
-use tern_control::{Client, InstanceFile, list_instances};
+use tern_control::{Client, InstanceFile, choose, list_instances, worktree_root};
 use tern_engine::{Patch, layout, patch::parse_value};
 use tern_protocol::{Command, ServerMessage};
 
@@ -17,6 +18,10 @@ tern render --notes <n> -o <file.wav>    render offline
     <n> is NOTE:START:LENGTH[:VELOCITY],... in seconds, such as C3:0:1,E3:0.5:1
     --patch <file.json>  --set <id>=<value>  --seed <n>  --rate <hz>  --block <samples>
 tern analyze <file.wav>       pitch, loudness, brightness, envelope, width, clicks
+
+play without a DAW:
+tern serve                    audio, MIDI and control, until Ctrl+C
+    --mute  --port <n>  --session <folder>
 
 running instances:
 tern ls                       list them
@@ -62,6 +67,10 @@ struct Options {
     seed: Option<String>,
     rate: Option<String>,
     block: Option<String>,
+    mute: bool,
+    port: Option<String>,
+    session: Option<String>,
+    until_stdin_closes: bool,
 }
 
 fn number<T: std::str::FromStr>(
@@ -85,6 +94,10 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         };
         match arg.as_str() {
             "--json" => json = true,
+            "--mute" => options.mute = true,
+            "--port" => options.port = Some(value()?),
+            "--session" => options.session = Some(value()?),
+            "--until-stdin-closes" => options.until_stdin_closes = true,
             "-i" => wanted = Some(value()?),
             "--patch" => options.patch = Some(value()?),
             "--notes" => options.notes = Some(value()?),
@@ -112,6 +125,15 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         }
         "render" if operands.is_empty() => render_file(&options),
         "analyze" if operands.len() == 1 => analyze_file(&operands[0], json),
+        "serve" if operands.is_empty() => serve::serve(
+            serve::Settings {
+                port: number("--port", &options.port, 0)?,
+                session: options.session.map(PathBuf::from),
+                mute: options.mute,
+                until_stdin_closes: options.until_stdin_closes,
+            },
+            here(),
+        ),
         "name" => name(connect(wanted)?, operands),
         "get" if !operands.is_empty() => get(connect(wanted)?, operands),
         "set" if !operands.is_empty() => {
@@ -122,7 +144,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         "get" | "set" => Err(Failure::Usage(format!(
             "`{command}` needs at least one parameter"
         ))),
-        "describe" | "render" | "analyze" => {
+        "describe" | "render" | "analyze" | "serve" => {
             Err(Failure::Usage(format!("wrong arguments for `{command}`")))
         }
         other => Err(Failure::Usage(format!("unknown command `{other}`"))),
@@ -283,39 +305,14 @@ fn parse_change(text: &str) -> Result<(String, f32), Failure> {
     }
 }
 
-/// True when the current directory is inside the checkout this instance was built from.
-fn is_from_here(instance: &InstanceFile) -> bool {
-    let normalise = |p: &str| p.replace('/', "\\").to_lowercase();
-    let root = normalise(&instance.info.worktree);
-    let Ok(here) = std::env::current_dir() else {
-        return false;
-    };
-    !root.is_empty() && Path::new(&normalise(&here.to_string_lossy())).starts_with(root)
+fn here() -> Option<PathBuf> {
+    worktree_root(&std::env::current_dir().ok()?)
 }
 
 fn connect(wanted: Option<String>) -> Result<Client, Failure> {
-    let mut found = list_instances();
-    if let Some(wanted) = &wanted {
-        found.retain(|f| f.info.id == *wanted);
-    } else if found.len() > 1 && found.iter().filter(|f| is_from_here(f)).count() == 1 {
-        found.retain(is_from_here);
-    }
-    match (found.as_slice(), wanted) {
-        ([one], _) => Ok(Client::connect(one)?),
-        ([], Some(id)) => Err(Failure::Failed(format!(
-            "no running instance `{id}`; run `tern ls`"
-        ))),
-        ([], None) => Err(Failure::Failed(
-            "no running instance; load Tern in Live first".into(),
-        )),
-        (many, _) => {
-            let ids: Vec<_> = many.iter().map(|f| f.info.id.as_str()).collect();
-            Err(Failure::Failed(format!(
-                "several instances, choose one with -i: {}",
-                ids.join(", ")
-            )))
-        }
-    }
+    let here = here().map(|p| p.display().to_string());
+    let chosen = choose(&list_instances(), wanted.as_deref(), here.as_deref())?;
+    Ok(Client::connect(&chosen)?)
 }
 
 #[cfg(test)]

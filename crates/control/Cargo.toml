@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 tern-protocol.workspace = true
+tern-engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Small synchronous WebSocket library: no async runtime inside a plugin.
