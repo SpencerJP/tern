@@ -1,0 +1,127 @@
+:root {
+  color-scheme: dark;
+  --ground: #14161b;
+  --raised: #1d2027;
+  --line: #333844;
+  --text: #d7dae0;
+  --quiet: #969dab;
+  --signal: #ffb454;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--text);
+  user-select: none;
+}
+
+main {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 20px 24px;
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 16px;
+}
+
+header,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+input,
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+button {
+  margin-left: 8px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+
+.status {
+  margin-left: auto;
+  color: var(--quiet);
+}
+
+.status::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--quiet);
+}
+
+.status.on::before {
+  background: var(--signal);
+}
+
+.error {
+  grid-row: 2;
+  margin: 0;
+  color: #ff8f8f;
+}
+
+section {
+  grid-row: 3;
+  display: flex;
+  flex-wrap: wrap;
+  place-content: center;
+  gap: 24px;
+}
+
+.knob {
+  width: 130px;
+  display: grid;
+  justify-items: center;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.knob svg {
+  width: 100%;
+}
+
+.knob path {
+  fill: none;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.knob .track {
+  stroke: var(--line);
+}
+
+.knob .fill {
+  stroke: var(--signal);
+}
+
+.knob output {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+footer {
+  grid-row: 4;
+  justify-content: space-between;
+  color: var(--quiet);
+}

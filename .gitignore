@@ -1,0 +1,8 @@
+/target/
+/dist/
+node_modules/
+/ui/dist/
+.tern-dev.json
+.claude/worktrees/
+*.wav.tmp
+tools/

@@ -1,0 +1,85 @@
+//! Messages shared by the UI, the CLI and the plugin. Plain data only.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParamInfo {
+    pub id: String,
+    pub name: String,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    pub unit: String,
+    pub value: f32,
+}
+
+/// `seq` is echoed in the reply, so a client can match replies to requests.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    #[serde(default)]
+    pub seq: u32,
+    #[serde(flatten)]
+    pub command: Command,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Command {
+    #[serde(rename = "describe")]
+    Describe,
+    #[serde(rename = "get")]
+    Get { id: String },
+    #[serde(rename = "set")]
+    Set { id: String, value: f32 },
+    #[serde(rename = "gesture.begin")]
+    GestureBegin { id: String },
+    #[serde(rename = "gesture.end")]
+    GestureEnd { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ServerMessage {
+    #[serde(rename = "described")]
+    Described {
+        seq: u32,
+        instance: InstanceInfo,
+        params: Vec<ParamInfo>,
+    },
+    #[serde(rename = "value")]
+    Value { seq: u32, id: String, value: f32 },
+    #[serde(rename = "ok")]
+    Ok { seq: u32, note: Option<String> },
+    #[serde(rename = "error")]
+    Error { seq: u32, message: String },
+    /// Sent to every client whenever a value changes, whoever changed it.
+    #[serde(rename = "changed")]
+    Changed { id: String, value: f32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstanceInfo {
+    pub id: String,
+    pub product: String,
+    pub version: String,
+    pub branch: String,
+    pub commit: String,
+    pub worktree: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_are_flat_json() {
+        let text = r#"{"seq":3,"type":"set","id":"master.gain","value":-3.0}"#;
+        let request: Request = serde_json::from_str(text).unwrap();
+        assert_eq!(request.seq, 3);
+        let expected = Command::Set {
+            id: "master.gain".into(),
+            value: -3.0,
+        };
+        assert_eq!(request.command, expected);
+    }
+}

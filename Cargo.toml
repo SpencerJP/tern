@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+default-members = ["crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+tern-dsp = { path = "crates/dsp" }
+tern-engine = { path = "crates/engine" }
+tern-protocol = { path = "crates/protocol" }
+tern-control = { path = "crates/control" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Audio code is unusably slow unoptimised, even while developing.
+[profile.dev.package.tern-dsp]
+opt-level = 3
+[profile.dev.package.tern-engine]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

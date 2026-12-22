@@ -1,0 +1,41 @@
+[package]
+name = "tern-shell"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "tern"
+crate-type = ["cdylib"]
+
+[features]
+# The "Tern Dev" build: its own plugin ID, and the UI comes from the Vite server.
+dev = []
+# M0 risk test: adds hundreds of dummy parameters.
+stress-params = []
+
+# This is the only crate that may use nice-plug or wry (see CLAUDE.md).
+[dependencies]
+tern-control.workspace = true
+tern-engine.workspace = true
+tern-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+nice-plug = { version = "=0.4.2", default-features = false, features = ["editor", "vst3", "assert_process_allocs"] }
+# The adapter traits' window and error types live here, not in nice-plug's prelude.
+nice-plug-core = { version = "=0.4.2", features = ["editor"] }
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "=0.58.2", features = ["devtools"] }
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }

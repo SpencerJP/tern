@@ -1,0 +1,17 @@
+[package]
+name = "tern-control"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tern-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Small synchronous WebSocket library: no async runtime inside a plugin.
+tungstenite = "=0.30.0"
+# Random access tokens.
+getrandom = "0.3"
