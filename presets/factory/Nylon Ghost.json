@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "name": "Nylon Ghost",
+  "tags": [
+    "Pluck"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.level": 70,
+    "noise.on": true,
+    "noise.type": "White",
+    "noise.level": 12,
+    "filter1.on": true,
+    "filter1.type": "Comb",
+    "filter1.cutoff": 330,
+    "filter1.resonance": 70,
+    "env1.attack": 0.001,
+    "env1.decay": 1.2,
+    "env1.sustain": 0,
+    "env1.release": 0.6,
+    "env1.decay_curve": 30,
+    "fx.eq.on": true,
+    "fx.eq.high.gain": -6,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 22,
+    "fx.reverb.decay": 2,
+    "fx.reverb.size": 60,
+    "master.gain": 5.5
+  },
+  "mod": [
+    {
+      "src": "note",
+      "dst": "filter1.cutoff",
+      "amount": 0.45,
+      "bipolar": false
+    }
+  ]
+}

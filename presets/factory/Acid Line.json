@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "name": "Acid Line",
+  "tags": [
+    "Bass"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.level": 80,
+    "filter1.on": true,
+    "filter1.type": "Ladder",
+    "filter1.cutoff": 220,
+    "filter1.resonance": 78,
+    "filter1.drive": 40,
+    "env1.attack": 0.001,
+    "env1.decay": 0.4,
+    "env1.sustain": 60,
+    "env1.release": 0.05,
+    "env2.attack": 0.001,
+    "env2.decay": 0.18,
+    "env2.sustain": 0,
+    "env2.release": 0.1,
+    "master.mode": "Legato",
+    "master.glide": 0.07,
+    "fx.distortion.on": true,
+    "fx.distortion.drive": 30,
+    "fx.distortion.type": "Soft",
+    "fx.distortion.output": -6,
+    "master.gain": -3.1
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.48,
+      "bipolar": false
+    },
+    {
+      "src": "velocity",
+      "dst": "filter1.cutoff",
+      "amount": 0.22,
+      "bipolar": false
+    }
+  ]
+}

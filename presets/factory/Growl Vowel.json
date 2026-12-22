@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "name": "Growl Vowel",
+  "tags": [
+    "Bass"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Vowels",
+    "osc1.wt.position": 20,
+    "osc1.level": 85,
+    "osc1.warp": "FM",
+    "osc1.warp.amount": 18,
+    "osc2.basic.shape": "Sine",
+    "osc2.on": true,
+    "osc2.octave": -1,
+    "osc2.level": 0,
+    "sub.on": true,
+    "sub.level": 45,
+    "sub.route": "Direct",
+    "filter1.on": true,
+    "filter1.type": "Formant",
+    "filter1.cutoff": 900,
+    "filter1.resonance": 35,
+    "env1.attack": 0.004,
+    "env1.decay": 1,
+    "env1.sustain": 100,
+    "env1.release": 0.1,
+    "lfo1.sync": true,
+    "lfo1.division": "1/4",
+    "lfo1.shape": "Triangle",
+    "master.mode": "Legato",
+    "master.glide": 0.05,
+    "fx.distortion.on": true,
+    "fx.distortion.drive": 45,
+    "fx.distortion.type": "Tube",
+    "fx.distortion.output": -8,
+    "fx.compressor.on": true,
+    "fx.compressor.threshold": -20,
+    "fx.compressor.ratio": 4,
+    "fx.compressor.makeup": 4,
+    "sub.octave": 0,
+    "master.gain": -4.3
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "osc1.wt.position",
+      "amount": 0.6,
+      "bipolar": false
+    },
+    {
+      "src": "lfo1",
+      "dst": "filter1.cutoff",
+      "amount": 0.2,
+      "bipolar": false
+    }
+  ]
+}

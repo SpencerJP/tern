@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "name": "Slow Tide",
+  "tags": [
+    "Pad"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Basic Shapes",
+    "osc1.wt.position": 30,
+    "osc1.unison": 7,
+    "osc1.detune": 16,
+    "osc1.random": 100,
+    "osc1.level": 70,
+    "osc2.basic.shape": "Saw",
+    "osc2.unison": 5,
+    "osc2.detune": 20,
+    "osc2.random": 100,
+    "osc2.on": true,
+    "osc2.octave": -1,
+    "osc2.level": 40,
+    "filter1.on": true,
+    "filter1.type": "Low 24",
+    "filter1.cutoff": 1400,
+    "filter1.resonance": 15,
+    "env1.attack": 0.9,
+    "env1.decay": 2,
+    "env1.sustain": 80,
+    "env1.release": 2.2,
+    "lfo1.rate": 0.08,
+    "lfo1.shape": "Sine",
+    "lfo1.mode": "Free",
+    "lfo2.rate": 0.05,
+    "lfo2.shape": "Triangle",
+    "lfo2.mode": "Free",
+    "fx.chorus.on": true,
+    "fx.chorus.mix": 35,
+    "fx.chorus.rate": 0.3,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 35,
+    "fx.reverb.decay": 5,
+    "fx.reverb.size": 80,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "filter1.cutoff",
+      "amount": 0.14,
+      "bipolar": true
+    },
+    {
+      "src": "lfo2",
+      "dst": "osc1.wt.position",
+      "amount": 0.25,
+      "bipolar": true
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "name": "Hollow Reed",
+  "tags": [
+    "Lead"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Pulse Width",
+    "osc1.wt.position": 70,
+    "osc1.level": 80,
+    "filter1.on": true,
+    "filter1.type": "Low 12",
+    "filter1.cutoff": 2600,
+    "filter1.resonance": 28,
+    "env1.attack": 0.05,
+    "env1.decay": 0.4,
+    "env1.sustain": 85,
+    "env1.release": 0.15,
+    "env2.attack": 0.08,
+    "env2.decay": 0.5,
+    "env2.sustain": 40,
+    "env2.release": 0.2,
+    "lfo1.rate": 4.8,
+    "lfo1.shape": "Sine",
+    "master.mode": "Legato",
+    "master.glide": 0.04,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 18,
+    "fx.reverb.decay": 1.8,
+    "fx.reverb.size": 60,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.14,
+      "bipolar": false
+    },
+    {
+      "src": "lfo1",
+      "dst": "osc1.pitch",
+      "amount": 0.0025,
+      "bipolar": true
+    }
+  ]
+}

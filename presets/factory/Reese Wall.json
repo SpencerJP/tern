@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "name": "Reese Wall",
+  "tags": [
+    "Bass"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.unison": 5,
+    "osc1.detune": 22,
+    "osc1.random": 100,
+    "osc1.width": 60,
+    "osc1.level": 75,
+    "osc2.basic.shape": "Saw",
+    "osc2.on": true,
+    "osc2.fine": 9,
+    "osc2.level": 60,
+    "filter1.on": true,
+    "filter1.type": "Low 24",
+    "filter1.cutoff": 650,
+    "filter1.resonance": 25,
+    "filter1.drive": 30,
+    "env1.attack": 0.01,
+    "env1.decay": 1,
+    "env1.sustain": 100,
+    "env1.release": 0.15,
+    "lfo1.rate": 0.15,
+    "lfo1.shape": "Sine",
+    "lfo1.mode": "Free",
+    "master.mode": "Legato",
+    "master.glide": 0.08,
+    "master.gain": -6.3,
+    "fx.compressor.on": true,
+    "fx.compressor.threshold": -18,
+    "fx.compressor.ratio": 3,
+    "fx.compressor.makeup": 3
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "filter1.cutoff",
+      "amount": 0.18,
+      "bipolar": true
+    }
+  ]
+}

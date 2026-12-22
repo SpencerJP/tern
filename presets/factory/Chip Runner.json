@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "name": "Chip Runner",
+  "tags": [
+    "Lead"
+  ],
+  "params": {
+    "osc1.basic.shape": "Square",
+    "osc1.level": 70,
+    "osc1.warp": "PWM",
+    "osc1.warp.amount": 30,
+    "env1.attack": 0.001,
+    "env1.decay": 0.1,
+    "env1.sustain": 80,
+    "env1.release": 0.02,
+    "lfo1.rate": 3,
+    "lfo1.shape": "Triangle",
+    "lfo1.mode": "Free",
+    "master.mode": "Legato",
+    "master.glide": 0,
+    "master.gain": -1.4
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "osc1.warp.amount",
+      "amount": 0.3,
+      "bipolar": true
+    }
+  ]
+}

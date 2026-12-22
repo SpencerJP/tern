@@ -637,10 +637,17 @@ fn perform(shared: &Shared, request: Request, watched: Option<(Watch, Group)>) -
         Command::ListPresets => presets_of(shared).map(|folder| ServerMessage::Presets {
             seq,
             names: presets::list(folder),
+            tags: presets::tags(folder),
+            built_in: presets::built_in(folder),
         }),
-        Command::SavePreset { name } => presets_of(shared)
+        Command::SavePreset { name, tags } => presets_of(shared)
             .and_then(|folder| {
-                let patch = capture(target.as_ref(), &name);
+                let mut patch = capture(target.as_ref(), &name);
+                let kept = || {
+                    let text = presets::read(folder, &name).ok()?;
+                    Some(Patch::parse(&text).ok()?.0.tags())
+                };
+                patch.set_tags(&tags.or_else(kept).unwrap_or_default());
                 presets::write(folder, &name, &patch.to_json())
             })
             .map(|_| {
@@ -966,10 +973,16 @@ mod tests {
         set(&mut client, -12.0);
         let name = || "Quiet".to_owned();
         client
-            .request(Command::SavePreset { name: name() })
+            .request(Command::SavePreset {
+                name: name(),
+                tags: Some(vec!["Pad".into()]),
+            })
             .unwrap();
         match client.request(Command::ListPresets).unwrap() {
-            ServerMessage::Presets { names, .. } => assert_eq!(names, ["Init", "Quiet"]),
+            ServerMessage::Presets { names, tags, .. } => {
+                assert!(names.iter().any(|n| n == "Quiet"));
+                assert_eq!(tags["Quiet"], ["Pad"]);
+            }
             other => panic!("{other:?}"),
         }
         let init = Command::LoadPreset {

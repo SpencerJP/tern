@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "name": "808 Drop",
+  "tags": [
+    "Bass"
+  ],
+  "params": {
+    "osc1.basic.shape": "Sine",
+    "osc1.level": 100,
+    "osc1.phase": 0,
+    "osc1.warp": "Bend +",
+    "env1.attack": 0.001,
+    "env1.decay": 3.5,
+    "env1.sustain": 0,
+    "env1.release": 0.12,
+    "env1.decay_curve": 40,
+    "env2.attack": 0.0005,
+    "env2.decay": 0.09,
+    "env2.sustain": 0,
+    "env2.release": 0.05,
+    "env2.decay_curve": 40,
+    "master.mode": "Legato",
+    "master.glide": 0.09,
+    "fx.distortion.on": true,
+    "fx.distortion.drive": 65,
+    "fx.distortion.type": "Soft",
+    "fx.distortion.output": 0,
+    "fx.distortion.tone": 4000,
+    "master.gain": -20.2
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "osc1.warp.amount",
+      "amount": 0.3,
+      "bipolar": false
+    },
+    {
+      "src": "env2",
+      "dst": "osc1.pitch",
+      "amount": 0.2,
+      "bipolar": false
+    }
+  ]
+}

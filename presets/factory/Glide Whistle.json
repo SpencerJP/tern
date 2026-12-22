@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "name": "Glide Whistle",
+  "tags": [
+    "Lead"
+  ],
+  "params": {
+    "osc1.basic.shape": "Sine",
+    "osc1.level": 85,
+    "osc1.octave": 1,
+    "osc2.basic.shape": "Triangle",
+    "osc2.on": true,
+    "osc2.level": 20,
+    "osc2.fine": 7,
+    "env1.attack": 0.02,
+    "env1.decay": 0.5,
+    "env1.sustain": 90,
+    "env1.release": 0.18,
+    "lfo1.rate": 5.5,
+    "lfo1.shape": "Sine",
+    "lfo2.rate": 0.6,
+    "lfo2.shape": "Saw Up",
+    "lfo2.mode": "One Shot",
+    "master.mode": "Legato",
+    "master.glide": 0.12,
+    "fx.delay.on": true,
+    "fx.delay.mix": 20,
+    "fx.delay.division": "1/4",
+    "fx.delay.feedback": 35,
+    "fx.delay.pingpong": true,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 22,
+    "fx.reverb.decay": 2.4,
+    "fx.reverb.size": 60,
+    "master.gain": 5
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "osc1.pitch",
+      "amount": 0.0034999999999999996,
+      "bipolar": true,
+      "via": "lfo2"
+    },
+    {
+      "src": "modwheel",
+      "dst": "osc1.level",
+      "amount": 0.1,
+      "bipolar": false
+    }
+  ]
+}

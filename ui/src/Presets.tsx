@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "./Icon";
-import { deletePreset, listPresets, loadPreset, savePreset } from "./connection";
+import { deletePreset, listPresets, loadPreset, savePreset, store } from "./connection";
 
 type Props = {
   presets: readonly string[];
@@ -11,6 +11,9 @@ type Props = {
   /** The field that names the patch. */
   children: ReactNode;
 };
+
+/** The tags offered when saving. Presets may carry others. */
+const TAGS = ["Bass", "Lead", "Pad", "Keys", "Pluck", "FX", "Drum"];
 
 /** The first of "name 2", "name 3", ... that is free, or counting from another number. */
 function unused(presets: readonly string[], name: string, first = 2) {
@@ -28,6 +31,14 @@ export function Presets({ presets, patch, open, close, show, children }: Props) 
   const [deleting, setDeleting] = useState("");
   const [saved, setSaved] = useState("");
   const whole = useRef<HTMLDivElement>(null);
+  const { tags, builtIn } = useSyncExternalStore(store.subscribe, store.get);
+  /** The only tag to list, or all of them. */
+  const [only, setOnly] = useState("");
+  /** Tags chosen for saving. Until one is touched, the current preset's. */
+  const [chosen, setChosen] = useState<string[] | null>(null);
+  const mine = chosen ?? [...(tags[patch] ?? [])];
+  const offered = [...new Set([...TAGS, ...Object.values(tags).flatMap((t) => t ?? [])])];
+  const shown = presets.filter((p) => !only || tags[p]?.includes(only));
   // "Init" is built in, so a new sound is saved under another name.
   const name = patch === "Init" || !patch ? unused(presets, "Patch", 1) : patch;
   const exists = presets.some((p) => p.toLowerCase() === name.toLowerCase());
@@ -37,7 +48,8 @@ export function Presets({ presets, patch, open, close, show, children }: Props) 
     if (next) loadPreset(next);
   };
   const save = (under: string) => {
-    savePreset(under);
+    savePreset(under, mine);
+    listPresets();
     setSaved(under);
     close();
   };
@@ -90,6 +102,7 @@ export function Presets({ presets, patch, open, close, show, children }: Props) 
           listPresets();
           setReplacing("");
           setDeleting("");
+          setChosen(null);
           show();
         }}
       >
@@ -131,8 +144,31 @@ export function Presets({ presets, patch, open, close, show, children }: Props) 
               <Icon name="close" />
             </button>
           </div>
+          <div className="tags" role="group" aria-label="Tags to save with">
+            <span>Save as</span>
+            {TAGS.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={mine.includes(tag)}
+                onClick={() =>
+                  setChosen(mine.includes(tag) ? mine.filter((t) => t !== tag) : [...mine, tag])
+                }
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+          <div className="tags filtering" role="group" aria-label="Show">
+            <span>Show</span>
+            {["", ...offered].map((tag) => (
+              <button key={tag} type="button" aria-pressed={only === tag} onClick={() => setOnly(tag)}>
+                {tag || "All"}
+              </button>
+            ))}
+          </div>
           <ul>
-            {presets.map((preset) => (
+            {shown.map((preset) => (
               <li key={preset}>
                 <button
                   type="button"
@@ -143,8 +179,9 @@ export function Presets({ presets, patch, open, close, show, children }: Props) 
                   }}
                 >
                   {preset}
+                  <small>{tags[preset]?.join(", ")}</small>
                 </button>
-                {preset !== "Init" && (
+                {preset !== "Init" && !builtIn.includes(preset) && (
                   <button
                     type="button"
                     className={deleting === preset ? "quiet delete sure" : "quiet delete"}

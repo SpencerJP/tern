@@ -1521,3 +1521,32 @@ footer button {
   stroke-linecap: round;
   opacity: 0.55;
 }
+
+/* ---- Choosing presets by tag. */
+
+.browser .tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.browser .tags span {
+  min-width: 56px;
+  color: var(--quiet);
+}
+
+.browser .tags button {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+}
+
+.browser .tags button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 30%, var(--card));
+  color: var(--accent);
+}
+
+.browser li small {
+  margin-left: var(--space-2);
+  color: var(--quiet);
+}

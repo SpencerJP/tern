@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "name": "Kalimba Box",
+  "tags": [
+    "Pluck"
+  ],
+  "params": {
+    "osc1.basic.shape": "Sine",
+    "osc1.level": 80,
+    "osc1.warp": "FM",
+    "osc1.warp.amount": 10,
+    "osc2.basic.shape": "Sine",
+    "osc2.on": true,
+    "osc2.octave": 1,
+    "osc2.semi": 7,
+    "osc2.level": 0,
+    "env1.attack": 0.001,
+    "env1.decay": 0.9,
+    "env1.sustain": 0,
+    "env1.release": 0.4,
+    "env1.decay_curve": 45,
+    "env2.attack": 0.001,
+    "env2.decay": 0.06,
+    "env2.sustain": 0,
+    "env2.release": 0.03,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 24,
+    "fx.reverb.decay": 2.2,
+    "fx.reverb.size": 45,
+    "master.gain": 4
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "osc1.warp.amount",
+      "amount": 0.35,
+      "bipolar": false
+    }
+  ]
+}

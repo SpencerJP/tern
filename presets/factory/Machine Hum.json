@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "name": "Machine Hum",
+  "tags": [
+    "FX"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "FM",
+    "osc1.wt.position": 40,
+    "osc1.octave": -1,
+    "osc1.level": 60,
+    "osc1.unison": 3,
+    "osc1.detune": 8,
+    "noise.on": true,
+    "noise.type": "Crackle",
+    "noise.level": 30,
+    "filter1.on": true,
+    "filter1.type": "Phaser",
+    "filter1.cutoff": 500,
+    "filter1.resonance": 60,
+    "env1.attack": 1,
+    "env1.decay": 1,
+    "env1.sustain": 100,
+    "env1.release": 1.5,
+    "lfo1.rate": 0.23,
+    "lfo1.shape": "Triangle",
+    "lfo1.mode": "Free",
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 30,
+    "fx.reverb.decay": 4,
+    "fx.reverb.size": 60,
+    "master.gain": 5.9
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "filter1.cutoff",
+      "amount": 0.3,
+      "bipolar": true
+    },
+    {
+      "src": "lfo1",
+      "dst": "osc1.wt.position",
+      "amount": 0.3,
+      "bipolar": true
+    }
+  ]
+}

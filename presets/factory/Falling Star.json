@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "name": "Falling Star",
+  "tags": [
+    "FX"
+  ],
+  "params": {
+    "osc1.basic.shape": "Sine",
+    "osc1.level": 70,
+    "osc1.warp": "FM",
+    "osc1.warp.amount": 30,
+    "osc2.basic.shape": "Sine",
+    "osc2.on": true,
+    "osc2.octave": 1,
+    "osc2.semi": 5,
+    "osc2.level": 0,
+    "env1.attack": 0.01,
+    "env1.decay": 2.5,
+    "env1.sustain": 0,
+    "env1.release": 1.5,
+    "env2.attack": 0.001,
+    "env2.decay": 2.2,
+    "env2.sustain": 0,
+    "env2.release": 1,
+    "fx.delay.on": true,
+    "fx.delay.mix": 35,
+    "fx.delay.division": "1/16",
+    "fx.delay.feedback": 65,
+    "fx.delay.pingpong": true,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 40,
+    "fx.reverb.decay": 5,
+    "fx.reverb.size": 60,
+    "master.gain": 1.8
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "osc1.pitch",
+      "amount": 0.45,
+      "bipolar": false
+    }
+  ]
+}

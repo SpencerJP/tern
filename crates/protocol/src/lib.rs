@@ -1,5 +1,7 @@
 //! Messages shared by the UI, the CLI and the plugin. Plain data only.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -109,7 +111,12 @@ pub enum Command {
     LoadPreset { name: String },
     /// Saves the sound as a preset and takes its name, replacing any preset of that name.
     #[serde(rename = "preset.save")]
-    SavePreset { name: String },
+    SavePreset {
+        name: String,
+        /// Left out, the preset keeps the tags it has.
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+    },
     #[serde(rename = "preset.delete")]
     DeletePreset { name: String },
     /// Asks what an oscillator's wavetable looks like.
@@ -150,7 +157,14 @@ pub enum ServerMessage {
     History { undo: bool, redo: bool },
     /// `Init` first, then the saved presets.
     #[serde(rename = "presets")]
-    Presets { seq: u32, names: Vec<String> },
+    Presets {
+        seq: u32,
+        names: Vec<String>,
+        /// By preset name, for those with any.
+        tags: BTreeMap<String, Vec<String>>,
+        /// The names that cannot be deleted.
+        built_in: Vec<String>,
+    },
     /// Frames from first to last, each one cycle of samples from -1 to 1.
     #[serde(rename = "table")]
     Table {

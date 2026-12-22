@@ -4,6 +4,7 @@ mod client;
 mod describe;
 mod discovery;
 mod extras;
+mod factory;
 mod history;
 pub mod presets;
 mod server;

@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "name": "Warm Room",
+  "tags": [
+    "Pad"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.unison": 4,
+    "osc1.detune": 14,
+    "osc1.random": 100,
+    "osc1.level": 65,
+    "osc2.basic.shape": "Triangle",
+    "osc2.on": true,
+    "osc2.octave": -1,
+    "osc2.level": 45,
+    "filter1.on": true,
+    "filter1.type": "Low 24",
+    "filter1.cutoff": 900,
+    "filter1.resonance": 12,
+    "env1.attack": 0.35,
+    "env1.decay": 1.2,
+    "env1.sustain": 85,
+    "env1.release": 0.9,
+    "env2.attack": 0.8,
+    "env2.decay": 2,
+    "env2.sustain": 50,
+    "env2.release": 1,
+    "fx.chorus.on": true,
+    "fx.chorus.mix": 30,
+    "fx.chorus.rate": 0.6,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 25,
+    "fx.reverb.decay": 2.8,
+    "fx.reverb.size": 60,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.18,
+      "bipolar": false
+    },
+    {
+      "src": "velocity",
+      "dst": "filter1.cutoff",
+      "amount": 0.12,
+      "bipolar": false
+    }
+  ]
+}

@@ -42,7 +42,8 @@ tern ls                       list them
 tern get <id>...              read parameters
 tern set <id>=<value>...      change parameters, in real units (dB, %, s, ...)
 tern name [<new name>]        show or change the patch name
-tern preset ls|load|save|rm <name>    presets, in ~/.tern/presets
+tern preset ls [<tag>]        built-in presets and those in ~/.tern/presets
+tern preset load|save|rm <name>    (save takes --tag <word>, repeatable)
 tern undo | redo              reverse edits made through the UI or this command
 tern wavetable <osc> <file.wav|none>    import a wavetable, such as osc1 my.wav
 tern mod ls                   the modulation routes
@@ -100,6 +101,7 @@ struct Options {
     port: Option<String>,
     session: Option<String>,
     until_stdin_closes: bool,
+    tags: Vec<String>,
 }
 
 fn number<T: std::str::FromStr>(
@@ -137,6 +139,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             "--lfo" => options.lfos.push(value()?),
             "--fx-order" => options.fx_order = Some(value()?),
             "--via" => options.via = Some(value()?),
+            "--tag" => options.tags.push(value()?),
             "--bipolar" => options.bipolar = true,
             "--seed" => options.seed = Some(value()?),
             "--rate" => options.rate = Some(value()?),
@@ -172,7 +175,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         ),
         "name" => name(connect(wanted)?, operands),
         "undo" | "redo" if operands.is_empty() => step(connect(wanted)?, command == "redo"),
-        "preset" if !operands.is_empty() => preset(connect(wanted)?, operands),
+        "preset" if !operands.is_empty() => preset(connect(wanted)?, operands, options.tags),
         "fx" => modulate::effects(operands, wanted),
         "wavetable" if operands.len() == 2 => wavetable(&operands[0], &operands[1], wanted),
         "mod" if !operands.is_empty() => {
@@ -353,20 +356,35 @@ fn step(mut client: Client, redo: bool) -> Result<(), Failure> {
 }
 
 /// `preset ls`, `preset load <name>` and `preset save <name>`.
-fn preset(mut client: Client, words: &[String]) -> Result<(), Failure> {
+fn preset(mut client: Client, words: &[String], tags: Vec<String>) -> Result<(), Failure> {
     let usage =
         || Failure::Usage("use `preset ls`, `preset load`, `preset save` or `preset rm`".into());
     let (verb, rest) = words.split_first().ok_or_else(usage)?;
     let name = rest.join(" ");
     let command = match verb.as_str() {
-        "ls" if rest.is_empty() => Command::ListPresets,
-        "load" if !rest.is_empty() => Command::LoadPreset { name },
-        "save" if !rest.is_empty() => Command::SavePreset { name },
-        "rm" if !rest.is_empty() => Command::DeletePreset { name },
+        "ls" if rest.len() <= 1 => Command::ListPresets,
+        "load" if !rest.is_empty() => Command::LoadPreset { name: name.clone() },
+        "save" if !rest.is_empty() => Command::SavePreset {
+            name: name.clone(),
+            tags: (!tags.is_empty()).then_some(tags),
+        },
+        "rm" if !rest.is_empty() => Command::DeletePreset { name: name.clone() },
         _ => return Err(usage()),
     };
     match client.request(command)? {
-        ServerMessage::Presets { names, .. } => println!("{}", names.join("\n")),
+        ServerMessage::Presets { names, tags, .. } => {
+            for listed in names {
+                let its = tags.get(&listed).map(Vec::as_slice).unwrap_or_default();
+                if !name.is_empty() && !its.iter().any(|t| t.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
+                if its.is_empty() {
+                    println!("{listed}");
+                } else {
+                    println!("{listed}  [{}]", its.join(", "));
+                }
+            }
+        }
         ServerMessage::Ok { note, .. } => println!("{}", note.as_deref().unwrap_or("ok")),
         _ => {}
     }

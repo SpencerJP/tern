@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "name": "Rubber Band",
+  "tags": [
+    "Bass"
+  ],
+  "params": {
+    "osc1.basic.shape": "Square",
+    "osc1.level": 70,
+    "sub.on": true,
+    "sub.level": 55,
+    "filter1.on": true,
+    "filter1.type": "Ladder",
+    "filter1.cutoff": 180,
+    "filter1.resonance": 45,
+    "filter1.drive": 20,
+    "env1.attack": 0.002,
+    "env1.decay": 0.6,
+    "env1.sustain": 70,
+    "env1.release": 0.08,
+    "env2.attack": 0.001,
+    "env2.decay": 0.22,
+    "env2.sustain": 0,
+    "env2.release": 0.1,
+    "master.mode": "Legato",
+    "master.glide": 0.05,
+    "sub.octave": 0,
+    "master.gain": -1.4
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.45,
+      "bipolar": false
+    },
+    {
+      "src": "velocity",
+      "dst": "filter1.cutoff",
+      "amount": 0.15,
+      "bipolar": false
+    }
+  ]
+}

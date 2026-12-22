@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "Toy Organ",
+  "tags": [
+    "Keys"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Organ",
+    "osc1.wt.position": 30,
+    "osc1.level": 75,
+    "env1.attack": 0.004,
+    "env1.decay": 0.2,
+    "env1.sustain": 100,
+    "env1.release": 0.06,
+    "lfo1.rate": 6,
+    "lfo1.shape": "Sine",
+    "lfo1.mode": "Free",
+    "fx.chorus.on": true,
+    "fx.chorus.mix": 35,
+    "fx.chorus.rate": 2.5,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "osc1.pitch",
+      "amount": 0.0015,
+      "bipolar": true
+    }
+  ]
+}

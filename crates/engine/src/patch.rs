@@ -39,6 +39,8 @@ const LFOS: &str = "lfos";
 /// The key of the effects' order in a patch: their names, first to last.
 const FX_ORDER: &str = "fx_order";
 
+const TAGS: &str = "tags";
+
 #[derive(Serialize, Deserialize)]
 struct Drawn {
     points: Vec<Point>,
@@ -244,6 +246,22 @@ impl Patch {
             Ok(value) if !lfos.is_empty() => self.rest.insert(LFOS.to_owned(), value),
             _ => self.rest.remove(LFOS),
         };
+    }
+
+    /// Words a preset is found by, such as "Bass".
+    pub fn tags(&self) -> Vec<String> {
+        let list = self.rest.get(TAGS).and_then(Value::as_array);
+        let words = list.into_iter().flatten().filter_map(Value::as_str);
+        words.map(str::to_owned).collect()
+    }
+
+    pub fn set_tags(&mut self, tags: &[String]) {
+        if tags.is_empty() {
+            self.rest.remove(TAGS);
+        } else {
+            self.rest
+                .insert(TAGS.to_owned(), Value::from(tags.to_vec()));
+        }
     }
 
     pub fn to_json(&self) -> String {

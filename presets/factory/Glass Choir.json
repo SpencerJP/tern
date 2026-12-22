@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "name": "Glass Choir",
+  "tags": [
+    "Pad"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Vowels",
+    "osc1.wt.position": 35,
+    "osc1.unison": 6,
+    "osc1.detune": 12,
+    "osc1.random": 100,
+    "osc1.level": 70,
+    "osc2.type": "Wavetable",
+    "osc2.wt.table": "Vowels",
+    "osc2.wt.position": 75,
+    "osc2.unison": 4,
+    "osc2.detune": 14,
+    "osc2.random": 100,
+    "osc2.on": true,
+    "osc2.octave": 1,
+    "osc2.level": 30,
+    "env1.attack": 0.6,
+    "env1.decay": 1.5,
+    "env1.sustain": 85,
+    "env1.release": 1.8,
+    "lfo1.rate": 0.12,
+    "lfo1.shape": "Sine",
+    "lfo1.mode": "Free",
+    "fx.chorus.on": true,
+    "fx.chorus.mix": 45,
+    "fx.chorus.rate": 0.6,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 40,
+    "fx.reverb.decay": 6,
+    "fx.reverb.size": 85,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "osc1.wt.position",
+      "amount": 0.18,
+      "bipolar": true
+    },
+    {
+      "src": "lfo1",
+      "dst": "osc2.wt.position",
+      "amount": -0.14,
+      "bipolar": true
+    }
+  ]
+}

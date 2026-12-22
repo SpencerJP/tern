@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "name": "Stack Anthem",
+  "tags": [
+    "Lead"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.unison": 9,
+    "osc1.detune": 28,
+    "osc1.random": 100,
+    "osc1.level": 70,
+    "osc2.basic.shape": "Saw",
+    "osc2.unison": 7,
+    "osc2.detune": 24,
+    "osc2.random": 100,
+    "osc2.on": true,
+    "osc2.octave": 1,
+    "osc2.level": 40,
+    "sub.on": true,
+    "sub.level": 35,
+    "sub.route": "Direct",
+    "filter1.on": true,
+    "filter1.type": "Low 12",
+    "filter1.cutoff": 8000,
+    "filter1.resonance": 10,
+    "env1.attack": 0.005,
+    "env1.decay": 1,
+    "env1.sustain": 85,
+    "env1.release": 0.35,
+    "fx.hyper.on": true,
+    "fx.hyper.mix": 25,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 22,
+    "fx.reverb.decay": 2.5,
+    "fx.reverb.size": 60,
+    "fx.compressor.on": true,
+    "fx.compressor.threshold": -16,
+    "fx.compressor.ratio": 3,
+    "fx.compressor.makeup": 2,
+    "master.gain": 1.4
+  }
+}

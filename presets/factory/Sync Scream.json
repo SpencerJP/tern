@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "name": "Sync Scream",
+  "tags": [
+    "Lead"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.level": 80,
+    "osc1.warp": "Sync",
+    "osc1.warp.amount": 25,
+    "filter1.on": true,
+    "filter1.type": "Low 12",
+    "filter1.cutoff": 9000,
+    "filter1.resonance": 20,
+    "env1.attack": 0.003,
+    "env1.decay": 0.6,
+    "env1.sustain": 85,
+    "env1.release": 0.12,
+    "env2.attack": 0.001,
+    "env2.decay": 0.7,
+    "env2.sustain": 20,
+    "env2.release": 0.2,
+    "master.mode": "Legato",
+    "master.glide": 0.06,
+    "fx.distortion.on": true,
+    "fx.distortion.drive": 35,
+    "fx.distortion.type": "Soft",
+    "fx.distortion.output": -9,
+    "fx.delay.on": true,
+    "fx.delay.mix": 15,
+    "fx.delay.division": "1/8",
+    "fx.delay.feedback": 35,
+    "fx.delay.pingpong": true,
+    "master.gain": 2
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "osc1.warp.amount",
+      "amount": 0.45,
+      "bipolar": false
+    },
+    {
+      "src": "modwheel",
+      "dst": "osc1.warp.amount",
+      "amount": 0.3,
+      "bipolar": false
+    }
+  ]
+}

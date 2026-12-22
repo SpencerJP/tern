@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "name": "Bright Edge",
+  "tags": [
+    "Lead"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.unison": 5,
+    "osc1.detune": 18,
+    "osc1.random": 100,
+    "osc1.level": 75,
+    "osc2.basic.shape": "Square",
+    "osc2.on": true,
+    "osc2.octave": 1,
+    "osc2.level": 25,
+    "filter1.on": true,
+    "filter1.type": "Low 12",
+    "filter1.cutoff": 6500,
+    "filter1.resonance": 15,
+    "env1.attack": 0.004,
+    "env1.decay": 0.8,
+    "env1.sustain": 80,
+    "env1.release": 0.2,
+    "fx.delay.on": true,
+    "fx.delay.mix": 18,
+    "fx.delay.division": "1/8 D",
+    "fx.delay.feedback": 35,
+    "fx.delay.pingpong": true,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 14,
+    "fx.reverb.decay": 1.6,
+    "fx.reverb.size": 60,
+    "master.gain": 5.5
+  }
+}

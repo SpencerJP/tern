@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "name": "Cathedral Pipes",
+  "tags": [
+    "Pad"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Organ",
+    "osc1.wt.position": 45,
+    "osc1.level": 70,
+    "osc1.unison": 3,
+    "osc1.detune": 6,
+    "osc2.type": "Wavetable",
+    "osc2.wt.table": "Organ",
+    "osc2.wt.position": 80,
+    "osc2.on": true,
+    "osc2.octave": 1,
+    "osc2.level": 35,
+    "osc3.type": "Wavetable",
+    "osc3.wt.table": "Organ",
+    "osc3.wt.position": 10,
+    "osc3.on": true,
+    "osc3.octave": -1,
+    "osc3.level": 50,
+    "env1.attack": 0.08,
+    "env1.decay": 1,
+    "env1.sustain": 100,
+    "env1.release": 0.6,
+    "fx.chorus.on": true,
+    "fx.chorus.mix": 20,
+    "fx.chorus.rate": 0.4,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 42,
+    "fx.reverb.decay": 8,
+    "fx.reverb.size": 95,
+    "master.gain": 6
+  }
+}

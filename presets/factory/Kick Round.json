@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "name": "Kick Round",
+  "tags": [
+    "Drum"
+  ],
+  "params": {
+    "osc1.basic.shape": "Sine",
+    "osc1.level": 100,
+    "osc1.phase": 25,
+    "env1.attack": 0.0005,
+    "env1.decay": 0.45,
+    "env1.sustain": 0,
+    "env1.release": 0.45,
+    "env1.decay_curve": 35,
+    "env2.attack": 0.0005,
+    "env2.decay": 0.055,
+    "env2.sustain": 0,
+    "env2.release": 0.05,
+    "env2.decay_curve": 40,
+    "master.mode": "Mono",
+    "master.gain": -1.6,
+    "fx.distortion.on": true,
+    "fx.distortion.drive": 30,
+    "fx.distortion.type": "Soft",
+    "fx.distortion.output": -4
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "osc1.pitch",
+      "amount": 0.38,
+      "bipolar": false
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "name": "Tine Piano",
+  "tags": [
+    "Keys"
+  ],
+  "params": {
+    "osc1.basic.shape": "Sine",
+    "osc1.level": 80,
+    "osc1.warp": "FM",
+    "osc1.warp.amount": 22,
+    "osc2.basic.shape": "Sine",
+    "osc2.on": true,
+    "osc2.octave": 2,
+    "osc2.level": 0,
+    "env1.attack": 0.002,
+    "env1.decay": 1.8,
+    "env1.sustain": 0,
+    "env1.release": 0.25,
+    "env1.decay_curve": 30,
+    "env2.attack": 0.001,
+    "env2.decay": 0.35,
+    "env2.sustain": 0,
+    "env2.release": 0.1,
+    "fx.chorus.on": true,
+    "fx.chorus.mix": 30,
+    "fx.chorus.rate": 0.8,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 15,
+    "fx.reverb.decay": 1.5,
+    "fx.reverb.size": 60,
+    "master.gain": 5.8
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "osc1.warp.amount",
+      "amount": 0.25,
+      "bipolar": false
+    },
+    {
+      "src": "velocity",
+      "dst": "osc1.warp.amount",
+      "amount": 0.15,
+      "bipolar": false
+    }
+  ]
+}

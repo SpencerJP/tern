@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "name": "Saw Pick",
+  "tags": [
+    "Pluck"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.unison": 3,
+    "osc1.detune": 14,
+    "osc1.random": 100,
+    "osc1.level": 75,
+    "filter1.on": true,
+    "filter1.type": "Low 24",
+    "filter1.cutoff": 250,
+    "filter1.resonance": 30,
+    "env1.attack": 0.001,
+    "env1.decay": 0.45,
+    "env1.sustain": 0,
+    "env1.release": 0.18,
+    "env2.attack": 0.001,
+    "env2.decay": 0.2,
+    "env2.sustain": 0,
+    "env2.release": 0.1,
+    "env2.decay_curve": 30,
+    "fx.delay.on": true,
+    "fx.delay.mix": 20,
+    "fx.delay.division": "1/8",
+    "fx.delay.feedback": 35,
+    "fx.delay.pingpong": true,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 16,
+    "fx.reverb.decay": 1.4,
+    "fx.reverb.size": 60,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.55,
+      "bipolar": false
+    },
+    {
+      "src": "velocity",
+      "dst": "filter1.cutoff",
+      "amount": 0.12,
+      "bipolar": false
+    }
+  ]
+}

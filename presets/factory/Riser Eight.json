@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "name": "Riser Eight",
+  "tags": [
+    "FX"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.unison": 7,
+    "osc1.detune": 30,
+    "osc1.random": 100,
+    "osc1.level": 60,
+    "noise.on": true,
+    "noise.type": "White",
+    "noise.level": 35,
+    "filter1.on": true,
+    "filter1.type": "High 24",
+    "filter1.cutoff": 60,
+    "filter1.resonance": 35,
+    "env1.attack": 3,
+    "env1.decay": 1,
+    "env1.sustain": 100,
+    "env1.release": 0.8,
+    "lfo1.sync": true,
+    "lfo1.division": "4 bars",
+    "lfo1.shape": "Saw Up",
+    "lfo1.mode": "One Shot",
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 35,
+    "fx.reverb.decay": 4,
+    "fx.reverb.size": 60,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "filter1.cutoff",
+      "amount": 0.7,
+      "bipolar": false
+    },
+    {
+      "src": "lfo1",
+      "dst": "osc1.pitch",
+      "amount": 0.25,
+      "bipolar": false
+    }
+  ]
+}

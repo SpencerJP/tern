@@ -34,9 +34,17 @@ via: string | null, };
 
 export type LfoInfo = { lfo: string, points: Array<[number, number, number]>, };
 
-export type Command = { "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, } | { "type": "fx.order", order: Array<string>, } | { "type": "undo" } | { "type": "redo" } | { "type": "preset.list" } | { "type": "preset.load", name: string, } | { "type": "preset.save", name: string, } | { "type": "preset.delete", name: string, } | { "type": "wavetable.view", osc: string, } | { "type": "filter.view", filter: string, };
+export type Command = { "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, } | { "type": "fx.order", order: Array<string>, } | { "type": "undo" } | { "type": "redo" } | { "type": "preset.list" } | { "type": "preset.load", name: string, } | { "type": "preset.save", name: string, 
+/**
+ * Left out, the preset keeps the tags it has.
+ */
+tags: Array<string> | null, } | { "type": "preset.delete", name: string, } | { "type": "wavetable.view", osc: string, } | { "type": "filter.view", filter: string, };
 
-export type Request = { seq: number, } & ({ "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, } | { "type": "fx.order", order: Array<string>, } | { "type": "undo" } | { "type": "redo" } | { "type": "preset.list" } | { "type": "preset.load", name: string, } | { "type": "preset.save", name: string, } | { "type": "preset.delete", name: string, } | { "type": "wavetable.view", osc: string, } | { "type": "filter.view", filter: string, });
+export type Request = { seq: number, } & ({ "type": "describe" } | { "type": "get", id: string, } | { "type": "set", id: string, value: number, } | { "type": "gesture.begin", id: string, } | { "type": "gesture.end", id: string, } | { "type": "patch.rename", name: string, } | { "type": "note.on", note: number, velocity: number, } | { "type": "note.off", note: number, } | { "type": "wavetable.load", osc: string, name: string, data: string | null, } | { "type": "mod.set", routes: Array<RouteInfo>, } | { "type": "lfo.set", lfo: string, points: Array<[number, number, number]> | null, } | { "type": "fx.order", order: Array<string>, } | { "type": "undo" } | { "type": "redo" } | { "type": "preset.list" } | { "type": "preset.load", name: string, } | { "type": "preset.save", name: string, 
+/**
+ * Left out, the preset keeps the tags it has.
+ */
+tags: Array<string> | null, } | { "type": "preset.delete", name: string, } | { "type": "wavetable.view", osc: string, } | { "type": "filter.view", filter: string, });
 
 export type ServerMessage = { "type": "described", seq: number, instance: InstanceInfo, params: Array<ParamInfo>, patch: string, routes: Array<RouteInfo>, lfos: Array<LfoInfo>, 
 /**
@@ -46,4 +54,12 @@ fx_order: Array<string>,
 /**
  * Every modulation source's name.
  */
-sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, fx_order: Array<string>, } | { "type": "history", undo: boolean, redo: boolean, } | { "type": "presets", seq: number, names: Array<string>, } | { "type": "table", seq: number, osc: string, frames: Array<Array<number>>, } | { "type": "response", seq: number, filter: string, db: Array<number>, } | { "type": "live", values: Array<LiveValue>, } | { "type": "value", seq: number, id: string, value: number, } | { "type": "ok", seq: number, note: string | null, } | { "type": "error", seq: number, message: string, } | { "type": "changed", id: string, value: number, } | { "type": "patch", name: string, };
+sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, fx_order: Array<string>, } | { "type": "history", undo: boolean, redo: boolean, } | { "type": "presets", seq: number, names: Array<string>, 
+/**
+ * By preset name, for those with any.
+ */
+tags: { [key in string]: Array<string> }, 
+/**
+ * The names that cannot be deleted.
+ */
+built_in: Array<string>, } | { "type": "table", seq: number, osc: string, frames: Array<Array<number>>, } | { "type": "response", seq: number, filter: string, db: Array<number>, } | { "type": "live", values: Array<LiveValue>, } | { "type": "value", seq: number, id: string, value: number, } | { "type": "ok", seq: number, note: string | null, } | { "type": "error", seq: number, message: string, } | { "type": "changed", id: string, value: number, } | { "type": "patch", name: string, };

@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "name": "Felt Keys",
+  "tags": [
+    "Keys"
+  ],
+  "params": {
+    "osc1.basic.shape": "Triangle",
+    "osc1.level": 80,
+    "osc2.basic.shape": "Saw",
+    "osc2.on": true,
+    "osc2.level": 20,
+    "osc2.fine": 4,
+    "noise.on": true,
+    "noise.type": "Brown",
+    "noise.level": 10,
+    "noise.oneshot": false,
+    "filter1.on": true,
+    "filter1.type": "Low 12",
+    "filter1.cutoff": 1600,
+    "filter1.resonance": 8,
+    "env1.attack": 0.006,
+    "env1.decay": 2.5,
+    "env1.sustain": 0,
+    "env1.release": 0.3,
+    "env1.decay_curve": 30,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 20,
+    "fx.reverb.decay": 1.8,
+    "fx.reverb.size": 60,
+    "master.gain": 4.2
+  },
+  "mod": [
+    {
+      "src": "velocity",
+      "dst": "filter1.cutoff",
+      "amount": 0.22,
+      "bipolar": false
+    },
+    {
+      "src": "note",
+      "dst": "filter1.cutoff",
+      "amount": 0.2,
+      "bipolar": false
+    }
+  ]
+}

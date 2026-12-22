@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "name": "Wobble Gate",
+  "tags": [
+    "Bass"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Harmonic Sweep",
+    "osc1.wt.position": 55,
+    "osc1.level": 80,
+    "osc1.unison": 3,
+    "osc1.detune": 12,
+    "sub.on": true,
+    "sub.level": 60,
+    "sub.route": "Direct",
+    "filter1.on": true,
+    "filter1.type": "Low 24",
+    "filter1.cutoff": 200,
+    "filter1.resonance": 55,
+    "filter1.drive": 35,
+    "env1.attack": 0.003,
+    "env1.decay": 1,
+    "env1.sustain": 100,
+    "env1.release": 0.08,
+    "lfo1.sync": true,
+    "lfo1.division": "1/8",
+    "lfo1.shape": "Sine",
+    "lfo1.mode": "Retrigger",
+    "master.mode": "Legato",
+    "master.glide": 0.03,
+    "master.gain": -0.6,
+    "sub.octave": 0
+  },
+  "mod": [
+    {
+      "src": "lfo1",
+      "dst": "filter1.cutoff",
+      "amount": 0.55,
+      "bipolar": false
+    },
+    {
+      "src": "lfo1",
+      "dst": "osc1.wt.position",
+      "amount": 0.25,
+      "bipolar": false
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "name": "Hat Tick",
+  "tags": [
+    "Drum"
+  ],
+  "params": {
+    "osc1.on": false,
+    "noise.on": true,
+    "noise.type": "White",
+    "noise.level": 80,
+    "filter1.on": true,
+    "filter1.type": "High 24",
+    "filter1.cutoff": 8000,
+    "filter1.resonance": 25,
+    "env1.attack": 0.0005,
+    "env1.decay": 0.06,
+    "env1.sustain": 0,
+    "env1.release": 0.05,
+    "env1.decay_curve": 30,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "velocity",
+      "dst": "filter1.cutoff",
+      "amount": 0.08,
+      "bipolar": false
+    }
+  ]
+}

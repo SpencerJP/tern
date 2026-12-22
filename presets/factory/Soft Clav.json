@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "name": "Soft Clav",
+  "tags": [
+    "Keys"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Pulse Width",
+    "osc1.wt.position": 82,
+    "osc1.level": 80,
+    "filter1.on": true,
+    "filter1.type": "Band 12",
+    "filter1.cutoff": 1500,
+    "filter1.resonance": 30,
+    "env1.attack": 0.001,
+    "env1.decay": 0.7,
+    "env1.sustain": 10,
+    "env1.release": 0.08,
+    "env2.attack": 0.001,
+    "env2.decay": 0.12,
+    "env2.sustain": 0,
+    "env2.release": 0.05,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.3,
+      "bipolar": false
+    },
+    {
+      "src": "velocity",
+      "dst": "filter1.cutoff",
+      "amount": 0.2,
+      "bipolar": false
+    }
+  ]
+}

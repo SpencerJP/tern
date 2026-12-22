@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "name": "Dust Halo",
+  "tags": [
+    "Pad"
+  ],
+  "params": {
+    "osc1.type": "Wavetable",
+    "osc1.wt.table": "Harmonic Sweep",
+    "osc1.wt.position": 20,
+    "osc1.unison": 5,
+    "osc1.detune": 14,
+    "osc1.random": 100,
+    "osc1.level": 65,
+    "noise.on": true,
+    "noise.type": "Pink",
+    "noise.level": 8,
+    "filter1.on": true,
+    "filter1.type": "Low 12",
+    "filter1.cutoff": 2200,
+    "filter1.resonance": 20,
+    "env1.attack": 1.4,
+    "env1.decay": 3,
+    "env1.sustain": 70,
+    "env1.release": 3,
+    "env2.attack": 4,
+    "env2.decay": 6,
+    "env2.sustain": 40,
+    "env2.release": 2,
+    "fx.phaser.on": true,
+    "fx.phaser.mix": 30,
+    "fx.phaser.rate": 0.12,
+    "fx.delay.on": true,
+    "fx.delay.mix": 18,
+    "fx.delay.division": "1/4 D",
+    "fx.delay.feedback": 45,
+    "fx.delay.pingpong": true,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 38,
+    "fx.reverb.decay": 7,
+    "fx.reverb.size": 90,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "osc1.wt.position",
+      "amount": 0.45,
+      "bipolar": false
+    },
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.2,
+      "bipolar": false
+    }
+  ]
+}

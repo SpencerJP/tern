@@ -36,6 +36,10 @@ export type Snapshot = {
   lfos: ReadonlyMap<string, Point[]>;
   history: { undo: boolean; redo: boolean };
   presets: readonly string[];
+  /** By preset name. */
+  tags: Readonly<Record<string, readonly string[] | undefined>>;
+  /** Presets that cannot be deleted. */
+  builtIn: readonly string[];
   /** Pictures of each oscillator's wavetable. */
   tables: ReadonlyMap<string, number[][]>;
   /** Each filter's gain in dB from low to high frequencies. */
@@ -55,6 +59,8 @@ let snapshot: Snapshot = {
   lfos: new Map(),
   history: { undo: false, redo: false },
   presets: [],
+  tags: {},
+  builtIn: [],
   tables: new Map(),
   responses: new Map(),
   revision: 0,
@@ -143,7 +149,8 @@ function connect() {
     } else if (message.type === "history") {
       update({ history: { undo: message.undo, redo: message.redo } });
     } else if (message.type === "presets") {
-      update({ presets: message.names });
+      const { names: presets, tags, built_in: builtIn } = message;
+      update({ presets, tags: tags as Snapshot["tags"], builtIn });
     } else if (message.type === "table") {
       update({ tables: new Map(snapshot.tables).set(message.osc, message.frames) });
     } else if (message.type === "response") {
@@ -224,8 +231,8 @@ export function loadPreset(name: string) {
   send({ type: "preset.load", name });
 }
 
-export function savePreset(name: string) {
-  send({ type: "preset.save", name });
+export function savePreset(name: string, tags: string[]) {
+  send({ type: "preset.save", name, tags });
   send({ type: "preset.list" });
 }
 

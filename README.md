@@ -90,6 +90,8 @@ alone, so save it yourself. There is no pitch bend yet.
   title. The switch turns it on.
 - **Filters:** each filter draws what it lets through, low notes on the left. It follows the knobs,
   not modulation.
+- **Presets:** 32 come built in, with tags such as Bass or Pad. The list can show one tag at a
+  time. Yours are saved in `~/.tern/presets`.
 - **Envelopes:** drag the large dots for times and sustain, the small ones to bend a stage.
 - **LFOs:** drag points and curves. Double-click adds or removes a point. Drawing on a built-in
   shape makes your own copy and sets Shape to Custom.

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "Sub Floor",
+  "tags": [
+    "Bass"
+  ],
+  "params": {
+    "osc1.on": false,
+    "sub.on": true,
+    "sub.level": 100,
+    "sub.octave": 0,
+    "env1.attack": 0.004,
+    "env1.decay": 1,
+    "env1.sustain": 100,
+    "env1.release": 0.08,
+    "master.mode": "Legato",
+    "master.glide": 0.04,
+    "master.gain": -4.6
+  }
+}
