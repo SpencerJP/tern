@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Icon } from "./Icon";
 import { deletePreset, listPresets, loadPreset, savePreset } from "./connection";
 
-type Props = { presets: readonly string[]; patch: string; open: boolean; close: () => void; show: () => void };
+type Props = {
+  presets: readonly string[];
+  patch: string;
+  open: boolean;
+  close: () => void;
+  show: () => void;
+  /** The field that names the patch. */
+  children: ReactNode;
+};
 
 /** The first of "name 2", "name 3", ... that is free, or counting from another number. */
 function unused(presets: readonly string[], name: string, first = 2) {
@@ -13,7 +22,7 @@ function unused(presets: readonly string[], name: string, first = 2) {
 }
 
 /** Saving, choosing and deleting presets, all by mouse. */
-export function Presets({ presets, patch, open, close, show }: Props) {
+export function Presets({ presets, patch, open, close, show, children }: Props) {
   /** The preset a second click would overwrite or delete. */
   const [replacing, setReplacing] = useState("");
   const [deleting, setDeleting] = useState("");
@@ -51,14 +60,30 @@ export function Presets({ presets, patch, open, close, show }: Props) {
 
   return (
     <div className="presets" ref={whole}>
-      <button type="button" aria-label="previous preset" onClick={() => step(-1)}>
-        ‹
+      <button
+        type="button"
+        className="quiet"
+        aria-label="previous preset"
+        title="Previous preset"
+        onClick={() => step(-1)}
+      >
+        <Icon name="back" />
       </button>
-      <button type="button" aria-label="next preset" onClick={() => step(1)}>
-        ›
+      {children}
+      <button
+        type="button"
+        className="quiet"
+        aria-label="next preset"
+        title="Next preset"
+        onClick={() => step(1)}
+      >
+        <Icon name="next" />
       </button>
       <button
         type="button"
+        className="quiet"
+        aria-label="Presets"
+        title="All presets and saving"
         aria-expanded={open}
         onClick={() => {
           if (open) return close();
@@ -68,30 +93,44 @@ export function Presets({ presets, patch, open, close, show }: Props) {
           show();
         }}
       >
-        Presets
+        <Icon name="list" />
       </button>
-      {saved && <span role="status">Saved “{saved}”</span>}
+      {saved && <span className="toast" role="status">Saved “{saved}”</span>}
       {open && (
         <div className="browser" role="dialog" aria-label="Presets">
-          <p>
+          <div className="saving">
             {replacing === name ? (
-              <button type="button" onClick={() => save(name)}>
+              <button type="button" className="solid" onClick={() => save(name)}>
                 Replace “{name}”?
               </button>
             ) : (
-              <button type="button" onClick={() => (exists ? setReplacing(name) : save(name))}>
+              <button
+                type="button"
+                className="solid"
+                onClick={() => (exists ? setReplacing(name) : save(name))}
+              >
                 Save “{name}”
               </button>
             )}
             {exists && (
-              <button type="button" onClick={() => save(unused(presets, name))}>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => save(unused(presets, name))}
+              >
                 Save as “{unused(presets, name)}”
               </button>
             )}
-            <button type="button" className="shut" onClick={close}>
-              Close
+            <button
+              type="button"
+              className="quiet shut"
+              aria-label="Close"
+              title="Close"
+              onClick={close}
+            >
+              <Icon name="close" />
             </button>
-          </p>
+          </div>
           <ul>
             {presets.map((preset) => (
               <li key={preset}>
@@ -108,15 +147,16 @@ export function Presets({ presets, patch, open, close, show }: Props) {
                 {preset !== "Init" && (
                   <button
                     type="button"
-                    className="delete"
+                    className={deleting === preset ? "quiet delete sure" : "quiet delete"}
                     aria-label={`delete ${preset}`}
+                    title="Delete"
                     onClick={() => {
                       if (deleting !== preset) return setDeleting(preset);
                       deletePreset(preset);
                       setDeleting("");
                     }}
                   >
-                    {deleting === preset ? "Delete?" : "×"}
+                    {deleting === preset ? "Delete?" : <Icon name="remove" />}
                   </button>
                 )}
               </li>

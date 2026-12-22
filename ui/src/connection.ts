@@ -19,7 +19,7 @@ declare global {
 // In a browser, pass the address as `#ws=...`. The fragment is never sent to a server.
 export const plugin: PluginInfo = window.__TERN__ ?? {
   url: new URLSearchParams(location.hash.slice(1)).get("ws"),
-  product: "Tern (browser)",
+  product: "Tern",
   branch: "",
   commit: "",
 };

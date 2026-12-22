@@ -4,10 +4,10 @@ export const MAX_ROUTES = 64;
 
 /** One colour for each kind of source. */
 export function colour(source: string) {
-  if (source.startsWith("env")) return "#6fd6ac";
-  if (source.startsWith("lfo")) return "#74b4ff";
-  if (source.startsWith("macro")) return "#d39cff";
-  return "#ff9c9c";
+  if (source.startsWith("env")) return "var(--env)";
+  if (source.startsWith("lfo")) return "var(--lfo)";
+  if (source.startsWith("macro")) return "var(--macro)";
+  return "var(--played)";
 }
 
 export function connectRoute(src: string, dst: string) {

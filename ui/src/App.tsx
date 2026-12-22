@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { EnvEditor } from "./EnvEditor";
-import { Control } from "./Knob";
+import { Controls } from "./Group";
+import { Icon, type IconName } from "./Icon";
+import { Control, Switch } from "./Knob";
 import { LfoEditor } from "./LfoEditor";
+import { arrange, title } from "./layout";
 import { Presets } from "./Presets";
 import { Sources } from "./Sources";
 import { WaveView } from "./WaveView";
@@ -10,13 +13,13 @@ import { Rack } from "./Rack";
 import { type Param, plugin, redo, rename, setNaming, store, tellWindow, undo } from "./connection";
 
 /** Each tab shows the module slots whose names start with one of these. */
-const TABS = [
-  { name: "Osc", slots: ["osc", "sub", "noise", "master"] },
-  { name: "Filter", slots: ["filter"] },
-  { name: "Env", slots: ["env"] },
-  { name: "LFO", slots: ["lfo"] },
-  { name: "Matrix", slots: ["macro"] },
-  { name: "FX", slots: [] },
+const TABS: { name: string; icon: IconName; slots: string[] }[] = [
+  { name: "Osc", icon: "wave", slots: ["osc", "sub", "noise", "master"] },
+  { name: "Filter", icon: "filter", slots: ["filter"] },
+  { name: "Env", icon: "env", slots: ["env"] },
+  { name: "LFO", icon: "lfo", slots: ["lfo"] },
+  { name: "Matrix", icon: "matrix", slots: ["macro"] },
+  { name: "FX", icon: "fx", slots: [] },
 ];
 
 export function App() {
@@ -41,6 +44,10 @@ export function App() {
     return () => window.removeEventListener("keydown", keys);
   }, []);
   const [tab, setTab] = useState("Osc");
+  // A new page starts at its top, not where the last one was left.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab]);
   // Slots no tab names go on the first one, so a new module is never hidden.
   const tabOf = (slot: string) =>
     TABS.find((t) => t.slots.includes(slot.replace(/\d+$/, "")))?.name ?? "Osc";
@@ -64,124 +71,197 @@ export function App() {
       setTab("Matrix");
     }
   };
-  const title = (slot: string) =>
-    slot.replace(/^lfo/, "LFO").replace(/^./, (c) => c.toUpperCase()).replace(/(\d+)$/, " $1");
   const isOff = (slot: string) => params.get(`${slot}.on`)?.value === 0;
-  const panel = (slot: string, members: Param[]) => (
-    <section key={slot} aria-label={title(slot)} className={isOff(slot) ? "off" : undefined}>
-      <h2>{title(slot)}</h2>
-      {/^osc\d$/.test(slot) && <WaveView osc={slot} />}
-      {members.map((param) => (
-        <Control key={param.id} param={param} label={param.name.slice(title(slot).length + 1)} />
-      ))}
-    </section>
-  );
+  /** The controls of a module, with its picture among them. */
+  const groups = (slot: string) => {
+    const drawn = /^osc\d$/.test(slot);
+    return (
+      <div className={drawn ? "groups drawn" : "groups"}>
+        {arrange(slot, title(slot), params, routes).map((group, i) => (
+          <Controls key={group.title} group={group}>
+            {drawn && i === 0 && <WaveView osc={slot} />}
+          </Controls>
+        ))}
+      </div>
+    );
+  };
+  const power = (slot: string) => {
+    const on = params.get(`${slot}.on`);
+    return on && <Switch param={on} label="On" />;
+  };
   // Pages with several of a thing show one at a time.
   const picked = ({ Osc: "osc", Env: "env", LFO: "lfo" } as const)[tab as "Osc" | "Env" | "LFO"];
   const shown = picked ? chosen[picked] : "";
-  const choose = picked && (
-    <div className="slots">
-      {[...panels.keys()]
-        .filter((slot) => tabOf(slot) === tab)
-        .sort((a, b) => Number(a === "master") - Number(b === "master"))
-        .map((slot) => (
-          <button
-            key={slot}
-            type="button"
-            aria-pressed={slot === shown}
-            onClick={() => setChosen({ ...chosen, [picked]: slot })}
-          >
-            {title(slot)}
-          </button>
-        ))}
-    </div>
-  );
-  const editors = picked === "env" || picked === "lfo" ? picked : null;
+  const here = [...panels.keys()].filter((slot) => tabOf(slot) === tab);
+  const undoKeys = window.ipc ? ["", ""] : [" (Ctrl Z)", " (Ctrl Y)"];
 
   return (
-    <main>
+    <main data-page={tab}>
       <div className="top">
-      <header>
-        <h1>{plugin.product}</h1>
-        <input
-          aria-label="Patch name"
-          value={patch}
-          maxLength={64}
-          disabled={!connected}
-          onFocus={() => setNaming(true)}
-          onBlur={() => setNaming(false)}
-          onChange={(e) => rename(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        />
-        <Presets
-          presets={presets}
-          patch={patch}
-          open={browsing}
-          show={() => setBrowsing(true)}
-          close={closePresets}
-        />
-        <button type="button" disabled={!history.undo} onClick={undo}>
-          Undo
-        </button>
-        <button type="button" disabled={!history.redo} onClick={redo}>
-          Redo
-        </button>
-        <span className={connected ? "status on" : "status"} role="status">
-          {connected ? "Connected" : "Not connected"}
-        </span>
-      </header>
-      <nav aria-label="Pages">
-        {TABS.map(({ name }) => (
-          <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
-            {name}
-          </button>
-        ))}
-      </nav>
-      <Sources sources={sources} onOpen={open} />
+        <header>
+          <h1>
+            <Icon name="tern" />
+            <span>{plugin.product}</span>
+          </h1>
+          <Presets
+            presets={presets}
+            patch={patch}
+            open={browsing}
+            show={() => setBrowsing(true)}
+            close={closePresets}
+          >
+            <input
+              aria-label="Patch name"
+              value={patch}
+              maxLength={64}
+              disabled={!connected}
+              onFocus={() => setNaming(true)}
+              onBlur={() => setNaming(false)}
+              onChange={(e) => rename(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            />
+          </Presets>
+          <div className="history">
+            <button
+              type="button"
+              className="quiet"
+              aria-label="Undo"
+              title={`Undo${undoKeys[0]}`}
+              disabled={!history.undo}
+              onClick={undo}
+            >
+              <Icon name="undo" />
+            </button>
+            <button
+              type="button"
+              className="quiet"
+              aria-label="Redo"
+              title={`Redo${undoKeys[1]}`}
+              disabled={!history.redo}
+              onClick={redo}
+            >
+              <Icon name="redo" />
+            </button>
+          </div>
+          <nav aria-label="Pages">
+            {TABS.map(({ name, icon }) => (
+              <button
+                key={name}
+                type="button"
+                data-tab={name}
+                aria-pressed={tab === name}
+                onClick={() => setTab(name)}
+              >
+                <Icon name={icon} />
+                {name}
+              </button>
+            ))}
+          </nav>
+          {/* When all is well, a light says so. The words are there for a screen reader. */}
+          <span
+            className={connected ? "status on" : "status"}
+            role="status"
+            title={connected ? "Connected to the synth" : undefined}
+          >
+            <span>{connected ? "Connected" : "Not connected"}</span>
+          </span>
+        </header>
+        <Sources sources={sources} onOpen={open} />
       </div>
-      {error && <p className="error">{error}</p>}
-      <div className="panels">
-        {editors && (
-          <section className="slot" aria-label={title(shown)}>
-            {choose}
-            {editors === "env" ? (
-              <EnvEditor slot={shown} params={params} />
-            ) : (
+      {error && (
+        <p className="toast error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="page">
+        {picked && (
+          <div className="bar">
+            <div className="slots">
+              {here
+                .sort((a, b) => Number(a === "master") - Number(b === "master"))
+                .map((slot) => (
+                  <button
+                    key={slot}
+                    type="button"
+                    className={params.get(`${slot}.on`)?.value ? "lit" : undefined}
+                    aria-pressed={slot === shown}
+                    onClick={() => setChosen({ ...chosen, [picked]: slot })}
+                  >
+                    {title(slot)}
+                  </button>
+                ))}
+            </div>
+            {power(shown)}
+          </div>
+        )}
+        {picked && panels.has(shown) && (
+          <section aria-label={title(shown)} className={isOff(shown) ? "open off" : "open"}>
+            {picked === "env" && <EnvEditor slot={shown} params={params} />}
+            {picked === "lfo" && (
               <LfoEditor key={shown} slot={shown} params={params} drawn={lfos.get(shown)} />
             )}
-            {panels.get(shown)?.map((param) => (
-              <Control key={param.id} param={param} label={param.name.slice(title(shown).length + 1)} />
-            ))}
+            {groups(shown)}
           </section>
         )}
-        {picked === "osc" && choose}
-        {picked === "osc" && panel(shown, panels.get(shown) ?? [])}
-        {!picked &&
-          [...panels]
-            .filter(([slot]) => tabOf(slot) === tab)
-            .map(([slot, members]) => panel(slot, members))}
-        {tab === "FX" && <Rack order={fxOrder} params={params} />}
+        {tab === "Filter" && (
+          <div className="modules">
+            {here.map((slot) => (
+              <section
+                key={slot}
+                aria-label={title(slot)}
+                className={isOff(slot) ? "module off" : "module"}
+              >
+                <div className="head">
+                  <h2>{title(slot)}</h2>
+                  {power(slot)}
+                </div>
+                {groups(slot)}
+              </section>
+            ))}
+          </div>
+        )}
+        {tab === "FX" && <Rack order={fxOrder} params={params} routes={routes} />}
         {tab === "Matrix" && (
-          <Matrix routes={routes} sources={sources} params={[...params.values()]} />
+          <div className="patching">
+            <section className="module macros" aria-label="Macros">
+              <h2>Macros</h2>
+              <div className="controls">
+                {here.flatMap((slot) =>
+                  (panels.get(slot) ?? []).map((param) => (
+                    <Control key={param.id} param={param} label={title(slot)} />
+                  )),
+                )}
+              </div>
+            </section>
+            <Matrix routes={routes} sources={sources} params={[...params.values()]} />
+          </div>
         )}
       </div>
       <footer>
-        <span>
-          {plugin.branch} {plugin.commit}
-        </span>
         {window.ipc ? (
           <span>
             Window size
-            <button onClick={() => tellWindow({ type: "resize", width: 900, height: 560 })}>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => tellWindow({ type: "resize", width: 900, height: 560 })}
+            >
               Normal
             </button>
-            <button onClick={() => tellWindow({ type: "resize", width: 1200, height: 750 })}>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => tellWindow({ type: "resize", width: 1200, height: 750 })}
+            >
               Large
             </button>
           </span>
         ) : (
-          <span>Play with A to K, black keys above. Z and X change octave.</span>
+          <span className="keys">Play with A to K, black keys above. Z and X change octave.</span>
         )}
+        <span>
+          {plugin.branch} {plugin.commit}
+        </span>
       </footer>
     </main>
   );

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Param, type Route, beginEdit, edit, editOnce, endEdit, store } from "./connection";
 import { clamp, follow } from "./drag";
+import { Glyph } from "./Icon";
+import { title } from "./layout";
 import { changeRoute, colour, removeRoute } from "./routes";
 
 type Props = { param: Param; label: string };
@@ -17,7 +19,7 @@ let scrolled = 0;
 window.addEventListener("scroll", () => (scrolled = performance.now()), true);
 const PIXELS_FOR_FULL_RANGE = 200;
 
-function arc(from: number, to: number, radius = 30) {
+function arc(from: number, to: number, radius = 28) {
   const point = (degrees: number) => {
     const angle = ((degrees - 225) * Math.PI) / 180;
     return `${40 + radius * Math.cos(angle)} ${40 + radius * Math.sin(angle)}`;
@@ -25,9 +27,28 @@ function arc(from: number, to: number, radius = 30) {
   return `M ${point(from)} A ${radius} ${radius} 0 ${to - from > 180 ? 1 : 0} 1 ${point(to)}`;
 }
 
-/** Buttons for named values, a knob for numbers. */
+/** A switch for off and on, buttons for other named values, a knob for numbers. */
 export function Control(props: Props) {
-  return props.param.choices.length ? <Choices {...props} /> : <Knob {...props} />;
+  const { choices } = props.param;
+  if (choices.join() === "Off,On") return <Switch {...props} />;
+  return choices.length ? <Choices {...props} /> : <Knob {...props} />;
+}
+
+export function Switch({ param, label }: Props) {
+  const on = param.value >= 0.5;
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="switch"
+      aria-label={param.name}
+      aria-checked={on}
+      // A whole gesture, so Live records it as one automation edit.
+      onClick={() => editOnce(param.id, on ? 0 : 1)}
+    >
+      {label}
+    </button>
+  );
 }
 
 /**
@@ -36,24 +57,22 @@ export function Control(props: Props) {
  */
 function Choices({ param, label }: Props) {
   return (
-    <div className={param.choices.length > 5 ? "choices long" : "choices"} role="radiogroup" aria-label={param.name}>
-      <strong>{label}</strong>
-      {param.choices.map((choice, i) => (
-        <button
-          key={choice}
-          type="button"
-          role="radio"
-          aria-checked={param.value === i}
-          // A whole gesture, so Live records it as one automation edit.
-          onClick={() => {
-            editOnce(param.id, i);
-            const type = param.id.replace(/wt\.table$/, "type");
-            if (type !== param.id && store.get().params.get(type)?.value === 0) editOnce(type, 1);
-          }}
-        >
-          {choice}
-        </button>
-      ))}
+    <div className="choices" role="radiogroup" aria-label={param.name}>
+      {label && <strong>{label}</strong>}
+      <div className="pills">
+        {param.choices.map((choice, i) => (
+          <button
+            key={choice}
+            type="button"
+            role="radio"
+            aria-checked={param.value === i}
+            onClick={() => editOnce(param.id, i)}
+          >
+            <Glyph choice={choice} />
+            {choice}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -69,7 +88,11 @@ function Knob({ param, label }: Props) {
     return param.step ? Math.round(value / param.step) * param.step : value;
   };
   const turned = travelOf(param.value) * SWEEP;
-  const decimals = param.step ? 0 : param.unit === "s" ? 3 : 1;
+  // A control with a middle, such as Pan, fills from there.
+  const rest = param.min === -param.max ? SWEEP / 2 : 0;
+  const [low, high] = [Math.min(rest, turned), Math.max(rest, turned)];
+  const whole = param.step || (param.unit === "Hz" && param.value >= 100);
+  const decimals = whole ? 0 : param.unit === "s" ? 3 : 1;
 
   const finish = () => {
     if (!drag.current) return;
@@ -134,6 +157,8 @@ function Knob({ param, label }: Props) {
       aria-valuenow={param.value}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
+        // A finger on the label scrolls the page. Only the dial turns.
+        if (e.pointerType === "touch" && !(e.target as Element).closest(".dial")) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         drag.current = { y: e.clientY, travel: travelOf(param.value) };
         beginEdit(param.id);
@@ -150,9 +175,12 @@ function Knob({ param, label }: Props) {
       onPointerCancel={finish}
       onDoubleClick={() => editOnce(param.id, param.default)}
     >
-      <svg viewBox="0 0 80 80" aria-hidden>
+      <svg className="dial" viewBox="0 0 80 80" aria-hidden>
+        <rect className="hit" width={80} height={80} />
         <path className="track" d={arc(0, SWEEP)} />
-        <path className="fill" d={arc(0, Math.max(turned, 0.1))} />
+        <path className="fill" d={arc(low, Math.max(high, low + 0.1))} />
+        <circle className="cap" cx={40} cy={40} r={20} />
+        <path className="pointer" d="M 40 32 V 23" transform={`rotate(${turned - SWEEP / 2} 40 40)`} />
         {mine.slice(0, SHOWN).map(({ route, index }, i) => {
           // How far this route swings the knob, from where it is.
           const reach = travel + route.amount;
@@ -163,7 +191,7 @@ function Knob({ param, label }: Props) {
               key={index}
               className="ring"
               style={{ stroke: colour(route.src) }}
-              d={arc(from * SWEEP, Math.max(to * SWEEP, from * SWEEP + 0.1), 38 - i * 3)}
+              d={arc(from * SWEEP, Math.max(to * SWEEP, from * SWEEP + 0.1), 38 - i * 3.5)}
             />
           );
         })}
@@ -187,9 +215,11 @@ function Knob({ param, label }: Props) {
         />
       ) : (
         <output
-          title="Double-click to type a value"
+          title="Double click to type a value"
           // Or the knob captures the pointer, and takes the double-click as a reset.
           onPointerDown={(e) => e.stopPropagation()}
+          // A tap is enough on a touch screen.
+          onPointerUp={(e) => e.pointerType === "touch" && setTyping(true)}
           onDoubleClick={(e) => {
             e.stopPropagation();
             setTyping(true);
@@ -214,7 +244,7 @@ function Amount({ index, route, name }: { index: number; route: Route; name: str
       className="amount"
       style={{ color: colour(route.src) }}
       aria-label={`${route.src} amount on ${name}`}
-      title="Drag up or down. Double-click to remove."
+      title="Drag up or down. Double click to remove."
       onDoubleClick={(e) => {
         e.stopPropagation();
         removeRoute(index);
@@ -227,7 +257,7 @@ function Amount({ index, route, name }: { index: number; route: Route; name: str
         });
       }}
     >
-      {route.src} {Math.round(route.amount * 100)}%
+      {title(route.src)} {Math.round(route.amount * 100)}%
     </button>
   );
 }

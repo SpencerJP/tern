@@ -76,20 +76,30 @@ alone, so save it yourself. There is no pitch bend yet.
 
 ## Using the window
 
+- **Pages:** each has its own colour, which modulation from it wears everywhere. A module that is
+  switched off turns grey, but can still be set up. Controls that would do nothing are hidden: an
+  oscillator shows **Shape** for a basic wave and **Table** and **Position** for a wavetable, and
+  **Sync** swaps a rate or time for note lengths.
 - **Knobs:** drag up or down, or use the wheel. Shift is fine control, double-click resets, and
   double-clicking the number lets you type one.
-- **Modulation:** drag a source (the row under the page tabs) onto a knob. The knob shows a ring
+- **Modulation:** drag a source (the coloured row at the top) onto a knob. The knob shows a ring
   and a small amount label: drag the label to change the amount, double-click it to remove the
   route. Clicking a source opens its page.
 - **Wavetable:** each oscillator draws its table. Drag it up or down to change Position.
-- **Effects:** drag a name up or down the list to reorder, or use **Earlier** and **Later**.
+- **Effects:** drag a name up or down the list to reorder, or use the arrows beside the effect's
+  title. The switch turns it on.
 - **Envelopes:** drag the large dots for times and sustain, the small ones to bend a stage.
 - **LFOs:** drag points and curves. Double-click adds or removes a point. Drawing on a built-in
   shape makes your own copy and sets Shape to Custom.
-- **Presets:** `‹` and `›` step through them; **Presets** lists, saves and loads. `Init` resets
-  everything. They are patch files in `%USERPROFILE%\.tern\presets`.
-- **Undo** and **Redo** reverse edits made in the window or from the command line, not Live's
-  automation. In a browser Ctrl+Z and Ctrl+Y work too; inside Live those keys stay Live's.
+- **Presets:** the arrows beside the patch name step through them; the list button beside it lists,
+  saves and loads. `Init` resets everything. They are patch files in `%USERPROFILE%\.tern\presets`.
+- **Undo** and **Redo** (the curved arrows) reverse edits made in the window or from the command
+  line, not Live's automation. In a browser Ctrl+Z and Ctrl+Y work too; inside Live those keys stay
+  Live's.
+- **Small screens:** the page also fits a phone, with the pages along the bottom. By touch, turn a
+  knob by its dial, tap a number to type one, swipe the source row sideways or drag a source down
+  out of it, and reorder effects by the dots at the right. Only the layout is ready: the synth still
+  accepts connections from this computer only.
 
 ```powershell
 cargo run -q -- preset ls
@@ -100,7 +110,7 @@ cargo run -q -- preset ls
 ## Effects
 
 The **FX** page lists the effects in the order they run: hyper, distortion, flanger, phaser,
-chorus, delay, compressor, reverb, EQ and filter. All are off in a new patch. The dot switches one
+chorus, delay, compressor, reverb, EQ and filter. All are off in a new patch. The switch turns one
 on, the arrows move it, and its name shows its controls. Each has **Mix**, and every control can
 be automated and modulated; an envelope or velocity follows the newest note. The delay follows the
 song's tempo when **Sync** is on. Distortion runs at 2x the sample rate by default, or 4x.

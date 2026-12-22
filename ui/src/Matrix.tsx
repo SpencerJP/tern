@@ -1,18 +1,23 @@
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { type Param, type Route, setRoutes } from "./connection";
+import { Icon } from "./Icon";
+import { title } from "./layout";
+import { colour } from "./routes";
 
 type Props = { routes: readonly Route[]; sources: readonly string[]; params: Param[] };
 
-type Picking = { row: number; field: "src" | "dst" | "via" };
+/** `slot` is the module whose controls are on show, while choosing where a route goes. */
+type Picking = { row: number; field: "src" | "dst" | "via"; slot: string };
+
+/** "osc1.level" belongs to "osc1", and "fx.delay.time" to "fx.delay". */
+const slotOf = (id: string) => id.split(".").slice(0, id.startsWith("fx.") ? 2 : 1).join(".");
 
 /** Which row and column each choice sits under: "osc1.level" is in the group "osc1". */
 function groups(params: Param[]) {
   const found = new Map<string, Param[]>();
   for (const param of params) {
     if (!param.modulatable) continue;
-    // "fx.delay.time" is in the group "fx.delay".
-    const parts = param.id.split(".");
-    const slot = parts.slice(0, parts[0] === "fx" ? 2 : 1).join(".");
+    const slot = slotOf(param.id);
     found.set(slot, [...(found.get(slot) ?? []), param]);
   }
   return [...found];
@@ -22,6 +27,9 @@ function groups(params: Param[]) {
 export function Matrix({ routes, sources, params }: Props) {
   const [picking, setPicking] = useState<Picking | null>(null);
   const names = new Map(params.map((p) => [p.id, p.name]));
+
+  /** An effect takes its name from its switch, "Delay On". */
+  const module = (slot: string) => names.get(`${slot}.on`)?.replace(/ On$/, "") ?? title(slot);
 
   const taken = (src: string, dst: string, except?: number) =>
     routes.some((r, i) => i !== except && r.src === src && r.dst === dst);
@@ -52,24 +60,49 @@ export function Matrix({ routes, sources, params }: Props) {
   const button = (row: number, field: Picking["field"], label: string) => (
     <button
       type="button"
+      className="pick"
       aria-label={`${field} of route ${row + 1}`}
       aria-expanded={picking?.row === row && picking.field === field}
       onClick={() =>
-        setPicking(picking?.row === row && picking.field === field ? null : { row, field })
+        setPicking(
+          picking?.row === row && picking.field === field
+            ? null
+            : { row, field, slot: slotOf(routes[row]?.dst ?? "") },
+        )
       }
     >
       {label}
     </button>
   );
 
+  const choice = (key: string, text: string, now: boolean, choose: () => void) => (
+    <button key={key} type="button" aria-pressed={now} onClick={choose}>
+      {text}
+    </button>
+  );
+
   return (
     <section className="matrix" aria-label="Modulation matrix">
-      <h2>Matrix</h2>
-      {routes.length === 0 && <p>No routes yet. A route lets one source move one control.</p>}
+      <div className="head">
+        <h2>Routes</h2>
+        <button
+          type="button"
+          className="solid"
+          disabled={routes.length >= 64}
+          onClick={() => {
+            const pair = free();
+            if (pair) setRoutes([...routes, { ...pair, amount: 0.25, bipolar: false, via: null }]);
+          }}
+        >
+          <Icon name="add" />
+          Add route
+        </button>
+      </div>
+      {routes.length === 0 && <p>A route lets one source move one control. Add one here, or drag a source onto a knob.</p>}
       {routes.map((route, row) => (
-        <div key={row} className="route">
-          {button(row, "src", route.src)}
-          <span aria-hidden>→</span>
+        <div key={row} className="route" style={{ "--accent": colour(route.src) } as CSSProperties}>
+          {button(row, "src", title(route.src))}
+          <Icon name="to" />
           {button(row, "dst", names.get(route.dst) ?? route.dst)}
           <input
             type="range"
@@ -77,71 +110,69 @@ export function Matrix({ routes, sources, params }: Props) {
             min={-100}
             max={100}
             value={Math.round(route.amount * 100)}
+            style={{ "--at": `${50 + route.amount * 50}%` } as CSSProperties}
             onChange={(e) => change(row, { amount: Number(e.target.value) / 100 })}
             onDoubleClick={() => change(row, { amount: 0 })}
           />
           <output>{Math.round(route.amount * 100)} %</output>
           <button
             type="button"
+            className="both"
+            title="Move the control down as well as up"
             aria-pressed={route.bipolar}
             onClick={() => change(row, { bipolar: !route.bipolar })}
           >
             Both ways
           </button>
-          <span>via</span>
-          {button(row, "via", route.via ?? "none")}
+          <span className="via">
+            via {button(row, "via", route.via ? title(route.via) : "none")}
+          </span>
           <button
             type="button"
+            className="quiet remove"
+            title="Remove"
             aria-label={`remove route ${row + 1}`}
             onClick={() => {
               setPicking(null);
               setRoutes(routes.filter((_, i) => i !== row));
             }}
           >
-            ×
+            <Icon name="remove" />
           </button>
           {picking?.row === row && (
             <div className="picker">
               {picking.field === "dst" ? (
-                groups(params).map(([slot, members]) => (
-                  <div key={slot}>
-                    <strong>{slot}</strong>
-                    {members.map((param) => (
-                      <button key={param.id} type="button" onClick={() => pick(param.id)}>
-                        {param.id.slice(slot.length + 1)}
-                      </button>
-                    ))}
+                <>
+                  <div className="pills">
+                    {groups(params).map(([slot]) =>
+                      choice(slot, module(slot), slot === picking.slot, () => setPicking({ ...picking, slot })),
+                    )}
                   </div>
-                ))
+                  <div className="pills">
+                    {groups(params)
+                      .find(([slot]) => slot === picking.slot)?.[1]
+                      .map((param) =>
+                        choice(
+                          param.id,
+                          param.name.slice(module(picking.slot).length + 1),
+                          param.id === route.dst,
+                          () => pick(param.id),
+                        ),
+                      )}
+                  </div>
+                </>
               ) : (
-                <div>
-                  {picking.field === "via" && (
-                    <button type="button" onClick={() => pick(null)}>
-                      none
-                    </button>
+                <div className="pills">
+                  {picking.field === "via" && choice("none", "none", !route.via, () => pick(null))}
+                  {sources.map((source) =>
+                    choice(source, title(source), source === route[picking.field], () => pick(source)),
                   )}
-                  {sources.map((source) => (
-                    <button key={source} type="button" onClick={() => pick(source)}>
-                      {source}
-                    </button>
-                  ))}
                 </div>
               )}
             </div>
           )}
         </div>
       ))}
-      <button
-        type="button"
-        className="add"
-        disabled={routes.length >= 64}
-        onClick={() => {
-          const pair = free();
-          if (pair) setRoutes([...routes, { ...pair, amount: 0.25, bipolar: false, via: null }]);
-        }}
-      >
-        Add route
-      </button>
     </section>
   );
 }

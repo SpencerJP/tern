@@ -1,12 +1,98 @@
+/*
+ * Tokens. Everything below uses these, never a raw colour or size for a gap, corner or text.
+ *
+ * Things are told apart by space first, then by a lighter surface, then by a card. There are no
+ * lines or outlines around content: an outline only ever means focus or "drop it here".
+ */
 :root {
   color-scheme: dark;
+
+  /* Surfaces, from the deepest up. Graphs are wells, and controls sit one step above their card. */
+  --well: #0d0f13;
   --ground: #14161b;
-  --raised: #1d2027;
-  --line: #333844;
-  --text: #d7dae0;
-  --quiet: #969dab;
-  --signal: #ffb454;
-  font: 14px/1.4 system-ui, sans-serif;
+  --card: #1d2028;
+  --raised: #2a2e39;
+  --lifted: #373c4a;
+
+  --text: #eceef3;
+  --quiet: #a2a9b8;
+  --on-accent: #14161b;
+  --danger: #ff8080;
+  --shadow: 0 12px 32px #000a;
+
+  /* One colour for each part of the synth, the same on its page and wherever it modulates. */
+  --osc: #ffb454;
+  --filter: #ff7f66;
+  --env: #5fe0a8;
+  --lfo: #6db3ff;
+  --macro: #c795ff;
+  --fx: #45d6dc;
+  --played: #ff9ccb;
+  --accent: var(--osc);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+
+  --radius-small: 6px;
+  --radius: 10px;
+  --radius-large: 14px;
+  --round: 999px;
+
+  --type-brand: 700 17px/1 system-ui, sans-serif;
+  --type-title: 650 15px/1.3 system-ui, sans-serif;
+  --type-group: 600 13px/1.3 system-ui, sans-serif;
+  --type-body: 13px/1.4 system-ui, sans-serif;
+  --type-label: 12px/1.35 system-ui, sans-serif;
+  --type-hint: 11px/1.2 system-ui, sans-serif;
+
+  /* How big things to press are, and how wide a knob is. */
+  --target: 28px;
+  --chip: 24px;
+  --knob: 60px;
+  --dial: 52px;
+  --editor: clamp(150px, 100dvh - 340px, 380px);
+
+  --quick: 120ms ease-out;
+
+  font: var(--type-body);
+}
+
+@media (min-width: 1100px) and (min-height: 640px) {
+  :root {
+    --target: 32px;
+    --chip: 28px;
+    --knob: 92px;
+    --dial: 84px;
+    --editor: clamp(150px, 100dvh - 400px, 460px);
+  }
+}
+
+/* Fingers, or a screen the size of a phone either way up. */
+@media (pointer: coarse), (max-width: 719px), (max-height: 479px) {
+  :root {
+    --target: 40px;
+    --chip: 40px;
+    --knob: 72px;
+    --dial: 64px;
+    --editor: clamp(150px, 34dvh, 280px);
+  }
+}
+
+/* A phone on its side: four knobs still fit across a card. */
+@media (min-width: 720px) and (max-height: 479px) {
+  :root {
+    --knob: 58px;
+    --dial: 52px;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
 body {
@@ -14,52 +100,95 @@ body {
   background: var(--ground);
   color: var(--text);
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 main {
-  box-sizing: border-box;
-  min-height: 100vh;
-  padding: 20px 24px;
+  min-height: 100dvh;
+  padding: 0 var(--space-3) var(--space-1);
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 
-header,
-footer {
-  display: flex;
-  align-items: center;
-  gap: 16px;
+[data-page="Filter"] {
+  --accent: var(--filter);
+}
+[data-page="Env"] {
+  --accent: var(--env);
+}
+[data-page="LFO"] {
+  --accent: var(--lfo);
+}
+[data-page="Matrix"] {
+  --accent: var(--macro);
+}
+[data-page="FX"] {
+  --accent: var(--fx);
 }
 
-header {
-  position: relative;
-  gap: 8px;
-}
-
-/* The pages and the sources stay in reach however far the page scrolls. */
-.top {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 0 6px;
-  margin-top: -12px;
-  background: var(--ground);
-}
-
-.presets {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-header button {
+h1,
+h2,
+h3,
+p,
+ol,
+ul {
   margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+h2 {
+  font: var(--type-title);
+}
+
+h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-group);
+}
+
+h3 .icon {
+  color: var(--accent);
+}
+
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- Buttons and fields. At most one on a page is solid; the rest are pills, words or icons. */
+
+button,
+input {
+  margin: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--target);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  background: none;
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--quick),
+    color var(--quick);
 }
 
 button:disabled {
@@ -67,511 +196,1177 @@ button:disabled {
   cursor: default;
 }
 
-h1 {
-  margin: 0;
-  font-size: 20px;
-}
-
-input,
-button {
-  font: inherit;
-  color: inherit;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 6px 10px;
-}
-
-button {
-  margin-left: 8px;
-}
-
 :focus-visible {
-  outline: 2px solid var(--signal);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.status {
-  margin-left: auto;
+.quiet {
+  min-width: var(--target);
   color: var(--quiet);
+}
+
+.quiet[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+.solid {
+  padding: 0 var(--space-3);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: var(--type-group);
+}
+
+@media (hover: hover) {
+  .quiet:not(:disabled):hover {
+    background: var(--lifted);
+    color: var(--text);
+  }
+
+  .solid:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 85%, white);
+  }
+}
+
+.switch {
+  gap: var(--space-2);
+  padding: 0;
+  font: var(--type-label);
+}
+
+.switch::before {
+  content: "";
+  width: 28px;
+  height: 16px;
+  border-radius: var(--round);
+  /* The thumb is a spot of light in the track, so that it can slide. */
+  background: radial-gradient(circle, var(--quiet) 5px, transparent 5.8px) -6px 0 / 28px 16px no-repeat
+    var(--lifted);
+  transition: background-position var(--quick);
+}
+
+.switch[aria-checked="true"]::before {
+  background-image: radial-gradient(circle, var(--on-accent) 5px, transparent 5.8px);
+  background-position: 6px 0;
+  background-color: var(--accent);
+}
+
+/* ---- The top, which stays in reach however far the page scrolls. */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: var(--space-2) var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+  background: var(--ground);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+h1 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-brand);
+  white-space: nowrap;
+}
+
+h1 .icon {
+  width: 24px;
+  height: 24px;
+  fill: var(--osc);
+  stroke: none;
+}
+
+.presets {
+  /* The same wherever you are. */
+  --accent: var(--osc);
+  position: relative;
+  flex: 0 1 230px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.presets > input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: var(--target);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: none;
+  font: var(--type-group);
+  text-align: center;
+  text-overflow: ellipsis;
+}
+
+.history {
+  display: flex;
+}
+
+nav {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+
+nav button {
+  color: var(--quiet);
+  font: var(--type-group);
+  border-radius: var(--radius);
+}
+
+nav button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* Each page's icon wears its own colour. */
+nav [data-tab="Osc"] {
+  --accent: var(--osc);
+}
+nav [data-tab="Filter"] {
+  --accent: var(--filter);
+}
+nav [data-tab="Env"] {
+  --accent: var(--env);
+}
+nav [data-tab="LFO"] {
+  --accent: var(--lfo);
+}
+nav [data-tab="Matrix"] {
+  --accent: var(--macro);
+}
+nav [data-tab="FX"] {
+  --accent: var(--fx);
+}
+
+nav button[aria-pressed="true"] .icon {
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  nav button:hover,
+  .slots button:hover {
+    color: var(--text);
+  }
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--danger);
+  white-space: nowrap;
 }
 
 .status::before {
   content: "";
-  display: inline-block;
   width: 8px;
   height: 8px;
-  margin-right: 8px;
-  border-radius: 50%;
-  background: var(--quiet);
+  border-radius: var(--round);
+  background: currentColor;
 }
 
-.status.on::before {
-  background: var(--signal);
+.status.on {
+  color: var(--env);
 }
 
-nav {
+.status.on > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- Modulation sources */
+
+.sources {
   display: flex;
-  gap: 4px;
-}
-
-nav button {
-  margin: 0;
-  cursor: pointer;
-}
-
-button[aria-pressed="true"],
-button[aria-expanded="true"] {
-  border-color: var(--signal);
-  color: var(--signal);
-}
-
-.error {
-  margin: 0;
-  color: #ff8f8f;
-}
-
-.panels {
-  flex: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 12px;
-}
-
-.panels > section {
-  flex-basis: 100%;
-}
-
-/* The macros are one knob each, so they share a row. */
-.panels > section[aria-label^="Macro"] {
-  flex: 1;
-}
-
-section {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  overflow-x: auto;
+  scrollbar-width: none;
+  font: var(--type-label);
 }
 
-h2 {
-  width: 56px;
-  margin: 0;
-  font-size: 14px;
+.sources .hint {
+  flex: none;
+  width: min-content;
+  min-width: 56px;
+  color: var(--quiet);
+  font: var(--type-hint);
 }
 
-.choices {
-  width: 76px;
-  display: grid;
+.kind {
+  flex: none;
+  display: flex;
+  align-items: center;
   gap: 2px;
-  font-size: 12px;
 }
 
-.choices strong {
-  text-align: center;
+.kind > .icon {
+  color: var(--accent);
 }
 
-.choices button {
-  font: inherit;
-  color: inherit;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 1px 4px;
-  cursor: pointer;
+.kind > span {
+  margin-right: 2px;
+  color: var(--quiet);
 }
 
-.choices button[aria-checked="true"] {
-  border-color: var(--signal);
-  color: var(--signal);
+.kind button {
+  min-width: var(--chip);
+  min-height: var(--chip);
+  padding: 0 6px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--ground));
+  color: var(--accent);
+  font: var(--type-label);
   font-weight: 600;
+  cursor: grab;
+  /* Sideways scrolls the row. Any other way picks the source up. */
+  touch-action: pan-x;
 }
 
-.knob {
-  width: 76px;
-  font-size: 12px;
+@media (hover: hover) {
+  .kind button:hover {
+    background: color-mix(in srgb, var(--accent) 32%, var(--ground));
+  }
+}
+
+.wire {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.wire svg {
+  width: 100%;
+  height: 100%;
+}
+
+.wire path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.held {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - var(--space-2)));
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: var(--type-group);
+  white-space: nowrap;
+}
+
+/* While a source is being dragged, show where it can be dropped. */
+body.wiring [data-mod] {
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--wire) 10%, transparent);
+}
+
+body.wiring [data-mod].over {
+  background: color-mix(in srgb, var(--wire) 24%, transparent);
+  outline: 2px solid var(--wire);
+}
+
+/* ---- Pages */
+
+.page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.slots {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.slots button {
+  flex: none;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.slots button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, var(--card));
+  color: var(--accent);
+}
+
+/* A light beside the ones that are switched on. */
+.slots .lit::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--round);
+  background: var(--accent);
+}
+
+/* A module that is off loses its colour, but can still be read and set up. */
+.off {
+  --accent: var(--quiet);
+}
+
+section.open,
+.modules {
   display: grid;
-  justify-items: center;
+  gap: var(--space-2);
+}
+
+.module {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--card);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  min-height: var(--target);
+}
+
+.head h2 {
+  margin-right: auto;
+}
+
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+}
+
+.group {
+  flex: var(--weight) 1 calc(var(--weight) * (var(--knob) + var(--space-1)));
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* On a page about one module, its groups are the cards. */
+.open .groups {
+  gap: var(--space-2);
+}
+
+.open .group {
+  flex-basis: calc(var(--weight) * (var(--knob) + var(--space-1)) + 2 * var(--space-2));
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-around;
+  gap: var(--space-2) var(--space-1);
+}
+
+/* The oscillator's picture runs down the left, with everything else beside it. */
+.drawn {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) repeat(8, minmax(0, 1.3fr));
+}
+
+.drawn > .group {
+  grid-column: span 4;
+}
+
+.drawn > [data-group="Wave"] {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+}
+
+.drawn > [data-group="Unison"] {
+  grid-column: span 5;
+}
+
+.drawn > [data-group="Phase"] {
+  grid-column: span 3;
+}
+
+.controls .switch {
+  margin: 0 var(--space-1);
+}
+
+.drawn > [data-group="Warp"],
+.drawn > [data-group="More"] {
+  grid-column: span 8;
+}
+
+.drawn > [data-group="Wave"] .choices {
+  flex: 1 1 100%;
+}
+
+/* The tables leave room for Position beside them. */
+.drawn > [data-group="Wave"] [aria-label$="Table"] {
+  flex: 1 1 150px;
+}
+
+[data-group="Warp"] .choices {
+  flex: 1 1 200px;
+}
+
+.wave {
+  /* Not its own height, which follows the size it is shown at. */
+  flex: 1 1 130px;
+  min-height: 0;
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-small);
+  background: var(--well);
+  color: var(--accent);
+}
+
+.movable {
   cursor: ns-resize;
   touch-action: none;
 }
 
-.knob svg {
-  width: 60px;
+/* ---- Choices */
+
+.choices {
+  flex: 1 1 120px;
+  display: grid;
+  gap: var(--space-1);
+  font: var(--type-label);
 }
 
-.knob path {
+.choices strong,
+.knob strong {
+  font-weight: 500;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* Even rows, rather than one left over. */
+.pills:has(> :nth-child(4):last-child) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.pills:has(> :nth-child(6):last-child) {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+[data-group="Wave"] .pills:has(> :nth-child(6):last-child) {
+  grid-template-columns: 1fr 1fr;
+}
+
+.pills:has(> :nth-child(12):last-child) {
+  display: grid;
+  /* Six across, four or three. */
+  grid-template-columns: repeat(auto-fit, minmax(max(86px, 15%), 1fr));
+}
+
+[aria-label$="Division"] .pills:has(> :nth-child(12):last-child) {
+  grid-template-columns: repeat(auto-fit, minmax(max(62px, 15%), 1fr));
+}
+
+.pills:has(> :nth-child(10):last-child) {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.pills button {
+  flex: 1 0 auto;
+  min-height: var(--chip);
+  background: var(--raised);
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.pills button[aria-checked="true"],
+.pills button[aria-pressed="true"],
+.route .both[aria-pressed="true"],
+.route .pick[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 26%, var(--card));
+  color: color-mix(in srgb, var(--accent) 80%, white);
+}
+
+@media (hover: hover) {
+  .pills button:not([aria-checked="true"], [aria-pressed="true"]):hover {
+    background: var(--lifted);
+    color: var(--text);
+  }
+}
+
+.glyph {
+  flex: none;
+  width: 18px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- Knobs */
+
+.knob {
+  width: var(--knob);
+  display: grid;
+  justify-items: center;
+  font: var(--type-label);
+  text-align: center;
+  cursor: ns-resize;
+}
+
+.dial {
+  width: var(--dial);
+  height: var(--dial);
+  touch-action: none;
+}
+
+.dial .hit {
+  fill: transparent;
+}
+
+.dial path {
   fill: none;
   stroke-width: 6;
   stroke-linecap: round;
 }
 
-.knob .track {
-  stroke: var(--line);
+.dial .track {
+  stroke: var(--lifted);
 }
 
-.knob .fill {
-  stroke: var(--signal);
+.dial .fill {
+  stroke: var(--accent);
 }
 
-.knob output {
-  color: var(--quiet);
-  font-variant-numeric: tabular-nums;
+.dial .cap {
+  fill: var(--raised);
+  transition: fill var(--quick);
 }
 
-footer {
-  justify-content: space-between;
-  color: var(--quiet);
+.dial .pointer {
+  stroke: var(--text);
+  stroke-width: 4;
 }
 
-.matrix {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-}
-
-.matrix p {
-  margin: 0;
-  color: var(--quiet);
-}
-
-.route {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  font-size: 13px;
-}
-
-.route button,
-.matrix .add {
-  margin: 0;
-  padding: 3px 8px;
-  cursor: pointer;
-}
-
-.route input {
-  padding: 0;
-  accent-color: var(--signal);
-}
-
-.route output {
-  width: 48px;
-  font-variant-numeric: tabular-nums;
-}
-
-.picker {
-  flex-basis: 100%;
-  max-height: 220px;
-  overflow-y: auto;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.picker div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
-}
-
-.picker strong {
-  width: 64px;
-}
-
-.rack {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  width: 100%;
-}
-
-.rack ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 3px;
-}
-
-.rack li {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.rack li button {
-  margin: 0;
-  padding: 2px 7px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.rack li button:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-
-.rack .name {
-  width: 100px;
-  text-align: left;
-}
-
-.rack .power {
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border-radius: 50%;
-}
-
-.rack .power[aria-pressed="true"] {
-  background: var(--signal);
-}
-
-.rack section {
-  flex: 1;
-}
-
-.rack h2 {
-  width: 100%;
-}
-
-.knob .ring {
+.dial .ring {
   stroke-width: 2.5;
 }
 
+@media (hover: hover) {
+  .knob:hover .cap {
+    fill: var(--lifted);
+  }
+}
+
+.knob:active .cap {
+  fill: var(--lifted);
+}
+
+.knob:active .fill {
+  filter: drop-shadow(0 0 4px var(--accent));
+}
+
+.knob output,
+.knob small {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.knob output {
+  white-space: nowrap;
+}
+
 .knob .entry {
-  width: 56px;
-  padding: 0 2px;
+  width: 100%;
+  padding: 0;
+  border-radius: var(--radius-small);
+  background: var(--well);
   text-align: center;
-  font-size: 12px;
 }
 
 .knob .amount {
-  margin: 0;
-  padding: 0 4px;
-  font-size: 11px;
-  cursor: ns-resize;
-  touch-action: none;
-}
-
-/* While a source is being dragged, show where it can be dropped. */
-body.wiring [data-mod] {
-  outline: 1px dashed var(--quiet);
-  border-radius: 8px;
-}
-
-body.wiring [data-mod].over {
-  outline: 2px solid var(--signal);
-}
-
-.sources {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px;
-  font-size: 12px;
-}
-
-.sources > span:first-child {
-  color: var(--quiet);
-  margin-right: 4px;
-}
-
-.sources button {
-  margin: 0;
-  padding: 1px 6px;
-  cursor: grab;
-  touch-action: none;
-}
-
-.sources .held {
-  position: fixed;
-  z-index: 2;
-  transform: translate(8px, 8px);
-  pointer-events: none;
+  min-height: 18px;
+  margin-top: 2px;
+  padding: 0 var(--space-1);
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font: var(--type-hint);
   font-weight: 600;
-}
-
-.wave {
-  touch-action: none;
   cursor: ns-resize;
+  touch-action: none;
 }
 
-.slots {
-  width: 100%;
-  display: flex;
-  gap: 3px;
-}
-
-.slots button {
-  margin: 0;
-  padding: 2px 10px;
-  cursor: pointer;
-}
-
-.lfo-editor {
-  width: 100%;
-}
-
-.lfo-editor p {
-  margin: 2px 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--quiet);
-  font-size: 12px;
-}
-
-.lfo-editor p button {
-  margin: 0;
-  padding: 1px 8px;
-}
+/* ---- Drawn shapes */
 
 .editor {
+  display: block;
   width: 100%;
+  height: var(--editor);
+  border-radius: var(--radius);
+  background: var(--well);
   touch-action: none;
-}
-
-.editor .area {
-  fill: var(--raised);
 }
 
 .editor .grid {
-  stroke: var(--line);
-  pointer-events: none;
+  stroke: var(--raised);
 }
 
 .editor .shape {
   fill: none;
-  stroke: var(--signal);
-  stroke-width: 2;
-  pointer-events: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 60%, transparent));
+}
+
+.editor .under {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .editor .dot {
-  fill: var(--signal);
-  stroke: var(--ground);
+  fill: var(--accent);
+  stroke: var(--well);
   stroke-width: 2;
   cursor: move;
 }
 
 .editor .dot.curve {
-  fill: var(--ground);
-  stroke: var(--signal);
+  fill: var(--well);
+  stroke: var(--accent);
   cursor: ns-resize;
 }
 
-.browser {
-  position: absolute;
-  z-index: 3;
-  top: 100%;
-  left: 0;
-  width: 460px;
-  padding: 10px;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 10px 30px #0008;
-}
-
-.browser ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 260px;
-  overflow-y: auto;
-  columns: 2;
-}
-
-.browser li button {
-  width: 100%;
-  text-align: left;
-  margin-bottom: 3px;
-}
-
-.browser p {
+.lfo-editor p {
+  margin-top: var(--space-1);
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0 0 8px;
-}
-
-/* Master is the least visited panel, so the oscillators come first. */
-.panels > section[aria-label="Master"] {
-  order: 1;
-}
-
-/* Controls stay put when one of them grows a route's amount. */
-.panels > section,
-.rack section {
-  align-items: flex-start;
-}
-
-.knob .amount {
-  min-height: 20px;
-}
-
-.knob small {
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   color: var(--quiet);
+  font: var(--type-label);
 }
 
-/* Long lists take two columns, to keep panels short. */
-.choices.long {
-  width: 148px;
-  grid-template-columns: 1fr 1fr;
+/* ---- Filters */
+
+.modules {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
 }
 
-.choices.long strong {
-  grid-column: 1 / -1;
+[data-group="Type"] {
+  flex-basis: 100%;
 }
 
-/* A module that is off says so, and can still be set up. */
-section.off > .knob,
-section.off > .wave,
-section.off > .choices:not([aria-label$=" On"]) {
-  opacity: 0.45;
+[data-group="Type"] button {
+  justify-content: flex-start;
 }
 
-.rack .name {
+/* ---- Effects */
+
+.rack {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2);
+}
+
+.rack ol {
+  display: contents;
+}
+
+.rack li {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  padding-left: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.rack li .name {
+  flex: 1;
+  justify-content: flex-start;
+  min-height: 34px;
+  color: var(--quiet);
+  font: var(--type-group);
+  cursor: grab;
+}
+
+.rack li:has([aria-checked="true"]) .name {
+  color: var(--text);
+}
+
+.rack li:has([aria-expanded="true"]) {
+  background: var(--raised);
+}
+
+.rack li .name[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+.rack li.moving {
+  opacity: 0.5;
+}
+
+.rack li.over {
+  background: color-mix(in srgb, var(--accent) 30%, var(--card));
+}
+
+.rack .grip {
+  display: grid;
+  place-items: center;
+  width: var(--target);
+  align-self: stretch;
+  color: var(--quiet);
   cursor: grab;
   touch-action: none;
 }
 
-.order {
-  width: 100%;
-  display: flex;
-  gap: 4px;
+.rack .grip .icon {
+  stroke-width: 3;
 }
 
-.order button {
-  margin: 0;
-  padding: 1px 8px;
-  font-size: 12px;
+.rack .module {
+  grid-column: 2;
+  grid-row: 1 / -1;
 }
 
-.browser li {
-  display: flex;
-  gap: 3px;
-  break-inside: avoid;
+.rack .controls {
+  justify-content: flex-start;
+  gap: var(--space-3);
 }
 
-.browser li button {
-  margin: 0 0 3px;
+.rack h3 ~ .controls {
+  gap: var(--space-2) var(--space-1);
 }
 
-.browser li .delete {
-  width: auto;
+.rack .choices {
+  flex: 1 1 200px;
+}
+
+.rack [data-group="Time"] {
+  flex-basis: 100%;
+}
+
+/* ---- Modulation routes */
+
+.patching {
+  display: grid;
+  grid-template-columns: calc(2 * var(--knob) + 2 * var(--space-4)) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+}
+
+.matrix {
+  display: grid;
+  gap: var(--space-2);
+  padding-left: var(--space-2);
+}
+
+.matrix p {
   color: var(--quiet);
+}
+
+.route {
+  display: grid;
+  grid-template-columns: 84px auto minmax(0, 1.2fr) minmax(60px, 1fr) 46px auto auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.route > .icon {
+  color: var(--quiet);
+}
+
+.route .pick,
+.route .both {
+  overflow: hidden;
+  background: var(--raised);
+  font: var(--type-label);
+}
+
+.route .both {
+  color: var(--quiet);
+}
+
+.route [aria-label^="src"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.route output {
+  text-align: right;
+  font: var(--type-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.route .via {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.route input {
+  appearance: none;
+  width: 100%;
+  height: var(--target);
+  background: none;
+  cursor: ew-resize;
+}
+
+/* Filled from the middle, as an amount can go either way. */
+.route input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(--round);
+  background: linear-gradient(
+    to right,
+    var(--lifted) min(50%, var(--at)),
+    var(--accent) min(50%, var(--at)) max(50%, var(--at)),
+    var(--lifted) max(50%, var(--at))
+  );
+}
+
+.route input::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: var(--round);
+  background: var(--text);
+}
+
+.picker {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.picker .pills button {
+  flex: none;
+}
+
+/* ---- Presets */
+
+.browser {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 0;
+  z-index: 4;
+  width: 440px;
+  padding: var(--space-3);
+  display: grid;
+  gap: var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.saving {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.saving button {
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .browser .shut {
   margin-left: auto;
+}
+
+.browser ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  gap: 2px var(--space-2);
+  max-height: min(320px, 60dvh);
+  overflow-y: auto;
+}
+
+.browser li {
+  display: flex;
+  min-width: 0;
+  border-radius: var(--radius-small);
+}
+
+.browser li:has([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--accent) 22%, var(--raised));
+}
+
+.browser li > button:first-child {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.browser li > [aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.browser .quiet.sure:not(:disabled) {
+  color: var(--danger);
+}
+
+@media (hover: hover) {
+  .browser li:hover {
+    background: var(--lifted);
+  }
+
+  /* Its space is kept, so nothing moves when it appears. */
+  .browser .delete:not(.sure, :focus-visible) {
+    opacity: 0;
+  }
+
+  .browser li:hover .delete {
+    opacity: 1;
+  }
+}
+
+.toast {
+  position: fixed;
+  bottom: var(--space-5);
+  left: 50%;
+  z-index: 6;
+  transform: translateX(-50%);
+  max-width: calc(100vw - var(--space-5));
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
+  background: var(--lifted);
+  box-shadow: var(--shadow);
+}
+
+.toast.error {
+  color: var(--danger);
+}
+
+/* ---- The foot */
+
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 24px;
+  color: var(--quiet);
+  font: var(--type-hint);
+}
+
+footer button {
+  min-height: 24px;
+}
+
+/* ---- Smaller windows and phones */
+
+@media (max-width: 999px) {
+  .kind > .icon {
+    display: none;
+  }
+}
+
+/* A phone on its side has no height to spare, and an ordinary window little width. */
+@media (max-width: 879px) {
+  nav .icon,
+  h1 span {
+    display: none;
+  }
+}
+
+@media (pointer: coarse), (max-width: 719px), (max-height: 479px) {
+  .sources .hint {
+    min-width: 72px;
+  }
+
+  .kind button {
+    padding: 0 12px;
+  }
+
+  .knob .amount {
+    min-height: 32px;
+    padding: 0 var(--space-2);
+  }
+
+  .rack li .name {
+    min-height: var(--target);
+  }
+
+  /* Any smaller and a phone zooms in on the field. */
+  .knob .entry,
+  .presets > input {
+    font-size: 16px;
+  }
+
+  /* There is no computer keyboard to play. */
+  .keys {
+    display: none;
+  }
+}
+
+@media (max-width: 719px) {
+  main {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+
+  h1 {
+    display: none;
+  }
+
+  .presets {
+    position: static;
+    flex: 1;
+  }
+
+  .browser {
+    left: var(--space-2);
+    right: var(--space-2);
+    top: 56px;
+    width: auto;
+  }
+
+  /* The pages move to the bottom, under the thumbs. */
+  nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 4;
+    padding: var(--space-1) var(--space-1) calc(var(--space-1) + env(safe-area-inset-bottom));
+    background: var(--card);
+  }
+
+  nav button {
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 48px;
+    padding: 0;
+    font: var(--type-label);
+  }
+
+  nav .icon {
+    display: block;
+    width: 20px;
+    height: 20px;
+  }
+
+  .toast {
+    bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+
+  .drawn,
+  .patching {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drawn > .group[data-group] {
+    grid-area: auto;
+  }
+
+  .wave {
+    flex: none;
+    height: 180px;
+  }
+
+  [data-group="Stages"] .controls {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    justify-items: center;
+  }
+
+  [aria-label$="Division"] {
+    flex-basis: 100%;
+  }
+
+  .matrix {
+    padding: 0;
+  }
+
+  .route {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+
+  .route input {
+    grid-column: 1 / 4;
+  }
+
+  .route .both {
+    grid-column: 1 / 3;
+  }
+
+  .route .via {
+    grid-column: 3;
+  }
+
+  .route .remove {
+    grid-area: 1 / 4;
+  }
+
+  .picker .pills button {
+    flex: 1 0 auto;
+  }
+
+  /* The chosen effect opens under its own row. */
+  .rack {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .rack .module {
+    margin-bottom: var(--space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }
