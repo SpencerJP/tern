@@ -8,7 +8,7 @@ Tested with `cargo xtask test` (a minimal VST3 host, `crates/test-host`), Rust 1
 
 | # | Question | In the test host | In Live 12 |
 |---|---|---|---|
-| 1 | VST3 loads, plays, saves and restores state | Pass. Sound starts on the exact sample of the note; reports 0 latency | Pass (user): loads, plays, gain survives save and reopen, so does the patch name, drawn automation moves the knob; the patch name is kept |
+| 1 | VST3 loads, plays, saves and restores state | Pass. Sound starts on the exact sample of the note; reports 0 latency | Pass (user): loads, plays, gain survives save and reopen, so does the patch name, drawn automation moves the knob |
 | 2 | Web view attaches, resizes, survives 20 open/close cycles | Pass, while automation and CLI edits were running | Pass (user): resize and repeated open/close |
 | 3 | Typing in a text field, and Space for transport | Partly: Space goes to the host only when no text field has focus | Pass (user): typing and Space |
 | 4 | Page reaches the instance's WebSocket | Pass | Pass (user): shows "Connected" |
