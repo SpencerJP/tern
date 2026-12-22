@@ -194,6 +194,7 @@ impl Audio {
                 }
             }
         }
+        self.extras.publish(&self.engine);
     }
 }
 

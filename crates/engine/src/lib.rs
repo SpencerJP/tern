@@ -167,6 +167,18 @@ impl Engine {
         }
     }
 
+    /// Where modulation has each parameter it moves, by the newest voice still sounding. For
+    /// showing on screen. Real-time safe.
+    pub fn modulated(&self, mut found: impl FnMut(usize, f32)) {
+        let sounding = self.voices.iter().filter(|v| v.is_active());
+        let Some(voice) = sounding.max_by_key(|v| v.age()) else {
+            return;
+        };
+        for param in self.mods.destinations() {
+            found(param, voice.param(param));
+        }
+    }
+
     /// Not real-time. Call before processing starts.
     pub fn prepare(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;

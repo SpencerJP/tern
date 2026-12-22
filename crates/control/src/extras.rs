@@ -5,7 +5,7 @@
 use std::{
     collections::BTreeMap,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -13,6 +13,7 @@ use std::{
 use rtrb::{Consumer, Producer, RingBuffer};
 use tern_engine::{
     Engine, FxOrder, LfoShape, ModTable, Point, Route, Table, UserTable,
+    modulation::MAX_ROUTES,
     patch::{lfo_source, table_slot},
 };
 
@@ -52,12 +53,18 @@ pub struct Extras {
     state: Mutex<State>,
     /// Counts changes to the routes and shapes, so clients know when to look again.
     version: AtomicU64,
+    live: Arc<Live>,
 }
+
+/// Where modulation has each parameter just now: the parameter's place plus one above, its value
+/// below, and zero for an unused slot. The audio thread writes, so there is no lock.
+type Live = [AtomicU64; MAX_ROUTES];
 
 /// The audio thread's end.
 pub struct ExtrasReceiver {
     changes: Consumer<Change>,
     used: Producer<Used>,
+    live: Arc<Live>,
 }
 
 pub fn extras() -> (Extras, ExtrasReceiver) {
@@ -71,11 +78,14 @@ pub fn extras() -> (Extras, ExtrasReceiver) {
         changes,
         used,
     };
+    let live: Arc<Live> = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
     let extras = Extras {
+        live: live.clone(),
         state: Mutex::new(state),
         version: AtomicU64::new(0),
     };
     let receiver = ExtrasReceiver {
+        live,
         changes: incoming,
         used: outgoing,
     };
@@ -134,6 +144,14 @@ impl State {
 }
 
 impl Extras {
+    /// The parameters modulation is moving, and where it has them.
+    pub fn live(&self) -> Vec<(usize, f32)> {
+        let slots = self.live.iter().map(|slot| slot.load(Ordering::Relaxed));
+        let used = slots.take_while(|packed| *packed != 0);
+        used.map(|packed| ((packed >> 32) as usize - 1, f32::from_bits(packed as u32)))
+            .collect()
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -316,6 +334,21 @@ impl Extras {
 }
 
 impl ExtrasReceiver {
+    /// Notes where modulation has things, for anyone watching. Call after processing. Real-time
+    /// safe.
+    pub fn publish(&self, engine: &Engine) {
+        let mut slots = self.live.iter();
+        engine.modulated(|param, value| {
+            if let Some(slot) = slots.next() {
+                let packed = (param as u64 + 1) << 32 | u64::from(value.to_bits());
+                slot.store(packed, Ordering::Relaxed);
+            }
+        });
+        for slot in slots {
+            slot.store(0, Ordering::Relaxed);
+        }
+    }
+
     /// Real-time safe.
     pub fn apply(&mut self, engine: &mut Engine) {
         // Only take a change if there is room to send the old object back.
@@ -375,6 +408,29 @@ mod tests {
         assert!(again.restore(["", "", "", ""]).is_empty());
         assert!(again.fx_order().is_empty());
         assert!(again.tables().is_empty() && again.routes().is_empty() && again.lfos().is_empty());
+    }
+
+    #[test]
+    fn what_the_audio_thread_publishes_can_be_read() {
+        let (extras, mut audio) = extras();
+        let mut engine = Engine::default();
+        engine.prepare(48_000.0);
+        extras.set_routes(vec![route("velocity")]).unwrap();
+        audio.apply(&mut engine);
+        engine.handle(tern_engine::Event::NoteOn {
+            note: 60,
+            velocity: 1.0,
+        });
+        let (mut left, mut right) = ([0.0; 64], [0.0; 64]);
+        engine.process([&mut left, &mut right], &[], &Default::default());
+        audio.publish(&engine);
+        let level = tern_engine::layout().index_of("osc1.level").unwrap();
+        let live = extras.live();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].0, level);
+        engine.reset();
+        audio.publish(&engine);
+        assert!(extras.live().is_empty());
     }
 
     #[test]

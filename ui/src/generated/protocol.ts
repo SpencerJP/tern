@@ -20,6 +20,8 @@ modulatable: boolean, };
 
 export type InstanceInfo = { id: string, product: string, version: string, branch: string, commit: string, worktree: string, };
 
+export type LiveValue = { id: string, value: number, };
+
 export type RouteInfo = { src: string, dst: string, 
 /**
  * -1 to 1 of the knob's travel.
@@ -44,4 +46,4 @@ fx_order: Array<string>,
 /**
  * Every modulation source's name.
  */
-sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, fx_order: Array<string>, } | { "type": "history", undo: boolean, redo: boolean, } | { "type": "presets", seq: number, names: Array<string>, } | { "type": "table", seq: number, osc: string, frames: Array<Array<number>>, } | { "type": "response", seq: number, filter: string, db: Array<number>, } | { "type": "value", seq: number, id: string, value: number, } | { "type": "ok", seq: number, note: string | null, } | { "type": "error", seq: number, message: string, } | { "type": "changed", id: string, value: number, } | { "type": "patch", name: string, };
+sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, fx_order: Array<string>, } | { "type": "history", undo: boolean, redo: boolean, } | { "type": "presets", seq: number, names: Array<string>, } | { "type": "table", seq: number, osc: string, frames: Array<Array<number>>, } | { "type": "response", seq: number, filter: string, db: Array<number>, } | { "type": "live", values: Array<LiveValue>, } | { "type": "value", seq: number, id: string, value: number, } | { "type": "ok", seq: number, note: string | null, } | { "type": "error", seq: number, message: string, } | { "type": "changed", id: string, value: number, } | { "type": "patch", name: string, };

@@ -16,7 +16,9 @@ use tern_engine::{
     modules::{filter, osc},
     patch::table_slot,
 };
-use tern_protocol::{Command, InstanceInfo, LfoInfo, ParamInfo, Request, RouteInfo, ServerMessage};
+use tern_protocol::{
+    Command, InstanceInfo, LfoInfo, LiveValue, ParamInfo, Request, RouteInfo, ServerMessage,
+};
 use tungstenite::{
     Message, WebSocket,
     handshake::server::{ErrorResponse, Request as HttpRequest, Response},
@@ -260,6 +262,7 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
     let version = || shared.target.extras().map_or(0, Extras::version);
     let mut known_version = version();
     let mut known_history = (false, false);
+    let mut known_live = Vec::new();
     while !shared.stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -333,6 +336,20 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
                 if send(socket, &message).is_err() {
                     return;
                 }
+            }
+        }
+        let live = shared.target.extras().map(Extras::live).unwrap_or_default();
+        if live != known_live {
+            known_live = live;
+            let values = known_live.iter().filter_map(|(index, value)| {
+                let id = layout().params.get(*index)?.id.clone();
+                Some(LiveValue { id, value: *value })
+            });
+            let message = ServerMessage::Live {
+                values: values.collect(),
+            };
+            if send(socket, &message).is_err() {
+                return;
             }
         }
         if history != known_history {

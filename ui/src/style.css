@@ -1512,3 +1512,12 @@ footer button {
 [data-group="Type"] h3 {
   display: none;
 }
+
+/* ---- Where a modulated knob is set, while the dial moves. */
+
+.dial .set {
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.55;
+}

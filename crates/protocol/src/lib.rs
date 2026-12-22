@@ -22,6 +22,13 @@ pub struct ParamInfo {
     pub modulatable: bool,
 }
 
+/// Where modulation has a parameter just now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct LiveValue {
+    pub id: String,
+    pub value: f32,
+}
+
 /// One row of the modulation matrix.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct RouteInfo {
@@ -158,6 +165,9 @@ pub enum ServerMessage {
         filter: String,
         db: Vec<f32>,
     },
+    /// Sent as modulation moves parameters. One that is not listed is where it was set.
+    #[serde(rename = "live")]
+    Live { values: Vec<LiveValue> },
     #[serde(rename = "value")]
     Value { seq: u32, id: String, value: f32 },
     #[serde(rename = "ok")]
@@ -188,6 +198,7 @@ pub fn typescript() -> String {
     let types = [
         ParamInfo::decl(&config),
         InstanceInfo::decl(&config),
+        LiveValue::decl(&config),
         RouteInfo::decl(&config),
         LfoInfo::decl(&config),
         Command::decl(&config),

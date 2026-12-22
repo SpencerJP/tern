@@ -148,6 +148,7 @@ impl Plugin for Tern {
         }
         let out = [&mut left[pos..], &mut right[pos..]];
         self.engine.process(out, &[], &transport);
+        self.extras.publish(&self.engine);
         ProcessStatus::KeepAlive
     }
 }

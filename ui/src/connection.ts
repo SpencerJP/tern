@@ -76,6 +76,24 @@ function complain(error: string) {
   forgetError = setTimeout(() => update({ error: "" }), 6000);
 }
 let socket: WebSocket | undefined;
+
+// Kept apart from the rest, because it changes many times a second.
+let moving: ReadonlyMap<string, number> = new Map();
+const watchers = new Set<() => void>();
+
+/** Where modulation has each parameter it is moving. */
+export const live = {
+  subscribe(listener: () => void) {
+    watchers.add(listener);
+    return () => void watchers.delete(listener);
+  },
+  get: (id: string) => moving.get(id),
+};
+
+function moveTo(next: ReadonlyMap<string, number>) {
+  moving = next;
+  for (const watcher of watchers) watcher();
+}
 let seq = 0;
 
 function update(change: Partial<Snapshot>) {
@@ -120,6 +138,8 @@ function connect() {
       if (mine) lfos.set(drawing, mine);
       const revision = snapshot.revision + 1;
       update({ routes: message.routes, fxOrder: message.fx_order, lfos, revision });
+    } else if (message.type === "live") {
+      moveTo(new Map(message.values.map((v) => [v.id, v.value])));
     } else if (message.type === "history") {
       update({ history: { undo: message.undo, redo: message.redo } });
     } else if (message.type === "presets") {
@@ -139,6 +159,7 @@ function connect() {
     }
   };
   current.onclose = () => {
+    moveTo(new Map());
     if (socket !== current) return;
     update({ connected: false });
     setTimeout(connect, 1000);

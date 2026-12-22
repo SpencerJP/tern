@@ -555,3 +555,33 @@ fn an_envelope_on_pitch_drops_into_the_note() {
     assert!((pitch(settled, 48_000.0) - 110.0).abs() < 3.0);
     assert!(pitch(start, 48_000.0) > 250.0);
 }
+
+#[test]
+fn modulated_values_can_be_watched() {
+    let mut synth = engine(48_000.0, &[("filter1.on", 1.0), ("filter1.cutoff", 500.0)]);
+    let cutoff = index("filter1.cutoff");
+    let route = modulation::Route {
+        src: "env1".into(),
+        dst: "filter1.cutoff".into(),
+        amount: 0.3,
+        bipolar: false,
+        via: None,
+    };
+    synth.swap_mods(ModTable::build(&[route]).0);
+    let watch = |synth: &Engine| {
+        let mut seen = Vec::new();
+        synth.modulated(|param, value| seen.push((param, value)));
+        seen
+    };
+    assert!(
+        watch(&synth).is_empty(),
+        "nothing moves while nothing plays"
+    );
+    render_with(&mut synth, 4096, 64, &[note_on(0, 60)]);
+    let seen = watch(&synth);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, cutoff);
+    assert!(seen[0].1 > 600.0, "{seen:?}");
+    render_with(&mut synth, 48_000, 64, &[note_off(0, 60)]);
+    assert!(watch(&synth).is_empty());
+}
