@@ -1550,3 +1550,116 @@ footer button {
   margin-left: var(--space-2);
   color: var(--quiet);
 }
+
+/* ---- The wavetable editor. */
+
+.waveview {
+  position: relative;
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.waveview .edit {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+}
+
+.waveedit {
+  width: min(720px, 100% - 2 * var(--space-3));
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-large);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.waveedit::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.waveedit header,
+.waveedit footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.waveedit h2,
+.waveedit .shut {
+  margin-right: auto;
+}
+
+.waveedit .shut {
+  margin: 0 0 0 auto;
+}
+
+.waveedit p {
+  margin: var(--space-2) 0 var(--space-1);
+  color: var(--quiet);
+}
+
+.waveedit footer {
+  margin-top: var(--space-2);
+}
+
+.waveedit small {
+  color: var(--quiet);
+}
+
+.waveedit .draw {
+  display: block;
+  width: 100%;
+  height: clamp(80px, 24vh, 200px);
+  border-radius: var(--radius-small);
+  background: var(--well);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.waveedit .draw + p + .draw {
+  height: clamp(56px, 14vh, 120px);
+}
+
+.waveedit .draw path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.waveedit .draw line {
+  stroke: var(--lifted);
+}
+
+.waveedit .draw rect {
+  fill: var(--accent);
+}
+
+.waveedit {
+  height: fit-content;
+}
+
+.waveedit footer {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.waveedit footer button {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+}
+
+.waveedit footer button:disabled {
+  opacity: 0.45;
+}
+
+.waveedit footer span {
+  margin-left: var(--space-3);
+  color: var(--quiet);
+}

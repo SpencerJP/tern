@@ -21,7 +21,7 @@ use tern_engine::{
     modules::osc::TYPES,
     patch::{parse_value, table_slot},
 };
-use tern_protocol::{Command, ServerMessage};
+use tern_protocol::{Command, ServerMessage, TableEdit};
 
 const USAGE: &str = "\
 tern describe [<id>]          modules, parameters and ranges
@@ -46,6 +46,10 @@ tern preset ls [<tag>]        built-in presets and those in ~/.tern/presets
 tern preset load|save|rm <name>    (save takes --tag <word>, repeatable)
 tern undo | redo              reverse edits made through the UI or this command
 tern wavetable <osc> <file.wav|none>    import a wavetable, such as osc1 my.wav
+tern wavetable <osc> show <frame>   frames count from 1; a built-in table is copied first
+tern wavetable <osc> draw <frame> <v,v,...>   one cycle, values -1 to 1
+tern wavetable <osc> harmonics <frame> <level,level,...>
+tern wavetable <osc> copy|remove <frame>      | morph <count>
 tern mod ls                   the modulation routes
 tern mod add <source> <id> <percent>    [--bipolar] [--via <source>]
 tern mod rm <number>|all
@@ -178,6 +182,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         "preset" if !operands.is_empty() => preset(connect(wanted)?, operands, options.tags),
         "fx" => modulate::effects(operands, wanted),
         "wavetable" if operands.len() == 2 => wavetable(&operands[0], &operands[1], wanted),
+        "wavetable" if operands.len() > 2 => frames(connect(wanted)?, operands, json),
         "mod" if !operands.is_empty() => {
             modulate::matrix(operands, options.bipolar, options.via, wanted)
         }
@@ -432,6 +437,63 @@ fn wavetable(osc: &str, file: &str, wanted: Option<String>) -> Result<(), Failur
         println!("ok {osc} plays {name}");
     } else {
         println!("ok {osc} unloaded");
+    }
+    Ok(())
+}
+
+/// `wavetable <osc> show|draw|harmonics|copy|remove|morph ...`.
+fn frames(mut client: Client, words: &[String], json: bool) -> Result<(), Failure> {
+    let usage = || Failure::Usage("wrong arguments for `wavetable`".into());
+    let [osc, verb, number, rest @ ..] = words else {
+        return Err(usage());
+    };
+    let count: u32 = number.parse().ok().filter(|n| *n > 0).ok_or_else(usage)?;
+    let frame = count - 1;
+    let values = || -> Result<Vec<f32>, Failure> {
+        let [list] = rest else {
+            return Err(usage());
+        };
+        list.split(',')
+            .map(|v| v.trim().parse().map_err(|_| usage()))
+            .collect()
+    };
+    let edit = match verb.as_str() {
+        "show" if rest.is_empty() => None,
+        "draw" => Some(TableEdit::Draw {
+            frame,
+            points: values()?,
+        }),
+        "harmonics" => Some(TableEdit::Harmonics {
+            frame,
+            levels: values()?,
+        }),
+        "copy" if rest.is_empty() => Some(TableEdit::Copy { frame }),
+        "remove" if rest.is_empty() => Some(TableEdit::Remove { frame }),
+        "morph" if rest.is_empty() => Some(TableEdit::Morph { count }),
+        _ => return Err(usage()),
+    };
+    let osc = osc.clone();
+    if let Some(edit) = edit {
+        client.request(Command::EditWavetable { osc, edit })?;
+        println!("ok");
+        return Ok(());
+    }
+    let reply = client.request(Command::ViewFrame { osc, frame })?;
+    if json {
+        println!("{}", to_json(&reply)?);
+    } else if let ServerMessage::Frame {
+        frame,
+        count,
+        harmonics,
+        ..
+    } = reply
+    {
+        let levels: Vec<String> = harmonics.iter().map(|h| format!("{h:.2}")).collect();
+        println!(
+            "frame {} of {count}\nharmonics {}",
+            frame + 1,
+            levels.join(",")
+        );
     }
     Ok(())
 }

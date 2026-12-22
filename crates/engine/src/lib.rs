@@ -20,7 +20,7 @@ pub use module::{
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::Patch;
 pub use rack::{FxOrder, MAX_EFFECTS};
-pub use user_table::UserTable;
+pub use user_table::{FrameEdit, UserTable, harmonics};
 
 pub use tern_dsp::Wavetable as Table;
 use tern_dsp::{FlushToZero, LinearSmoother, Random, Wavetable, db_to_gain};

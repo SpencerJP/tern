@@ -1,7 +1,7 @@
 //! The main oscillator: a wavetable with unison and a warp. Its `Basic` type reads a table of
 //! classic shapes.
 
-use tern_dsp::{Random, Wavetable, note_to_hz};
+use tern_dsp::{FRAME, Random, Wavetable, note_to_hz};
 
 use super::{
     tables::{self, tables},
@@ -113,6 +113,31 @@ pub fn preview(kind: f32, shape: f32, table: f32, imported: Option<&Wavetable>) 
                 .map(|i| reader.sample(i as f32 / VIEW_POINTS as f32, position))
                 .collect()
         })
+        .collect()
+}
+
+/// Every frame of the built-in wave these settings play, one after another, to start editing
+/// from. Empty for an imported one. Not for the audio thread.
+pub fn built_in(kind: f32, shape: f32, table: f32) -> Vec<f32> {
+    let (found, only) = match kind as usize {
+        0 => {
+            let place = shape / (SHAPES.len() - 1) as f32;
+            (Some(&tables().basic), Some(place))
+        }
+        1 => (tables().factory.get(table as usize), None),
+        _ => (None, None),
+    };
+    let Some(found) = found else {
+        return Vec::new();
+    };
+    let count = only.map_or(found.frames(), |_| 1);
+    let reader = found.reader(1.0 / FRAME as f32);
+    (0..count)
+        .flat_map(|frame| {
+            let position = only.unwrap_or(frame as f32 / (count.max(2) - 1) as f32);
+            (0..FRAME).map(move |i| (i as f32 / FRAME as f32, position))
+        })
+        .map(|(phase, position)| reader.sample(phase, position))
         .collect()
 }
 

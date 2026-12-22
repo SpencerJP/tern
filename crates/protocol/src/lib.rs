@@ -24,6 +24,33 @@ pub struct ParamInfo {
     pub modulatable: bool,
 }
 
+/// One change to a wavetable. Frames count from 0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum TableEdit {
+    /// One cycle as a line through these values, -1 to 1.
+    Draw {
+        frame: u32,
+        points: Vec<f32>,
+    },
+    /// One cycle as a sum of sines, the first level being the fundamental's.
+    Harmonics {
+        frame: u32,
+        levels: Vec<f32>,
+    },
+    /// Puts a copy after the frame.
+    Copy {
+        frame: u32,
+    },
+    Remove {
+        frame: u32,
+    },
+    /// Makes this many frames, going evenly through the ones there are.
+    Morph {
+        count: u32,
+    },
+}
+
 /// Where modulation has a parameter just now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct LiveValue {
@@ -119,6 +146,13 @@ pub enum Command {
     },
     #[serde(rename = "preset.delete")]
     DeletePreset { name: String },
+    /// Changes an oscillator's wavetable. A built-in one is copied first, and the oscillator
+    /// switched over to the copy.
+    #[serde(rename = "wavetable.edit")]
+    EditWavetable { osc: String, edit: TableEdit },
+    /// Asks for one frame of an oscillator's wavetable.
+    #[serde(rename = "wavetable.frame")]
+    ViewFrame { osc: String, frame: u32 },
     /// Asks what an oscillator's wavetable looks like.
     #[serde(rename = "wavetable.view")]
     ViewTable { osc: String },
@@ -182,6 +216,17 @@ pub enum ServerMessage {
     /// Sent as modulation moves parameters. One that is not listed is where it was set.
     #[serde(rename = "live")]
     Live { values: Vec<LiveValue> },
+    #[serde(rename = "frame")]
+    Frame {
+        seq: u32,
+        osc: String,
+        /// Which one this is, from 0, and how many there are.
+        frame: u32,
+        count: u32,
+        samples: Vec<f32>,
+        /// The first harmonics, the loudest being 1.
+        harmonics: Vec<f32>,
+    },
     #[serde(rename = "value")]
     Value { seq: u32, id: String, value: f32 },
     #[serde(rename = "ok")]
@@ -213,6 +258,7 @@ pub fn typescript() -> String {
         ParamInfo::decl(&config),
         InstanceInfo::decl(&config),
         LiveValue::decl(&config),
+        TableEdit::decl(&config),
         RouteInfo::decl(&config),
         LfoInfo::decl(&config),
         Command::decl(&config),
