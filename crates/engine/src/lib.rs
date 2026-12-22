@@ -4,7 +4,7 @@
 //! renders is what Live plays.
 
 mod module;
-mod modules;
+pub mod modules;
 pub mod params;
 pub mod patch;
 pub mod registry;
@@ -14,7 +14,8 @@ pub use module::{BlockCtx, CHUNK, ModSource, Oscillator, ParamBlock};
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::Patch;
 
-use tern_dsp::{FlushToZero, LinearSmoother, Random, db_to_gain};
+pub use tern_dsp::Wavetable as Table;
+use tern_dsp::{FlushToZero, LinearSmoother, Random, Wavetable, db_to_gain};
 use voice::Voice;
 
 pub const MAX_VOICES: usize = 32;
@@ -57,6 +58,8 @@ pub struct Engine {
     start: Vec<f32>,
     end: Vec<f32>,
     random: Random,
+    /// The user's wavetable for each oscillator.
+    imported: [Option<Box<Wavetable>>; modules::osc::SLOTS],
     /// Samples processed since the last reset. Chunk boundaries follow this, not the host's
     /// buffers, so the buffer size does not change the sound.
     clock: u64,
@@ -73,6 +76,9 @@ impl Engine {
     /// Allocates everything the engine will ever use.
     pub fn new(config: EngineConfig) -> Self {
         let defaults = layout().defaults();
+        // Built now, because the first use allocates.
+        modules::tables::tables();
+        modules::noise::samples();
         Self {
             config,
             sample_rate: 48_000.0,
@@ -81,6 +87,7 @@ impl Engine {
             start: defaults.clone(),
             end: defaults,
             random: Random::new(config.seed),
+            imported: Default::default(),
             clock: 0,
             notes_started: 0,
         }
@@ -96,6 +103,19 @@ impl Engine {
             voice.prepare(sample_rate);
         }
         self.reset();
+    }
+
+    /// Gives oscillator `osc` (from 0) a wavetable, or takes it away. Real-time safe, but the
+    /// returned one must be dropped off the audio thread.
+    pub fn swap_table(
+        &mut self,
+        osc: usize,
+        table: Option<Box<Wavetable>>,
+    ) -> Option<Box<Wavetable>> {
+        match self.imported.get_mut(osc) {
+            Some(slot) => std::mem::replace(slot, table),
+            None => table,
+        }
     }
 
     /// Silences everything and applies pending parameter changes at once.
@@ -200,7 +220,14 @@ impl Engine {
         left.fill(0.0);
         right.fill(0.0);
         for voice in self.voices.iter_mut().filter(|v| v.is_active()) {
-            voice.render(left, right, &self.start, &self.end, self.sample_rate);
+            voice.render(
+                left,
+                right,
+                &self.start,
+                &self.end,
+                self.sample_rate,
+                &self.imported,
+            );
         }
         // The master module is first in the registry, so its parameters start at 0.
         let gain = modules::master::GAIN;

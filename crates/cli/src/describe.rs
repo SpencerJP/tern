@@ -99,7 +99,7 @@ mod tests {
         let index = describe(None, false).unwrap();
         assert!(index.lines().count() < 12, "{index}");
         let slot = describe(Some("osc2"), false).unwrap();
-        assert_eq!(slot.lines().count(), 9);
+        assert_eq!(slot.lines().count(), 18);
         let one = describe(Some("osc1.basic.shape"), false).unwrap();
         assert!(
             one.contains("Sine|Saw|Square|Triangle  default Saw"),

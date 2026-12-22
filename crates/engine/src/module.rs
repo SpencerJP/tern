@@ -1,7 +1,19 @@
 //! What a module implements. Calls happen once per chunk per voice, never per sample.
 
+use tern_dsp::{Random, Wavetable};
+
+use crate::params::{ParamDesc, Range, Unit};
+
 /// The longest stretch of samples processed in one go. Chunks also end at every note event.
 pub const CHUNK: usize = 32;
+
+/// Every oscillator starts its parameters with these five, which the engine handles itself:
+/// [`on`], [`level`], [`pan`], [`phase`], [`random_phase`].
+pub const ON: usize = 0;
+pub const LEVEL: usize = 1;
+pub const PAN: usize = 2;
+pub const PHASE: usize = 3;
+pub const RANDOM: usize = 4;
 
 /// One module slot's parameter values for the current chunk, in the order of its descriptions.
 #[derive(Debug, Clone, Copy)]
@@ -22,18 +34,24 @@ impl ParamBlock<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct BlockCtx {
+#[derive(Clone, Copy)]
+pub struct BlockCtx<'a> {
     pub sample_rate: f32,
     /// The voice's MIDI note.
     pub note: f32,
+    /// The next oscillator's output, for FM, AM and RM. As long as the chunk.
+    pub modulator: &'a [f32],
+    /// The wavetable loaded into this slot by the user, if any.
+    pub imported: Option<&'a Wavetable>,
 }
 
-/// Per-voice sound source. It writes mono at full level; the engine applies level and pan.
+/// Per-voice sound source. It writes stereo at full level; the engine applies level and pan.
 pub trait Oscillator: Send {
-    /// `phase` is in 0..1 cycles.
-    fn reset(&mut self, phase: f32);
-    fn process(&mut self, out: &mut [f32], params: ParamBlock, cx: &BlockCtx);
+    /// Starts a note. `phase` and `spread` are in cycles; each copy starts at `phase` plus a
+    /// random part of `spread`.
+    fn reset(&mut self, phase: f32, spread: f32, random: &mut Random);
+    /// Overwrites both buffers, which are as long as each other and at most `CHUNK`.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], params: ParamBlock, cx: &BlockCtx);
 }
 
 /// Per-voice control signal in 0..1.
@@ -45,4 +63,72 @@ pub trait ModSource: Send {
     fn note_off(&mut self);
     fn process(&mut self, out: &mut [f32], params: ParamBlock);
     fn is_finished(&self) -> bool;
+}
+
+/// A knob that changes smoothly.
+pub const fn number(
+    id: &'static str,
+    name: &'static str,
+    range: Range,
+    default: f32,
+    unit: Unit,
+) -> ParamDesc {
+    ParamDesc {
+        id,
+        name,
+        range,
+        default,
+        unit,
+        smoothing_ms: 5.0,
+        modulatable: true,
+    }
+}
+
+/// A switch, choice or whole number.
+pub const fn stepped(
+    id: &'static str,
+    name: &'static str,
+    range: Range,
+    default: f32,
+) -> ParamDesc {
+    ParamDesc {
+        id,
+        name,
+        range,
+        default,
+        unit: Unit::None,
+        smoothing_ms: 0.0,
+        modulatable: false,
+    }
+}
+
+pub const fn percent(id: &'static str, name: &'static str, default: f32) -> ParamDesc {
+    let range = Range::Linear {
+        min: 0.0,
+        max: 100.0,
+    };
+    number(id, name, range, default, Unit::Percent)
+}
+
+pub const fn both_ways(id: &'static str, name: &'static str, unit: Unit) -> ParamDesc {
+    let range = Range::Linear {
+        min: -100.0,
+        max: 100.0,
+    };
+    number(id, name, range, 0.0, unit)
+}
+
+/// The five parameters every oscillator starts with. `random` is how random the start phase is.
+pub const fn shared_params(random: f32) -> [ParamDesc; 5] {
+    [
+        // Ramped, so switching an oscillator does not click.
+        ParamDesc {
+            smoothing_ms: 5.0,
+            ..stepped("on", "On", Range::Bool, 0.0)
+        },
+        percent("level", "Level", 75.0),
+        both_ways("pan", "Pan", Unit::Percent),
+        percent("phase", "Phase", 25.0),
+        percent("random", "Random Phase", random),
+    ]
 }

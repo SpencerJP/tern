@@ -25,3 +25,30 @@ osc3.octave
 osc3.semi
 osc3.fine
 osc3.basic.shape = Sine|Saw|Square|Triangle
+osc1.type = Basic|Wavetable|Imported
+osc1.wt.table = Basic Shapes|Pulse Width|Harmonic Sweep|Vowels|Organ|FM
+osc1.wt.position
+osc1.unison
+osc1.detune
+osc1.blend
+osc1.width
+osc1.warp = Off|Sync|Bend +|Bend -|PWM|Asym|Mirror|FM|AM|RM
+osc1.warp.amount
+osc2.type = Basic|Wavetable|Imported
+osc2.wt.table = Basic Shapes|Pulse Width|Harmonic Sweep|Vowels|Organ|FM
+osc2.wt.position
+osc2.unison
+osc2.detune
+osc2.blend
+osc2.width
+osc2.warp = Off|Sync|Bend +|Bend -|PWM|Asym|Mirror|FM|AM|RM
+osc2.warp.amount
+osc3.type = Basic|Wavetable|Imported
+osc3.wt.table = Basic Shapes|Pulse Width|Harmonic Sweep|Vowels|Organ|FM
+osc3.wt.position
+osc3.unison
+osc3.detune
+osc3.blend
+osc3.width
+osc3.warp = Off|Sync|Bend +|Bend -|PWM|Asym|Mirror|FM|AM|RM
+osc3.warp.amount

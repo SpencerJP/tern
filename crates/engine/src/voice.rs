@@ -1,10 +1,9 @@
 //! One playing note: its oscillators and its volume envelope.
 
-use tern_dsp::{LinearSmoother, Random};
+use tern_dsp::{LinearSmoother, Random, Wavetable};
 
 use crate::{
-    module::{BlockCtx, CHUNK, ModSource, Oscillator, ParamBlock},
-    modules::basic_osc,
+    module::{BlockCtx, CHUNK, LEVEL, ModSource, ON, Oscillator, PAN, PHASE, ParamBlock, RANDOM},
     params::{Layout, Slot},
     registry::Factory,
 };
@@ -116,10 +115,9 @@ impl Voice {
         } else {
             self.velocity.snap(velocity);
             for osc in &mut self.oscillators {
-                let phase = params[osc.slot.first + basic_osc::PHASE].target();
-                let spread = params[osc.slot.first + basic_osc::RANDOM].target();
-                let phase = phase + spread * random.next_value();
-                osc.unit.reset(phase / 100.0);
+                let phase = params[osc.slot.first + PHASE].target();
+                let spread = params[osc.slot.first + RANDOM].target();
+                osc.unit.reset(phase / 100.0, spread / 100.0, random);
             }
         }
         self.note = note;
@@ -149,6 +147,7 @@ impl Voice {
         start: &[f32],
         end: &[f32],
         sample_rate: f32,
+        imported: &[Option<Box<Wavetable>>],
     ) {
         let len = left.len();
         let mut volume = [0.0; CHUNK];
@@ -160,35 +159,52 @@ impl Voice {
             *value *= self.velocity.next_value();
         }
 
-        let cx = BlockCtx {
-            sample_rate,
-            note: f32::from(self.note),
-        };
-        let mut samples = [0.0; CHUNK];
-        let samples = &mut samples[..len];
-        for osc in &mut self.oscillators {
+        // Last to first, so each oscillator can be modulated by the one after it.
+        let mut samples = [[0.0; CHUNK]; 2];
+        let mut previous = [0.0; CHUNK];
+        let mut previous_kind = "";
+        for (index, osc) in self.oscillators.iter_mut().enumerate().rev() {
+            let kind = osc.slot.module.id;
+            let mut modulator = [0.0; CHUNK];
+            if kind == previous_kind {
+                modulator = previous;
+            }
+            previous = [0.0; CHUNK];
+            previous_kind = kind;
+
             let params = block(osc.slot, start, end);
-            let (on_from, on_to) = params.ramp(basic_osc::ON);
+            let (on_from, on_to) = params.ramp(ON);
             if on_from == 0.0 && on_to == 0.0 {
                 continue;
             }
-            osc.unit.process(samples, params, &cx);
+            let cx = BlockCtx {
+                sample_rate,
+                note: f32::from(self.note),
+                modulator: &modulator[..len],
+                // Numbered slots come first in the list, so this is the slot's number.
+                imported: imported.get(index).and_then(Option::as_deref),
+            };
+            let [from_left, from_right] = &mut samples;
+            osc.unit
+                .process(&mut from_left[..len], &mut from_right[..len], params, &cx);
+            for i in 0..len {
+                previous[i] = 0.5 * (from_left[i] + from_right[i]);
+            }
             let gains = |on: f32, level: f32, pan: f32| {
                 let gain = on * level / 100.0;
                 let pan = pan / 100.0;
                 (gain * (1.0 - pan).min(1.0), gain * (1.0 + pan).min(1.0))
             };
-            let (level_from, level_to) = params.ramp(basic_osc::LEVEL);
-            let (pan_from, pan_to) = params.ramp(basic_osc::PAN);
+            let (level_from, level_to) = params.ramp(LEVEL);
+            let (pan_from, pan_to) = params.ramp(PAN);
             let from = gains(on_from, level_from, pan_from);
             let to = gains(on_to, level_to, pan_to);
             let step_left = (to.0 - from.0) / len as f32;
             let step_right = (to.1 - from.1) / len as f32;
             for i in 0..len {
-                let value = samples[i] * volume[i];
                 let t = (i + 1) as f32;
-                left[i] += value * (from.0 + step_left * t);
-                right[i] += value * (from.1 + step_right * t);
+                left[i] += from_left[i] * volume[i] * (from.0 + step_left * t);
+                right[i] += from_right[i] * volume[i] * (from.1 + step_right * t);
             }
         }
 

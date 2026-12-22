@@ -62,6 +62,17 @@ fn processing_never_touches_the_heap() {
         let out = [&mut left[..], &mut right[..]];
         engine.process(out, &events, &Transport::default());
     }
+    // Every oscillator type and warp while notes are sounding.
+    for choice in 0..16 {
+        for (i, param) in params.iter().enumerate() {
+            let id = param.id.as_str();
+            if id.ends_with(".type") || id.ends_with(".warp") || id.ends_with(".table") {
+                engine.set_param(i, choice as f32);
+            }
+        }
+        let out = [&mut left[..], &mut right[..]];
+        engine.process(out, &events, &Transport::default());
+    }
     engine.handle(Event::AllNotesOff);
     engine.reset();
     FORBIDDEN.with(|f| f.set(false));

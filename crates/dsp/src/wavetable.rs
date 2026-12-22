@@ -118,6 +118,19 @@ impl Wavetable {
         }
     }
 
+    /// Scales the whole table so that its loudest sample is 1.
+    pub fn normalize(&mut self) {
+        // The first copy has every harmonic, so it has the peak that matters.
+        let end = self
+            .levels
+            .get(1)
+            .map_or(self.data.len(), |next| next.start);
+        let peak = self.data[..end].iter().fold(0.0f32, |p, v| p.max(v.abs()));
+        if peak > 1e-9 {
+            self.data.iter_mut().for_each(|v| *v /= peak);
+        }
+    }
+
     pub fn frames(&self) -> usize {
         self.frames
     }

@@ -75,6 +75,13 @@ fn block_size_does_not_change_the_sound() {
         ("osc3.random", 100.0),
         ("env1.decay", 0.05),
         ("env1.sustain", 40.0),
+        ("osc1.type", 1.0),
+        ("osc1.wt.position", 40.0),
+        ("osc1.unison", 7.0),
+        ("osc1.warp", 7.0),
+        ("osc1.warp.amount", 30.0),
+        ("sub.on", 1.0),
+        ("noise.on", 1.0),
     ];
     let events = [
         note_on(100, 45),
@@ -171,4 +178,101 @@ fn random_settings_stay_bounded() {
     synth.prepare(48_000.0);
     let (out, _) = render_with(&mut synth, 64, 64, &[note_on(0, 69)]);
     assert!(out.iter().all(|s| s.is_finite()));
+}
+
+/// One second of a held A4 (440 Hz), after the start has settled.
+fn held(settings: &[(&str, f32)]) -> (Vec<f32>, Vec<f32>) {
+    let mut synth = engine(48_000.0, settings);
+    let (left, right) = render_with(&mut synth, 52_800, 512, &[note_on(0, 69)]);
+    (left[4800..].to_vec(), right[4800..].to_vec())
+}
+
+fn rising_crossings(samples: &[f32]) -> usize {
+    samples
+        .windows(2)
+        .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+        .count()
+}
+
+#[test]
+fn unison_spreads_the_sound_across_both_sides() {
+    let (left, right) = held(&[]);
+    assert_eq!(left, right, "one copy is in the middle");
+    let (left, right) = held(&[("osc1.unison", 7.0)]);
+    assert_ne!(left, right);
+    let (left, right) = held(&[("osc1.unison", 7.0), ("osc1.width", 0.0)]);
+    assert_eq!(left, right);
+}
+
+#[test]
+fn every_table_type_and_warp_makes_its_own_sound() {
+    let mut heard: Vec<Vec<f32>> = Vec::new();
+    for table in 0..modules::tables::NAMES.len() {
+        let settings = [
+            ("osc1.type", 1.0),
+            ("osc1.wt.table", table as f32),
+            ("osc1.wt.position", 60.0),
+        ];
+        heard.push(held(&settings).0);
+    }
+    // The second oscillator is silent, but still modulates the first.
+    for warp in 1..modules::warps::NAMES.len() {
+        let settings = [
+            ("osc1.warp", warp as f32),
+            ("osc1.warp.amount", 60.0),
+            ("osc2.on", 1.0),
+            ("osc2.level", 0.0),
+            ("osc2.octave", 1.0),
+        ];
+        heard.push(held(&settings).0);
+    }
+    for (i, sound) in heard.iter().enumerate() {
+        assert!(sound.iter().any(|s| s.abs() > 0.01), "sound {i} is silent");
+        let same = heard.iter().skip(i + 1).any(|other| other == sound);
+        assert!(!same, "sound {i} repeats another");
+    }
+}
+
+#[test]
+fn modulation_needs_the_next_oscillator() {
+    let fm = [("osc1.warp", 7.0), ("osc1.warp.amount", 60.0)];
+    assert_eq!(held(&fm), held(&[]));
+}
+
+#[test]
+fn the_sub_plays_below_the_note() {
+    let (left, _) = held(&[("osc1.on", 0.0), ("sub.on", 1.0)]);
+    let found = rising_crossings(&left);
+    assert!((219..=221).contains(&found), "{found} Hz");
+}
+
+#[test]
+fn noise_can_play_once_or_loop() {
+    let tail = |once: f32| {
+        let settings = [("osc1.on", 0.0), ("noise.on", 1.0), ("noise.oneshot", once)];
+        let mut synth = engine(48_000.0, &settings);
+        let (left, _) = render_with(&mut synth, 96_000, 512, &[note_on(0, 60)]);
+        left[90_000..].iter().any(|s| *s != 0.0)
+    };
+    assert!(tail(0.0));
+    assert!(!tail(1.0));
+}
+
+#[test]
+fn a_loaded_wavetable_plays_and_can_be_taken_back() {
+    let imported = [("osc1.type", 2.0)];
+    assert!(
+        held(&imported).0.iter().all(|s| *s == 0.0),
+        "nothing loaded"
+    );
+    let mut synth = engine(48_000.0, &imported);
+    let cycle: Vec<f32> = (0..2048)
+        .map(|i| (std::f32::consts::TAU * i as f32 / 2048.0).sin())
+        .collect();
+    let table = Box::new(Table::from_frames(&[cycle]));
+    assert!(synth.swap_table(0, Some(table)).is_none());
+    let (out, _) = render_with(&mut synth, 4800, 512, &[note_on(0, 69)]);
+    assert!(out.iter().any(|s| s.abs() > 0.05));
+    assert!(synth.swap_table(0, None).is_some());
+    assert!(synth.swap_table(9, None).is_none());
 }

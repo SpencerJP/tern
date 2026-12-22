@@ -44,7 +44,9 @@ pub struct ModuleDesc {
 /// Order matters: it is the order of the parameter list.
 pub static MODULES: &[&ModuleDesc] = &[
     &modules::master::DESC,
-    &modules::basic_osc::DESC,
+    &modules::osc::DESC,
+    &modules::sub::DESC,
+    &modules::noise::DESC,
     &modules::envelope::DESC,
 ];
 

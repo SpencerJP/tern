@@ -1,0 +1,8 @@
+noise.on = Off|On
+noise.level
+noise.pan
+noise.phase
+noise.random
+noise.type = White|Pink|Brown|Crackle
+noise.track = Off|On
+noise.oneshot = Off|On

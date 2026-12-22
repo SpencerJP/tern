@@ -1,0 +1,7 @@
+sub.on = Off|On
+sub.level
+sub.pan
+sub.phase
+sub.random
+sub.octave
+sub.shape = Sine|Saw|Square|Triangle
