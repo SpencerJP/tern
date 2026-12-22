@@ -79,6 +79,7 @@ fn run(dll: &Path, stress: bool, hmr: Option<&Path>) -> Result {
     step("plays on the exact sample", || check_audio(&library))?;
     step("saves and restores state", || check_state(&library, gain))?;
     step("releases cleanly", check_no_instances)?;
+    step("ten instances at once", || check_many(&library))?;
 
     let instance = library.instantiate()?;
     // Hosts create the window object early; the plugin prepares its server then.
@@ -209,6 +210,30 @@ fn check_state(library: &Library, gain: ParamID) -> Result {
         format!("saved the name {name}, got {replies:?}")
     })?;
     second.terminate()
+}
+
+/// A Live set with many tracks: each instance has its own server and plays on its own.
+fn check_many(library: &Library) -> Result {
+    const COUNT: usize = 10;
+    let instances: Vec<_> = (0..COUNT)
+        .map(|_| {
+            let instance = library.instantiate()?;
+            instance.activate()?;
+            Ok(instance)
+        })
+        .collect::<Result<_>>()?;
+    wait_until("ten control servers", || list_instances().len() == COUNT)?;
+    for (i, instance) in instances.iter().enumerate() {
+        // SAFETY: activated, and only this thread processes.
+        let block = unsafe { render(&instance.processor, vec![note_on(0, 60 + i as i16)], None)? };
+        ensure(block.iter().any(|s| *s != 0.0), || {
+            format!("instance {i} is silent")
+        })?;
+    }
+    for instance in instances {
+        instance.terminate()?;
+    }
+    check_no_instances()
 }
 
 fn check_no_instances() -> Result {

@@ -6,7 +6,6 @@ use std::{process::ExitCode, time::Instant};
 use tern_engine::{Engine, Event, ModTable, Route, Transport, layout};
 
 const RATE: f32 = 48_000.0;
-const BLOCK: usize = 64;
 const SECONDS: usize = 3;
 /// Each block's time is the best of this many runs, which leaves out interruptions by other
 /// programs but keeps spikes the engine causes itself.
@@ -14,6 +13,9 @@ const RUNS: usize = 5;
 
 struct Case {
     name: &'static str,
+    /// How many engines take turns on one core, and the buffer they are each given.
+    instances: usize,
+    block: usize,
     voices: u8,
     settings: &'static [(&'static str, f32)],
     /// Largest allowed average share, in percent.
@@ -23,18 +25,24 @@ struct Case {
 const CASES: &[Case] = &[
     Case {
         name: "idle",
+        instances: 1,
+        block: 64,
         voices: 0,
         settings: &[],
         budget: Some(0.5),
     },
     Case {
         name: "8 voices, 1 osc, filter",
+        instances: 1,
+        block: 64,
         voices: 8,
         settings: &[("osc1.type", 1.0), ("filter1.on", 1.0)],
         budget: Some(3.0),
     },
     Case {
         name: "8 voices, 2 osc x7, filter, mod, all FX",
+        instances: 1,
+        block: 64,
         voices: 8,
         settings: &[
             ("osc1.type", 1.0),
@@ -59,6 +67,8 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "8 voices, everything x16 with warps",
+        instances: 1,
+        block: 64,
         voices: 8,
         settings: &[
             ("osc1.type", 1.0),
@@ -82,6 +92,38 @@ const CASES: &[Case] = &[
         ],
         budget: None,
     },
+    Case {
+        name: "10 instances, 1 osc + filter, 128 buf",
+        instances: 10,
+        block: 128,
+        voices: 8,
+        settings: &[("osc1.type", 1.0), ("filter1.on", 1.0)],
+        budget: Some(30.0),
+    },
+    Case {
+        name: "32 voices, 1 osc, filter",
+        instances: 1,
+        block: 64,
+        voices: 32,
+        settings: &[("osc1.type", 1.0), ("filter1.on", 1.0)],
+        budget: None,
+    },
+    // The most that stacking costs: here to be seen, as no budget covers it.
+    Case {
+        name: "32 voices, 3 osc x16",
+        instances: 1,
+        block: 64,
+        voices: 32,
+        settings: &[
+            ("osc1.unison", 16.0),
+            ("osc2.on", 1.0),
+            ("osc2.unison", 16.0),
+            ("osc3.on", 1.0),
+            ("osc3.unison", 16.0),
+            ("filter1.on", 1.0),
+        ],
+        budget: None,
+    },
 ];
 
 /// The average and the worst block, each as a percentage of the time the audio lasts.
@@ -92,7 +134,7 @@ fn measure(case: &Case) -> Result<(f64, f64), String> {
             *best = best.min(took);
         }
     }
-    let block_time = BLOCK as f64 / f64::from(RATE);
+    let block_time = case.block as f64 / f64::from(RATE);
     let total: f64 = best.iter().sum();
     let worst = best.iter().fold(0.0f64, |m, t| m.max(*t));
     Ok((
@@ -103,6 +145,27 @@ fn measure(case: &Case) -> Result<(f64, f64), String> {
 
 /// The time each block took, in seconds.
 fn run(case: &Case) -> Result<Vec<f64>, String> {
+    let mut engines = Vec::with_capacity(case.instances);
+    for _ in 0..case.instances {
+        engines.push(start(case)?);
+    }
+    let (mut left, mut right) = (vec![0.0; case.block], vec![0.0; case.block]);
+    let blocks = SECONDS * RATE as usize / case.block;
+    let mut times = Vec::with_capacity(blocks);
+    for _ in 0..blocks {
+        let started = Instant::now();
+        for engine in &mut engines {
+            engine.process([&mut left, &mut right], &[], &Transport::default());
+            std::hint::black_box((&left, &right));
+        }
+        let took = started.elapsed().as_secs_f64();
+        times.push(took);
+    }
+    Ok(times)
+}
+
+/// One engine, playing.
+fn start(case: &Case) -> Result<Engine, String> {
     let mut engine = Engine::default();
     for (id, value) in case.settings {
         let index = layout().index_of(id).ok_or(format!("no parameter {id}"))?;
@@ -127,21 +190,11 @@ fn run(case: &Case) -> Result<Vec<f64>, String> {
     engine.swap_mods(ModTable::build(&routes).0);
     for voice in 0..case.voices {
         engine.handle(Event::NoteOn {
-            note: 36 + voice * 7,
+            note: 36 + (voice * 7) % 61,
             velocity: 0.8,
         });
     }
-    let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
-    let blocks = SECONDS * RATE as usize / BLOCK;
-    let mut times = Vec::with_capacity(blocks);
-    for _ in 0..blocks {
-        let started = Instant::now();
-        engine.process([&mut left, &mut right], &[], &Transport::default());
-        let took = started.elapsed().as_secs_f64();
-        std::hint::black_box((&left, &right));
-        times.push(took);
-    }
-    Ok(times)
+    Ok(engine)
 }
 
 fn main() -> ExitCode {

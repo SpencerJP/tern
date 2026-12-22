@@ -295,6 +295,7 @@ told about it, and the command says so.
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
 | `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
+| `cargo xtask soak [minutes]` | Random settings, notes and swaps at the engine, with allocation forbidden (default 10 minutes) |
 | `cargo xtask bundle [--dev]` | Builds the plugin into `dist/vst3/` |
 | `cargo xtask install [--dev]` | Bundles, then copies to the install folder |
 | `cargo xtask vst3-dir [folder]` | Shows or sets the install folder |

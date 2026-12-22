@@ -21,6 +21,7 @@ cargo xtask <command>
   bundle [--dev]      build the plugin into dist/vst3/
   install [--dev]     bundle, then copy to the folder Live scans
   vst3-dir [folder]   show or set the folder that install copies to
+  soak [minutes]      random input to the engine for a long time (default 10)
   validate            run pluginval on the bundle";
 
 fn main() -> ExitCode {
@@ -45,6 +46,8 @@ fn main() -> ExitCode {
         ["install", "--dev"] => build::install(true),
         ["vst3-dir"] => build::vst3_dir(None),
         ["vst3-dir", folder] => build::vst3_dir(Some(folder)),
+        ["soak"] => checks::soak("10"),
+        ["soak", minutes] => checks::soak(minutes),
         ["validate"] => checks::validate(),
         _ => {
             eprintln!("{USAGE}");

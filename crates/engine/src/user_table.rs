@@ -272,6 +272,24 @@ mod tests {
     }
 
     #[test]
+    fn any_damage_is_an_error_or_a_table_but_never_a_panic() {
+        let good = UserTable::from_samples("mine", &sine(FRAME * 2, 2)).unwrap();
+        let mut random = tern_dsp::Random::new(11);
+        for _ in 0..300 {
+            let mut table = good.clone();
+            let mut data = table.data.into_bytes();
+            let at = (random.next_value() * data.len() as f32) as usize % data.len();
+            match (random.next_value() * 3.0) as usize {
+                0 => data[at] = b'A' + (random.next_value() * 26.0) as u8,
+                1 => data.truncate(at),
+                _ => data.insert(at, b'='),
+            }
+            table.data = String::from_utf8_lossy(&data).into_owned();
+            let _ = table.build();
+        }
+    }
+
+    #[test]
     fn empty_and_damaged_tables_are_errors() {
         assert!(UserTable::from_samples("x", &[]).is_err());
         assert!(UserTable::from_samples("x", &[0.0; 4096]).is_err());

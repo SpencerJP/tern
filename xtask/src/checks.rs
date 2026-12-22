@@ -112,6 +112,28 @@ pub fn bench() -> Result {
     run(cargo(), args)
 }
 
+/// Random input to the engine for this long, with allocation forbidden.
+pub fn soak(minutes: &str) -> Result {
+    let minutes: u64 = minutes
+        .parse()
+        .map_err(|_| "soak takes a number of minutes")?;
+    let mut command = cargo();
+    command.env("TERN_SOAK_SECONDS", (minutes * 60).to_string());
+    let args = [
+        "test",
+        "--release",
+        "-p",
+        "tern-engine",
+        "--test",
+        "no_alloc",
+        "soak",
+        "--",
+        "--ignored",
+        "--nocapture",
+    ];
+    run(command, args)
+}
+
 fn host_test(features: &[&str], target: &str, host_args: &[&str]) -> Result {
     let build = ["build", "-p", "tern-shell", "--target-dir", target];
     run(cargo(), build.iter().chain(features))?;
@@ -132,7 +154,7 @@ pub fn validate() -> Result {
     };
     let mut command = Command::new(program);
     command
-        .args(["--strictness-level", "5", "--validate"])
+        .args(["--strictness-level", "10", "--validate"])
         .arg(bundle);
     match command.status() {
         Ok(status) if status.success() => Ok(()),

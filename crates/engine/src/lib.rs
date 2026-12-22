@@ -18,7 +18,7 @@ pub use module::{
     BlockCtx, CHUNK, Effect, FxCtx, ModSource, Oscillator, ParamBlock, SourceCtx, VoiceFilter,
 };
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
-pub use patch::Patch;
+pub use patch::{Patch, parse_json};
 pub use rack::{FxOrder, MAX_EFFECTS};
 pub use user_table::{FrameEdit, UserTable, harmonics};
 

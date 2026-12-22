@@ -2342,6 +2342,7 @@ dependencies = [
  "rtrb",
  "serde",
  "serde_json",
+ "tern-dsp",
  "tern-engine",
  "tern-protocol",
  "tungstenite",

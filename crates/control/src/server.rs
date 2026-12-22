@@ -267,7 +267,7 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
     while !shared.stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let reply = match serde_json::from_str::<Request>(&text) {
+                let reply = match tern_engine::parse_json::<Request>(&text) {
                     Ok(request) => {
                         match &request.command {
                             Command::GestureBegin { id } => held.gestures.insert(id.clone()),
@@ -913,6 +913,45 @@ mod tests {
         fn rename(&self, name: &str) {
             *self.1.lock().unwrap() = name.into();
         }
+    }
+
+    #[test]
+    fn junk_from_a_client_is_refused_and_the_server_carries_on() {
+        let server = start("junk");
+        let instance = server.instance();
+        let stream = std::net::TcpStream::connect(("127.0.0.1", instance.port)).unwrap();
+        let url = format!("ws://127.0.0.1:{}/?token={}", instance.port, instance.token);
+        let (mut socket, _) = tungstenite::client(url, stream).unwrap();
+        const GOOD: &[&str] = &[
+            r#"{"seq":1,"type":"set","id":"master.gain","value":-3}"#,
+            r#"{"seq":2,"type":"note.on","note":60,"velocity":1}"#,
+            r#"{"seq":3,"type":"wavetable.edit","osc":"osc1","edit":{"op":"morph","count":4}}"#,
+            r#"{"seq":4,"type":"mod.add","src":"env1","dst":"master.gain","amount":1}"#,
+        ];
+        let mut random = tern_dsp::Random::new(9);
+        let mut any = |n: usize| ((random.next_value() * n as f32) as usize).min(n - 1);
+        for round in 0..400 {
+            let mut text = GOOD[round % GOOD.len()].to_owned().into_bytes();
+            for _ in 0..1 + any(3) {
+                let at = any(text.len());
+                match any(3) {
+                    0 => drop(text.remove(at)),
+                    1 => drop(text.splice(at..at, *b"9e99")),
+                    _ => text[at] = b' ' + any(95) as u8,
+                }
+            }
+            let text = String::from_utf8_lossy(&text).into_owned();
+            socket.send(tungstenite::Message::text(text)).unwrap();
+            // Whatever it was, something comes back.
+            socket.read().unwrap();
+        }
+        let huge = r#"{"seq":5,"type":"set","id":"master.gain","value":9e99}"#;
+        socket.send(tungstenite::Message::text(huge)).unwrap();
+        // Replies and notices from the junk may still be waiting ahead of this one's.
+        let mut replies = std::iter::from_fn(|| socket.read().ok()).take(1000);
+        assert!(replies.any(|reply| reply.to_string().contains("too big")));
+        let mut client = Client::connect(instance).unwrap();
+        client.request(Command::Describe).unwrap();
     }
 
     fn start(name: &str) -> Server {
