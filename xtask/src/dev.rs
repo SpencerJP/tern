@@ -4,7 +4,7 @@
 use std::{
     fs,
     io::{ErrorKind, Read as _, Write as _},
-    net::TcpStream,
+    net::{IpAddr, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -33,6 +33,7 @@ const PROTOCOL: &[&str] = &["crates/protocol"];
 pub struct Options {
     pub mute: bool,
     pub open: bool,
+    pub lan: bool,
 }
 
 /// The newest change and the number of files, so deletions count too.
@@ -135,7 +136,7 @@ impl Drop for Running {
     }
 }
 
-fn start_synth(port: u16, mute: bool) -> Result<Running> {
+fn start_synth(port: u16, mute: bool, lan: bool) -> Result<Running> {
     let mut command = Command::new(copy_binary()?);
     command
         .current_dir(root())
@@ -143,6 +144,9 @@ fn start_synth(port: u16, mute: bool) -> Result<Running> {
     command.args(["--port", &port.to_string()]);
     if mute {
         command.arg("--mute");
+    }
+    if lan {
+        command.arg("--lan");
     }
     let child = command.stdin(Stdio::piped()).spawn();
     child
@@ -182,11 +186,14 @@ fn is_our_vite(port: u16) -> bool {
 
 /// Vite's port, and the server if we had to start one. Run without pnpm in between, so that
 /// stopping it leaves nothing behind.
-fn vite() -> Result<(u16, Option<Running>)> {
+fn vite(lan: bool) -> Result<(u16, Option<Running>)> {
     if let Some(port) = saved_port("vite_port")?
         && is_our_vite(port)
     {
         println!("using the UI server already on port {port}");
+        if lan {
+            println!("if a phone cannot load the page, stop that server and run this again");
+        }
         return Ok((port, None));
     }
     let port = port("vite_port", 5173)?;
@@ -195,9 +202,24 @@ fn vite() -> Result<(u16, Option<Running>)> {
         .current_dir(root().join("ui"))
         .args(["node_modules/vite/bin/vite.js"])
         .env("TERN_VITE_PORT", port.to_string());
+    if lan {
+        command.env("TERN_LAN", "1");
+    }
     let child = command.spawn();
     let server = child.map_err(|e| format!("could not start Vite: {e}"))?;
     Ok((port, Some(Running(server))))
+}
+
+/// This computer's address on the local network: the one it would use to reach outwards.
+/// Connecting a UDP socket only picks a route, and sends nothing.
+fn lan_address() -> Option<IpAddr> {
+    let socket = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    let address = socket.local_addr().ok()?.ip();
+    match address {
+        IpAddr::V4(a) if a.is_private() => Some(address),
+        _ => None,
+    }
 }
 
 fn open_browser(url: &str) {
@@ -221,19 +243,30 @@ pub fn dev(options: Options) -> Result {
     let mut built = fingerprint(SOURCES);
     let mut protocol = fingerprint(PROTOCOL);
     build()?;
-    let mut synth = Some(start_synth(engine_port, options.mute)?);
+    let mut synth = Some(start_synth(engine_port, options.mute, options.lan)?);
     wait_for(engine_port, "the synth")?;
 
-    let (vite_port, mut server) = vite()?;
+    let (vite_port, mut server) = vite(options.lan)?;
     wait_for(vite_port, "Vite")?;
 
     let token = fs::read_to_string(root().join(".tern-dev").join("token"))
         .map_err(|e| format!("no token: {e}"))?;
-    let url = format!(
-        "http://127.0.0.1:{vite_port}/#ws=ws://127.0.0.1:{engine_port}/?token={}",
-        token.trim()
-    );
+    let link = |host: &str| {
+        let token = token.trim();
+        format!("http://{host}:{vite_port}/#ws=ws://{host}:{engine_port}/?token={token}")
+    };
+    let url = link("127.0.0.1");
     println!("\nTern is at {url}\nSaving a .rs file restarts it. Ctrl+C stops.\n");
+    if options.lan {
+        match lan_address() {
+            Some(address) => println!(
+                "From a phone or tablet on this network:\n{}\n\nAnyone on the network with that link \
+                 can play and change the synth. The sound comes out of this computer.\n",
+                link(&address.to_string())
+            ),
+            None => println!("no local network address found"),
+        }
+    }
     if options.open {
         open_browser(&url);
     }
@@ -265,7 +298,7 @@ pub fn dev(options: Options) -> Result {
         }
         // The old one has to be gone before its file can be replaced.
         drop(synth.take());
-        match start_synth(engine_port, options.mute) {
+        match start_synth(engine_port, options.mute, options.lan) {
             Ok(new) => synth = Some(new),
             Err(e) => eprintln!("{e}"),
         }

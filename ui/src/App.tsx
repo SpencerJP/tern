@@ -10,6 +10,7 @@ import { Presets } from "./Presets";
 import { Sources } from "./Sources";
 import { WaveView } from "./WaveView";
 import { Matrix } from "./Matrix";
+import { Piano } from "./Piano";
 import { Rack } from "./Rack";
 import { type Param, plugin, redo, rename, setNaming, store, tellWindow, undo } from "./connection";
 
@@ -249,6 +250,7 @@ export function App() {
           </div>
         )}
       </div>
+      {!window.ipc && <Piano />}
       <footer>
         {window.ipc ? (
           <span>

@@ -11,8 +11,9 @@ const USAGE: &str = "\
 cargo xtask <command>
 
   setup               check prerequisites and install UI packages
-  dev [--mute] [--no-open]
+  dev [--mute] [--no-open] [--lan]
                       the synth and UI without Ableton, reloading as you edit
+                      (--lan also serves phones and tablets on your network)
   ui                  start the UI dev server (for Tern Dev, or a browser)
   gen                 rewrite the UI's types from the Rust protocol
   check               formatting, lints, TypeScript types, dependency rules
@@ -29,10 +30,15 @@ fn main() -> ExitCode {
     let result = match words.as_slice() {
         ["setup"] => checks::setup(),
         ["ui"] => build::ui(),
-        ["dev", flags @ ..] if flags.iter().all(|f| matches!(*f, "--mute" | "--no-open")) => {
+        ["dev", flags @ ..]
+            if flags
+                .iter()
+                .all(|f| matches!(*f, "--mute" | "--no-open" | "--lan")) =>
+        {
             dev::dev(dev::Options {
                 mute: flags.contains(&"--mute"),
                 open: !flags.contains(&"--no-open"),
+                lan: flags.contains(&"--lan"),
             })
         }
         ["gen"] => build::gen_types(),

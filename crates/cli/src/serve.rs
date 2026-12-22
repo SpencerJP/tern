@@ -11,6 +11,7 @@ pub struct Settings {
     pub port: u16,
     pub session: Option<PathBuf>,
     pub mute: bool,
+    pub lan: bool,
     pub until_stdin_closes: bool,
 }
 
@@ -41,6 +42,7 @@ pub fn serve(settings: Settings, worktree: Option<PathBuf>) -> Result<(), Failur
         session,
         port: settings.port,
         mute: settings.mute,
+        lan: settings.lan,
         until_stdin_closes: settings.until_stdin_closes,
         info,
     })?;

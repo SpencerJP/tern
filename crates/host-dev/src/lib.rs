@@ -25,6 +25,8 @@ pub struct Options {
     /// 0 picks a free port.
     pub port: u16,
     pub mute: bool,
+    /// Also serve other devices on the local network.
+    pub lan: bool,
     /// For a parent process: stop when it closes our standard input, or exits.
     pub until_stdin_closes: bool,
     pub info: InstanceInfo,
@@ -74,6 +76,7 @@ pub fn run(options: Options) -> Result<(), String> {
 
     let listen = Listen {
         port: options.port,
+        lan: options.lan,
         token: Some(token(session).map_err(|e| failed("could not write the token", e))?),
         ..Listen::default()
     };

@@ -1550,3 +1550,120 @@ footer button {
   margin-left: var(--space-2);
   color: var(--quiet);
 }
+
+/* ---- The keyboard on screen, which stays at the bottom while the page scrolls. */
+
+.piano {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  display: grid;
+  justify-items: start;
+  pointer-events: none;
+}
+
+.piano > * {
+  pointer-events: auto;
+}
+
+.piano.open {
+  padding-bottom: var(--space-1);
+  background: var(--ground);
+  justify-items: stretch;
+}
+
+.piano-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  color: var(--quiet);
+}
+
+.piano-bar button {
+  min-height: var(--chip);
+  min-width: var(--chip);
+}
+
+/* The browser must not take a finger on a key for a scroll or a long press. */
+.bed {
+  position: relative;
+  display: flex;
+  height: clamp(84px, 20dvh, 150px);
+  gap: 2px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.bed button {
+  padding: 0;
+  border: 0;
+  border-radius: 0 0 var(--radius-small) var(--radius-small);
+}
+
+.bed .white {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: var(--space-1);
+  background: var(--text);
+  color: var(--on-accent);
+}
+
+.bed .black {
+  position: absolute;
+  top: 0;
+  height: 60%;
+  transform: translateX(-50%);
+  background: var(--well);
+  box-shadow: 0 0 0 1px var(--lifted);
+}
+
+.bed button[aria-pressed="true"] {
+  background: var(--accent);
+}
+
+@media (max-width: 719px) {
+  /* Above the page tabs, which are fixed to the bottom here. */
+  .piano {
+    bottom: calc(56px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (pointer: coarse) {
+  footer .keys {
+    display: none;
+  }
+}
+
+/* Closed, the button floats over the page, so it needs a ground of its own. */
+.piano:not(.open) .piano-bar button {
+  padding: 0 var(--space-3);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+/* A phone on its side has little height: the header scrolls away and the keys take less. */
+@media (max-height: 479px) {
+  main:has(.piano.open) .top {
+    position: static;
+  }
+
+  .piano-bar {
+    padding: 0;
+  }
+
+  .piano-bar button {
+    min-height: 32px;
+  }
+
+  .bed {
+    height: 80px;
+  }
+}

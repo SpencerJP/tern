@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashSet},
     io,
-    net::{TcpListener, TcpStream},
+    net::{IpAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -66,6 +66,8 @@ pub struct Listen {
     pub token: Option<String>,
     /// Where presets are kept, if not `~/.tern/presets`.
     pub presets: Option<PathBuf>,
+    /// Also serve other devices on the local network. Off unless asked for.
+    pub lan: bool,
 }
 
 /// Stops and joins all its threads when dropped. That matters in a plugin: a thread that
@@ -86,7 +88,8 @@ impl Server {
         target: Arc<dyn Target>,
         listen: Listen,
     ) -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", listen.port))?;
+        let host = if listen.lan { "0.0.0.0" } else { "127.0.0.1" };
+        let listener = TcpListener::bind((host, listen.port))?;
         listener.set_nonblocking(true)?;
         let mut file = InstanceFile {
             port: listener.local_addr()?.port(),
@@ -104,6 +107,7 @@ impl Server {
             info: file.info.clone(),
             stop: stop.clone(),
             target,
+            lan: listen.lan,
             history: Mutex::default(),
             serial: AtomicU64::new(0),
             presets: listen.presets.or_else(presets::default_folder),
@@ -149,6 +153,7 @@ struct Shared {
     info: InstanceInfo,
     stop: Arc<AtomicBool>,
     target: Arc<dyn Target>,
+    lan: bool,
     /// Shared by every client, like the sound itself.
     history: Mutex<History>,
     /// Tells one gesture from another.
@@ -173,6 +178,8 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     while !shared.stop.load(Ordering::Relaxed) {
         clients.retain(|c| !c.is_finished());
         match listener.accept() {
+            // Even when listening on every interface, nothing beyond the local network.
+            Ok((_, peer)) if !is_nearby(peer.ip()) => {}
             Ok((stream, _)) => {
                 let shared = shared.clone();
                 let spawned = thread::Builder::new()
@@ -192,13 +199,16 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
 #[allow(clippy::result_large_err)] // the error type is fixed by tungstenite
 fn authorise(
     token: &str,
+    lan: bool,
     request: &HttpRequest,
     response: Response,
 ) -> Result<Response, ErrorResponse> {
     let token_ok = request.uri().query() == Some(&format!("token={token}"));
     let origin_ok = match request.headers().get("origin") {
         None => true,
-        Some(value) => value.to_str().is_ok_and(origin_is_local),
+        Some(value) => value
+            .to_str()
+            .is_ok_and(|origin| origin_is_allowed(origin, lan)),
     };
     if token_ok && origin_ok {
         return Ok(response);
@@ -208,12 +218,22 @@ fn authorise(
     Err(refusal)
 }
 
-fn origin_is_local(origin: &str) -> bool {
+/// This computer, or one on the same private network.
+fn is_nearby(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        IpAddr::V6(a) => a.is_loopback(),
+    }
+}
+
+/// Pages from this computer, and with `lan` also pages served from a private address.
+fn origin_is_allowed(origin: &str, lan: bool) -> bool {
     let Some(host) = origin.strip_prefix("http://") else {
         return false;
     };
     let host = host.split(':').next().unwrap_or("");
     matches!(host, "localhost" | "127.0.0.1" | "tern.localhost")
+        || (lan && host.parse().is_ok_and(is_nearby))
 }
 
 fn serve_client(stream: TcpStream, shared: &Shared) {
@@ -226,7 +246,8 @@ fn serve_client(stream: TcpStream, shared: &Shared) {
         return;
     }
     #[allow(clippy::result_large_err)]
-    let check = |request: &HttpRequest, response| authorise(&shared.token, request, response);
+    let check =
+        |request: &HttpRequest, response| authorise(&shared.token, shared.lan, request, response);
     let Ok(mut socket) = tungstenite::accept_hdr(stream, check) else {
         return;
     };
@@ -884,7 +905,7 @@ mod tests {
         let listen = |port| Listen {
             port,
             token: Some("abc".into()),
-            presets: None,
+            ..Listen::default()
         };
         let first = Server::start_on(info("restart"), Arc::new(Fake::default()), listen(0));
         let first = first.unwrap();
@@ -1026,10 +1047,34 @@ mod tests {
 
     #[test]
     fn only_local_origins_are_allowed() {
-        assert!(origin_is_local("http://localhost:5173"));
-        assert!(origin_is_local("http://tern.localhost"));
-        assert!(!origin_is_local("https://example.com"));
-        assert!(!origin_is_local("http://localhost.example.com"));
+        let local = |origin| origin_is_allowed(origin, false);
+        assert!(local("http://localhost:5173"));
+        assert!(local("http://tern.localhost"));
+        assert!(!local("https://example.com"));
+        assert!(!local("http://localhost.example.com"));
+        assert!(!local("http://192.168.1.20:5173"));
+    }
+
+    #[test]
+    fn the_local_network_is_let_in_only_when_asked_and_nothing_further() {
+        for near in [
+            "http://192.168.1.20:5173",
+            "http://10.0.0.4",
+            "http://172.16.3.9:80",
+        ] {
+            assert!(origin_is_allowed(near, true), "{near}");
+        }
+        for far in [
+            "http://8.8.8.8",
+            "http://172.32.0.1",
+            "http://192.168.1.20.example.com",
+            "https://192.168.1.20",
+            "http://example.com",
+        ] {
+            assert!(!origin_is_allowed(far, true), "{far}");
+        }
+        assert!(is_nearby("192.168.0.2".parse().unwrap()));
+        assert!(!is_nearby("1.1.1.1".parse().unwrap()));
     }
 
     /// Tern and Tern Dev are separate DLLs in one host process, so neither can count the other's

@@ -36,6 +36,7 @@ tern compare <a.wav> <b.wav>  score out of 100, and how the first differs
 play without a DAW:
 tern serve                    audio, MIDI and control, until Ctrl+C
     --mute  --port <n>  --session <folder>
+    --lan   let other devices on your network connect
 
 running instances:
 tern ls                       list them
@@ -98,6 +99,7 @@ struct Options {
     rate: Option<String>,
     block: Option<String>,
     mute: bool,
+    lan: bool,
     port: Option<String>,
     session: Option<String>,
     until_stdin_closes: bool,
@@ -126,6 +128,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         match arg.as_str() {
             "--json" => json = true,
             "--mute" => options.mute = true,
+            "--lan" => options.lan = true,
             "--port" => options.port = Some(value()?),
             "--session" => options.session = Some(value()?),
             "--until-stdin-closes" => options.until_stdin_closes = true,
@@ -169,6 +172,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
                 port: number("--port", &options.port, 0)?,
                 session: options.session.map(PathBuf::from),
                 mute: options.mute,
+                lan: options.lan,
                 until_stdin_closes: options.until_stdin_closes,
             },
             here(),
