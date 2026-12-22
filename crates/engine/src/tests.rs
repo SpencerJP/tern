@@ -527,3 +527,31 @@ fn random_settings_with_fast_modulation_stay_finite() {
 }
 
 mod fx;
+
+#[test]
+fn the_pitch_control_moves_the_oscillators_and_the_sub() {
+    for (on, id) in [("osc1.on", "osc1.pitch"), ("sub.on", "sub.pitch")] {
+        let mut settings = vec![SINE, ("sub.octave", 0.0), ("osc1.on", 0.0), (on, 1.0)];
+        let plain = pitch(&held(&settings).0, 48_000.0);
+        settings.push((id, 12.0));
+        let raised = pitch(&held(&settings).0, 48_000.0);
+        assert!(
+            (raised / plain - 2.0).abs() < 0.05,
+            "{id}: {plain} to {raised}"
+        );
+    }
+}
+
+#[test]
+fn an_envelope_on_pitch_drops_into_the_note() {
+    let mut synth = engine(
+        48_000.0,
+        &[SINE, ("env2.decay", 0.05), ("env2.sustain", 0.0)],
+    );
+    // A quarter of the 96 semitone range is two octaves.
+    modulate(&mut synth, &[route("env2", "osc1.pitch", 0.25)]);
+    let (out, _) = render_with(&mut synth, 24_000, 64, &[note_on(0, 45)]);
+    let (start, settled) = (&out[..480], &out[12_000..]);
+    assert!((pitch(settled, 48_000.0) - 110.0).abs() < 3.0);
+    assert!(pitch(start, 48_000.0) > 250.0);
+}

@@ -65,6 +65,16 @@ pub const fn route_param() -> ParamDesc {
     stepped("route", "Route", Range::Choice(ROUTES), 0.0)
 }
 
+/// Every oscillator's pitch offset. Unlike the stepped pitch controls it can be modulated,
+/// which is what makes drops and sweeps.
+pub const fn pitch_param() -> ParamDesc {
+    let range = Range::Linear {
+        min: -48.0,
+        max: 48.0,
+    };
+    number("pitch", "Pitch", range, 0.0, Unit::Semitones)
+}
+
 /// Per-voice filter. Works in place on at most `CHUNK` samples.
 pub trait VoiceFilter: Send {
     fn prepare(&mut self, sample_rate: f32);

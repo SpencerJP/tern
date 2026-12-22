@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     module::{
-        BlockCtx, CHUNK, Oscillator, ParamBlock, both_ways, percent, route_param, shared_params,
-        stepped,
+        BlockCtx, CHUNK, Oscillator, ParamBlock, both_ways, percent, pitch_param, route_param,
+        shared_params, stepped,
     },
     params::{ParamDesc, Range, Unit},
     registry::{Factory, ModuleDesc, ModuleKind},
@@ -36,6 +36,7 @@ const BLEND: usize = 14;
 const WIDTH: usize = 15;
 const WARP: usize = 16;
 const AMOUNT: usize = 17;
+const PITCH: usize = 19;
 
 pub const SHAPES: &[&str] = &["Sine", "Saw", "Square", "Triangle"];
 /// `Imported` plays the wavetable loaded into the slot.
@@ -71,6 +72,7 @@ const PARAMS: &[ParamDesc] = &[
     stepped("warp", "Warp", Range::Choice(warps::NAMES), 0.0),
     percent("warp.amount", "Warp Amount", 0.0),
     route_param(),
+    pitch_param(),
 ];
 
 pub static DESC: ModuleDesc = ModuleDesc {
@@ -180,8 +182,11 @@ impl Oscillator for Osc {
         let power: f32 = (0..count).map(|k| weight(spread(k, count)).powi(2)).sum();
         let level = 1.0 / power.sqrt();
 
-        let note =
-            cx.note + 12.0 * params.get(OCTAVE) + params.get(SEMI) + params.get(FINE) / 100.0;
+        let note = cx.note
+            + 12.0 * params.get(OCTAVE)
+            + params.get(SEMI)
+            + params.get(FINE) / 100.0
+            + params.get(PITCH);
 
         for (k, phase) in self.phases.iter_mut().take(count).enumerate() {
             let x = spread(k, count);

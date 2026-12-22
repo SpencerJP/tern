@@ -137,7 +137,7 @@ mod tests {
         assert!(index.lines().count() < 12, "{index}");
         assert!(index.contains("fx.delay"), "{index}");
         let slot = describe(Some("osc2"), false).unwrap();
-        assert_eq!(slot.lines().count(), 19);
+        assert_eq!(slot.lines().count(), 20);
         let one = describe(Some("osc1.basic.shape"), false).unwrap();
         assert!(
             one.contains("Sine|Saw|Square|Triangle  default Saw"),
