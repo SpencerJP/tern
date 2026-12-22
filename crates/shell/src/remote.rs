@@ -12,7 +12,7 @@ use nice_plug::prelude::*;
 use nice_plug_core::context::gui::GuiContext;
 use tern_control::param_info;
 use tern_control::{Server, Target};
-use tern_engine::layout;
+use tern_engine::{UserTable, layout};
 use tern_protocol::{InstanceInfo, ParamInfo};
 
 use crate::{Tern, params::ShellParams, product};
@@ -135,6 +135,11 @@ impl Target for Remote {
 
     fn rename(&self, name: &str) {
         self.params.rename(name);
+    }
+
+    // Live does not know about this, so it does not mark the set as changed.
+    fn load_table(&self, osc: usize, table: Option<UserTable>) -> Result<(), String> {
+        self.params.tables.load(osc, table)
     }
 }
 

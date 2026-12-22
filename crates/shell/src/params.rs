@@ -8,11 +8,14 @@ use std::{
 
 use nice_plug::prelude::*;
 use nice_plug_core::params::InternalParamMut;
+use tern_control::{TableReceiver, Tables};
 use tern_engine::{Param as EngineParam, Range, Unit, layout, params};
 
 const DEFAULT_NAME: &str = "Init";
 /// The name's key in the saved state. Changing it loses the names in existing Live sets.
 const NAME_KEY: &str = "patch_name";
+/// Likewise for imported wavetables.
+const TABLES_KEY: &str = "wavetables";
 
 /// Stepped values are integers to the host, so Live shows names and whole steps.
 pub enum HostParam {
@@ -133,11 +136,14 @@ pub struct ShellParams {
     index: HashMap<String, usize>,
     /// Saved with the Live set, but not automatable. The audio thread never touches it.
     patch_name: RwLock<String>,
+    /// Also saved with the Live set.
+    pub tables: Tables,
 }
 
 impl ShellParams {
     /// The engine's parameters come first, in the same order, so positions match.
-    pub fn new() -> Self {
+    pub fn new() -> (Self, TableReceiver) {
+        let (tables, receiver) = tern_control::tables();
         let mut all: Vec<(String, Box<HostParam>)> = layout()
             .params
             .iter()
@@ -156,11 +162,13 @@ impl ShellParams {
             .enumerate()
             .map(|(i, (id, _))| (id.clone(), i))
             .collect();
-        Self {
+        let params = Self {
             params: all,
             index,
             patch_name: RwLock::new(DEFAULT_NAME.to_owned()),
-        }
+            tables,
+        };
+        (params, receiver)
     }
 
     pub fn patch_name(&self) -> String {
@@ -197,7 +205,10 @@ unsafe impl Params for ShellParams {
     }
 
     fn serialize_fields(&self) -> BTreeMap<String, String> {
-        BTreeMap::from([(NAME_KEY.to_owned(), self.patch_name())])
+        BTreeMap::from([
+            (NAME_KEY.to_owned(), self.patch_name()),
+            (TABLES_KEY.to_owned(), self.tables.to_json()),
+        ])
     }
 
     fn deserialize_fields(&self, serialized: &BTreeMap<String, String>) {
@@ -206,5 +217,8 @@ unsafe impl Params for ShellParams {
             .get(NAME_KEY)
             .map_or(DEFAULT_NAME, String::as_str);
         self.rename(name);
+        let tables = serialized.get(TABLES_KEY).map_or("", String::as_str);
+        // The plugin has nowhere to show a warning; a damaged table just stays unloaded.
+        self.tables.restore(tables);
     }
 }

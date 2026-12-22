@@ -17,4 +17,4 @@ cpal = "=0.18.2"
 # MIDI keyboard input.
 midir = "=0.11.2"
 # Lock-free queue that carries notes to the audio thread.
-rtrb = "=0.4.1"
+rtrb.workspace = true

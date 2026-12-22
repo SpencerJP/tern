@@ -4,6 +4,8 @@ mod client;
 mod describe;
 mod discovery;
 mod server;
+mod tables;
+pub use tables::{TableReceiver, Tables, tables};
 
 pub use client::Client;
 pub use describe::param_info;

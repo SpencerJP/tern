@@ -6,10 +6,19 @@ mod render;
 mod serve;
 mod wav;
 
-use std::{fs, path::PathBuf, process::ExitCode};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use tern_control::{Client, InstanceFile, choose, list_instances, worktree_root};
-use tern_engine::{Patch, layout, patch::parse_value};
+use tern_engine::{
+    Patch, UserTable, layout,
+    modules::osc::TYPES,
+    patch::{parse_value, table_slot},
+};
 use tern_protocol::{Command, ServerMessage};
 
 const USAGE: &str = "\
@@ -17,6 +26,7 @@ tern describe [<id>]          modules, parameters and ranges
 tern render --notes <n> -o <file.wav>    render offline
     <n> is NOTE:START:LENGTH[:VELOCITY],... in seconds, such as C3:0:1,E3:0.5:1
     --patch <file.json>  --set <id>=<value>  --seed <n>  --rate <hz>  --block <samples>
+    --wavetable osc1=<file.wav>   (then --set osc1.type=imported)
 tern analyze <file.wav>       pitch, loudness, brightness, envelope, width, clicks
 
 play without a DAW:
@@ -28,6 +38,7 @@ tern ls                       list them
 tern get <id>...              read parameters
 tern set <id>=<value>...      change parameters, in real units (dB, %, s, ...)
 tern name [<new name>]        show or change the patch name
+tern wavetable <osc> <file.wav|none>    import a wavetable, such as osc1 my.wav
 
 options: -i <instance>   needed when several are running
          --json          structured output (ls, describe, analyze)";
@@ -64,6 +75,7 @@ struct Options {
     notes: Option<String>,
     output: Option<String>,
     sets: Vec<String>,
+    tables: Vec<String>,
     seed: Option<String>,
     rate: Option<String>,
     block: Option<String>,
@@ -103,6 +115,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             "--notes" => options.notes = Some(value()?),
             "-o" => options.output = Some(value()?),
             "--set" => options.sets.push(value()?),
+            "--wavetable" => options.tables.push(value()?),
             "--seed" => options.seed = Some(value()?),
             "--rate" => options.rate = Some(value()?),
             "--block" => options.block = Some(value()?),
@@ -135,6 +148,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             here(),
         ),
         "name" => name(connect(wanted)?, operands),
+        "wavetable" if operands.len() == 2 => wavetable(&operands[0], &operands[1], wanted),
         "get" if !operands.is_empty() => get(connect(wanted)?, operands),
         "set" if !operands.is_empty() => {
             // Parse everything first, so a typo does not leave the change half done.
@@ -144,7 +158,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         "get" | "set" => Err(Failure::Usage(format!(
             "`{command}` needs at least one parameter"
         ))),
-        "describe" | "render" | "analyze" | "serve" => {
+        "describe" | "render" | "analyze" | "serve" | "wavetable" => {
             Err(Failure::Usage(format!("wrong arguments for `{command}`")))
         }
         other => Err(Failure::Usage(format!("unknown command `{other}`"))),
@@ -189,6 +203,14 @@ fn render_file(options: &Options) -> Result<(), Failure> {
     };
     let (mut values, warnings) = patch.values();
     warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    let (found, warnings) = patch.tables();
+    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    let mut tables: BTreeMap<usize, UserTable> = found.into_iter().collect();
+    for entry in &options.tables {
+        let bad = || Failure::Usage(format!("expected osc1=file.wav, got `{entry}`"));
+        let (osc, file) = entry.split_once('=').ok_or_else(bad)?;
+        tables.insert(table_slot(osc).ok_or_else(bad)?, read_table(file)?);
+    }
     for change in &options.sets {
         let (id, value) = parse_change(change)?;
         let Some(index) = layout().index_of(&id) else {
@@ -212,6 +234,7 @@ fn render_file(options: &Options) -> Result<(), Failure> {
     }
     let settings = render::Settings {
         values,
+        tables,
         notes: render::parse_notes(notes).map_err(Failure::Usage)?,
         seed: number("--seed", &options.seed, 0)?,
         rate,
@@ -249,6 +272,51 @@ fn name(mut client: Client, words: &[String]) -> Result<(), Failure> {
     }
     if let ServerMessage::Described { patch, .. } = client.request(Command::Describe)? {
         println!("{patch}");
+    }
+    Ok(())
+}
+
+/// Reads a WAV file as the wavetable form patches embed.
+fn read_table(path: &str) -> Result<UserTable, Failure> {
+    let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let audio = wav::decode(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    let name = Path::new(path).file_stem().unwrap_or_default();
+    let mono: Vec<f32> = audio
+        .left
+        .iter()
+        .zip(&audio.right)
+        .map(|(l, r)| (l + r) / 2.0)
+        .collect();
+    let table = UserTable::from_samples(&name.to_string_lossy(), &mono);
+    Ok(table.map_err(|e| format!("{path}: {e}"))?)
+}
+
+/// `file` is a WAV file, or `none` to unload.
+fn wavetable(osc: &str, file: &str, wanted: Option<String>) -> Result<(), Failure> {
+    if table_slot(osc).is_none() {
+        return Err(Failure::Usage(format!("use osc1, osc2 or osc3, not {osc}")));
+    }
+    let table = (file != "none").then(|| read_table(file)).transpose()?;
+    let loading = table.is_some();
+    let (name, data) = table.map_or_else(Default::default, |t| (t.name, Some(t.data)));
+    let mut client = connect(wanted)?;
+    let command = Command::LoadWavetable {
+        osc: osc.to_owned(),
+        name: name.clone(),
+        data,
+    };
+    client.request(command)?;
+    if loading {
+        // Switch the oscillator over, so the new table is what plays.
+        let imported = TYPES.iter().position(|t| *t == "Imported").unwrap_or(0);
+        let id = format!("{osc}.type");
+        client.request(Command::Set {
+            id,
+            value: imported as f32,
+        })?;
+        println!("ok {osc} plays {name}");
+    } else {
+        println!("ok {osc} unloaded");
     }
     Ok(())
 }

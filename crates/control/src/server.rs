@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use tern_engine::{UserTable, patch::table_slot};
 use tern_protocol::{Command, InstanceInfo, ParamInfo, Request, ServerMessage};
 use tungstenite::{
     Message, WebSocket,
@@ -37,6 +38,10 @@ pub trait Target: Send + Sync + 'static {
     fn gesture(&self, id: &str, begin: bool) -> Result<(), String>;
     fn patch_name(&self) -> String;
     fn rename(&self, name: &str);
+    /// Gives oscillator `osc`, from 0, an imported wavetable, or takes it away.
+    fn load_table(&self, _osc: usize, _table: Option<UserTable>) -> Result<(), String> {
+        Err("this instance cannot load wavetables".into())
+    }
     /// A velocity starts the note, `None` ends it. Hosts that send their own notes keep this.
     fn note(&self, _note: u8, _velocity: Option<f32>) -> Result<(), String> {
         Err("this instance takes no notes; play it from its host, or run `tern serve`".into())
@@ -318,6 +323,17 @@ fn handle(shared: &Shared, request: Request) -> ServerMessage {
         Command::NoteOff { note } => target
             .note(note, None)
             .map(|_| ServerMessage::Ok { seq, note: None }),
+        Command::LoadWavetable { osc, name, data } => match table_slot(&osc) {
+            Some(slot) => {
+                let table = data.map(|data| UserTable { name, data });
+                target
+                    .load_table(slot, table)
+                    .map(|_| ServerMessage::Ok { seq, note: None })
+            }
+            None => Err(format!(
+                "\"{osc}\" takes no wavetable; use osc1, osc2 or osc3"
+            )),
+        },
         Command::Get { id } => match target.value(&id) {
             Some(value) => Ok(ServerMessage::Value { seq, id, value }),
             None => Err(unknown(shared, &id)),

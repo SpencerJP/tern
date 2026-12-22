@@ -8,6 +8,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Wavetables reach the audio thread through a lock-free queue.
+rtrb.workspace = true
 tern-protocol.workspace = true
 tern-engine.workspace = true
 serde.workspace = true

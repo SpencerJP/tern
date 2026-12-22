@@ -8,11 +8,13 @@ pub mod modules;
 pub mod params;
 pub mod patch;
 pub mod registry;
+mod user_table;
 mod voice;
 
 pub use module::{BlockCtx, CHUNK, ModSource, Oscillator, ParamBlock};
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::Patch;
+pub use user_table::UserTable;
 
 pub use tern_dsp::Wavetable as Table;
 use tern_dsp::{FlushToZero, LinearSmoother, Random, Wavetable, db_to_gain};

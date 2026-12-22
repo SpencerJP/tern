@@ -12,6 +12,9 @@ publish = false
 tern-dsp = { path = "crates/dsp" }
 tern-engine = { path = "crates/engine" }
 tern-protocol = { path = "crates/protocol" }
+base64 = "=0.23.1"
+rtrb = "=0.4.1"
+miniz_oxide = "=0.9.1"
 tern-host-dev = { path = "crates/host-dev" }
 tern-control = { path = "crates/control" }
 serde = { version = "1.0.228", features = ["derive"] }

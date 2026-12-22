@@ -12,3 +12,6 @@ tern-dsp.workspace = true
 # The patch format is JSON.
 serde.workspace = true
 serde_json.workspace = true
+# Imported wavetables are compressed and embedded in patches.
+base64.workspace = true
+miniz_oxide.workspace = true

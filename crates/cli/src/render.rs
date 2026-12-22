@@ -1,6 +1,8 @@
 //! Offline rendering through the same `Engine::process` the plugin calls.
 
-use tern_engine::{Engine, EngineConfig, Event, TimedEvent, Transport, layout};
+use std::collections::BTreeMap;
+
+use tern_engine::{Engine, EngineConfig, Event, TimedEvent, Transport, UserTable, layout};
 
 use crate::wav::Audio;
 
@@ -76,6 +78,8 @@ pub fn parse_notes(text: &str) -> Result<Vec<Note>, String> {
 pub struct Settings {
     /// One per parameter, in `layout()` order.
     pub values: Vec<f32>,
+    /// Imported wavetables by oscillator, from 0.
+    pub tables: BTreeMap<usize, UserTable>,
     pub notes: Vec<Note>,
     pub seed: u64,
     pub rate: u32,
@@ -111,6 +115,12 @@ pub fn render(settings: &Settings) -> Audio {
         engine.set_param(index, *value);
     }
     engine.prepare(settings.rate as f32);
+    for (osc, table) in &settings.tables {
+        match table.build() {
+            Ok(built) => drop(engine.swap_table(*osc, Some(built))),
+            Err(e) => eprintln!("warning: {e}"),
+        }
+    }
 
     let (mut left, mut right) = (vec![0.0; total], vec![0.0; total]);
     let mut next = 0;
@@ -148,6 +158,7 @@ mod tests {
         values[random] = 100.0;
         Settings {
             values,
+            tables: BTreeMap::new(),
             notes: parse_notes(notes).unwrap(),
             seed: 3,
             rate: 48_000,

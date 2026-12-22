@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::params::{Param, Range, layout};
+use crate::{
+    params::{Param, Range, layout},
+    user_table::UserTable,
+};
 
 /// Raise this when the format changes, and add a migration with a test using an old file.
 pub const FORMAT: u32 = 1;
@@ -22,6 +25,17 @@ pub struct Patch {
     /// that use them.
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
+}
+
+/// The key of the imported wavetables in a patch.
+const TABLES: &str = "wavetables";
+
+/// Which oscillator, from 0, a name such as `osc1` means.
+pub fn table_slot(name: &str) -> Option<usize> {
+    let number: usize = name.strip_prefix("osc")?.parse().ok()?;
+    (1..=crate::modules::osc::SLOTS)
+        .contains(&number)
+        .then(|| number - 1)
 }
 
 /// Reads a value for a parameter: a number, `true`/`false`, or a choice's name in any case.
@@ -111,6 +125,32 @@ impl Patch {
         }
     }
 
+    /// The imported wavetables, by oscillator number from 0, with a warning for each entry
+    /// that cannot be read.
+    pub fn tables(&self) -> (Vec<(usize, UserTable)>, Vec<String>) {
+        let (mut found, mut warnings) = (Vec::new(), Vec::new());
+        let entries = self.rest.get(TABLES).and_then(Value::as_object);
+        for (slot, value) in entries.into_iter().flatten() {
+            let table = serde_json::from_value::<UserTable>(value.clone());
+            match (table_slot(slot), table) {
+                (Some(osc), Ok(table)) => found.push((osc, table)),
+                _ => warnings.push(format!("wavetable for \"{slot}\" ignored")),
+            }
+        }
+        (found, warnings)
+    }
+
+    /// `osc` is from 0.
+    pub fn set_table(&mut self, osc: usize, table: &UserTable) {
+        let entry = self
+            .rest
+            .entry(TABLES.to_owned())
+            .or_insert_with(|| Value::Object(Default::default()));
+        if let (Some(map), Ok(value)) = (entry.as_object_mut(), serde_json::to_value(table)) {
+            map.insert(format!("osc{}", osc + 1), value);
+        }
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
@@ -152,6 +192,17 @@ mod tests {
         assert_eq!(values[index("master.gain")], 6.0);
         assert_eq!(values[index("osc1.level")], 10.0);
         assert!(patch.rest.contains_key("mod"), "kept for later versions");
+    }
+
+    #[test]
+    fn imported_wavetables_are_saved_with_the_patch() {
+        let table = UserTable::from_samples("mine", &[0.0, 1.0, 0.0, -1.0]).unwrap();
+        let mut patch = Patch::from_values("T", &layout().defaults());
+        patch.set_table(1, &table);
+        let (loaded, _) = Patch::parse(&patch.to_json()).unwrap();
+        assert_eq!(loaded.tables(), (vec![(1, table)], vec![]));
+        let (bad, _) = Patch::parse(r#"{"format":1,"wavetables":{"osc9":{}}}"#).unwrap();
+        assert_eq!(bad.tables().1.len(), 1);
     }
 
     #[test]

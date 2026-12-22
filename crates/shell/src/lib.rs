@@ -8,6 +8,7 @@ mod remote;
 use std::sync::Arc;
 
 use nice_plug::prelude::*;
+use tern_control::TableReceiver;
 use tern_engine::{Engine, Event, Transport, layout};
 
 use editor::TernEditor;
@@ -17,14 +18,17 @@ use remote::{ContextSlot, HostEdit, LazyServer};
 pub struct Tern {
     params: Arc<ShellParams>,
     engine: Engine,
+    tables: TableReceiver,
     context: ContextSlot,
     server: Option<Arc<LazyServer>>,
 }
 
 impl Default for Tern {
     fn default() -> Self {
+        let (params, tables) = ShellParams::new();
         Self {
-            params: Arc::new(ShellParams::new()),
+            params: Arc::new(params),
+            tables,
             engine: Engine::default(),
             context: ContextSlot::default(),
             server: None,
@@ -83,6 +87,10 @@ impl Plugin for Tern {
         // Before preparing, so a restored set starts at its values instead of gliding there.
         self.send_params();
         self.engine.prepare(config.sample_rate);
+        // Not the audio thread yet, so the queue can be emptied and every table sent again.
+        self.tables.apply(&mut self.engine);
+        self.params.tables.resend();
+        self.tables.apply(&mut self.engine);
         if let Some(server) = &self.server {
             server.url();
         }
@@ -100,6 +108,7 @@ impl Plugin for Tern {
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         self.send_params();
+        self.tables.apply(&mut self.engine);
         let host = context.transport();
         let transport = Transport {
             tempo: host.tempo.unwrap_or(120.0) as f32,

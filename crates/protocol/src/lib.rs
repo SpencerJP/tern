@@ -48,6 +48,14 @@ pub enum Command {
     NoteOn { note: u8, velocity: f32 },
     #[serde(rename = "note.off")]
     NoteOff { note: u8 },
+    /// Gives an oscillator (`osc1`, `osc2`, ...) an imported wavetable, or with no data takes
+    /// it away. `data` is in the form patches embed.
+    #[serde(rename = "wavetable.load")]
+    LoadWavetable {
+        osc: String,
+        name: String,
+        data: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
