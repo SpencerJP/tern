@@ -61,6 +61,51 @@ pub static DESC: ModuleDesc = ModuleDesc {
     factory: Factory::Filter(|| Box::<VoiceFilters>::default()),
 };
 
+/// How many frequencies a response is measured at, spaced evenly by ear from 20 Hz to 20 kHz.
+pub const RESPONSE_POINTS: usize = 128;
+
+/// The gain in dB of a filter with these settings, for drawing it. It is measured from the design
+/// that makes the sound, by feeding it a click too small to drive it. Not for the audio thread.
+pub fn response(kind: f32, cutoff: f32, resonance: f32, character: f32, mix: f32) -> Vec<f32> {
+    const RATE: f32 = 48_000.0;
+    const CLICK: f32 = 0.01;
+    let mut filter = Filter::default();
+    filter.prepare(RATE);
+    let settings = FilterSettings {
+        cutoff: cutoff / RATE,
+        resonance: resonance / 100.0,
+        character: character / 100.0,
+    };
+    let kind = FilterKind::ALL
+        .get(kind as usize)
+        .copied()
+        .unwrap_or_default();
+    let mut ring = vec![0.0f32; 16_384];
+    ring[0] = CLICK;
+    for chunk in ring.chunks_mut(CHUNK) {
+        filter.process(kind, chunk, settings, settings);
+    }
+    let wet = mix / 100.0;
+    (0..RESPONSE_POINTS)
+        .map(|point| {
+            let hz = 20.0 * 1000.0f32.powf(point as f32 / (RESPONSE_POINTS - 1) as f32);
+            // One term of a Fourier transform, turning a unit vector a step for each sample.
+            let (sin, cos) = (std::f64::consts::TAU * f64::from(hz / RATE)).sin_cos();
+            let (mut x, mut y) = (1.0f64, 0.0f64);
+            let (mut real, mut imaginary) = (0.0f64, 0.0f64);
+            for sample in &ring {
+                real += f64::from(*sample) * x;
+                imaginary -= f64::from(*sample) * y;
+                (x, y) = (x * cos - y * sin, x * sin + y * cos);
+            }
+            let scale = f64::from(wet / CLICK);
+            let real = real * scale + f64::from(1.0 - wet);
+            let gain = real.hypot(imaginary * scale);
+            (20.0 * gain.max(1e-6).log10()) as f32
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct VoiceFilters {
     sides: [Filter; 2],
@@ -130,6 +175,34 @@ impl VoiceFilter for VoiceFilters {
                 // The pan only belongs to the filtered sound.
                 *sample = dry[i] * (1.0 - wet) + *sample * level * wet;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The measured gain nearest a frequency.
+    fn at(response: &[f32], hz: f32) -> f32 {
+        let place = (hz / 20.0).ln() / 1000.0f32.ln() * (RESPONSE_POINTS - 1) as f32;
+        response[place.round() as usize]
+    }
+
+    #[test]
+    fn the_picture_of_a_filter_is_what_it_does() {
+        let low = response(0.0, 1000.0, 10.0, 50.0, 100.0);
+        assert_eq!(low.len(), RESPONSE_POINTS);
+        assert!(at(&low, 40.0).abs() < 1.0);
+        assert!(at(&low, 10_000.0) < -30.0);
+        let ringing = response(0.0, 1000.0, 80.0, 50.0, 100.0);
+        assert!(at(&ringing, 1000.0) > at(&low, 1000.0) + 6.0);
+        // With nothing of the filtered sound, everything passes.
+        let dry = response(0.0, 1000.0, 10.0, 50.0, 0.0);
+        assert!(dry.iter().all(|db| db.abs() < 0.01));
+        for (kind, name) in TYPES.iter().enumerate() {
+            let any = response(kind as f32, 20_000.0, 100.0, 100.0, 100.0);
+            assert!(any.iter().all(|db| db.is_finite()), "{name}");
         }
     }
 }

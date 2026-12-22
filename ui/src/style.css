@@ -514,7 +514,6 @@ body.wiring [data-mod].over {
 .bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
 }
 
@@ -597,8 +596,13 @@ section.open,
   min-height: var(--target);
 }
 
+/* A module's switch follows its name, and anything else goes to the far side. */
 .head h2 {
-  margin-right: auto;
+  margin-right: var(--space-3);
+}
+
+.head button.quiet:first-of-type {
+  margin-left: auto;
 }
 
 .groups {
@@ -1021,14 +1025,6 @@ section.open,
 
 .rack li .name[aria-expanded="true"] {
   color: var(--accent);
-}
-
-.rack li.moving {
-  opacity: 0.5;
-}
-
-.rack li.over {
-  background: color-mix(in srgb, var(--accent) 30%, var(--card));
 }
 
 .rack .grip {
@@ -1463,4 +1459,56 @@ footer button {
   * {
     transition: none !important;
   }
+}
+
+/* ---- A filter's response, across the whole of its module. */
+
+.response {
+  flex: 1 1 100%;
+  width: 100%;
+  height: clamp(56px, 11vh, 150px);
+  border-radius: var(--radius-small);
+  background: var(--well);
+}
+
+.response .area {
+  fill: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.response .curve {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 60%, transparent));
+}
+
+.module.off .response {
+  opacity: 0.6;
+}
+
+/* ---- Rows slide out of the way of the one being dragged, which keeps up with the pointer. */
+
+.rack .sorting li {
+  transition: transform 120ms ease-out;
+}
+
+.rack .sorting li.moving {
+  z-index: 1;
+  transition: none;
+  background: var(--raised);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
+}
+
+.rack .sorting .name {
+  cursor: grabbing;
+}
+
+/* The graph and the named shapes say what these are, so the height goes to them instead. */
+.modules .module {
+  gap: var(--space-2);
+}
+
+[data-group="Type"] h3 {
+  display: none;
 }

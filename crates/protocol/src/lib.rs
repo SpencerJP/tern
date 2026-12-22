@@ -108,6 +108,9 @@ pub enum Command {
     /// Asks what an oscillator's wavetable looks like.
     #[serde(rename = "wavetable.view")]
     ViewTable { osc: String },
+    /// Asks how much a filter lets through at each frequency.
+    #[serde(rename = "filter.view")]
+    ViewFilter { filter: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -147,6 +150,13 @@ pub enum ServerMessage {
         seq: u32,
         osc: String,
         frames: Vec<Vec<f32>>,
+    },
+    /// Gains in dB, at frequencies spaced evenly by ear from 20 Hz to 20 kHz.
+    #[serde(rename = "response")]
+    Response {
+        seq: u32,
+        filter: String,
+        db: Vec<f32>,
     },
     #[serde(rename = "value")]
     Value { seq: u32, id: String, value: f32 },

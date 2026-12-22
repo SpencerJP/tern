@@ -1,5 +1,6 @@
-import { type PointerEvent as ReactPointerEvent, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
 import { follow } from "./drag";
+import { FilterView } from "./FilterView";
 import { Controls } from "./Group";
 import { Icon } from "./Icon";
 import { Switch } from "./Knob";
@@ -12,15 +13,25 @@ type Props = {
   routes: readonly Route[];
 };
 
-const placeAt = (e: PointerEvent) => {
-  const row = document.elementFromPoint(e.clientX, e.clientY)?.closest("li[data-place]");
-  return row ? Number(row.getAttribute("data-place")) : undefined;
-};
+/** An effect being dragged: where it started, where it would land and how far each row is moved. */
+type Moving = { from: number; to: number; dy: number; tops: number[] };
+
+/** The place nearest to where the dragged row now is. */
+const nearest = (tops: number[], at: number) =>
+  tops.reduce((best, top, i) => (Math.abs(top - at) < Math.abs((tops[best] ?? 0) - at) ? i : best), 0);
+
+/** How far row `i` is from where it sits, while another is being dragged. */
+function offset({ from, to, dy, tops }: Moving, i: number) {
+  if (i === from) return dy;
+  const place = i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i;
+  return (tops[place] ?? 0) - (tops[i] ?? 0);
+}
 
 /** The effects in the order they run, with the controls of the chosen one beside or below it. */
 export function Rack({ order, params, routes }: Props) {
   const [chosen, setChosen] = useState("");
-  const [moving, setMoving] = useState<{ from: number; to: number | undefined } | null>(null);
+  const [moving, setMoving] = useState<Moving | null>(null);
+  const list = useRef<HTMLOListElement>(null);
   const isOn = (effect: string) => (params.get(`fx.${effect}.on`)?.value ?? 0) >= 0.5;
   const shown = order.includes(chosen) ? chosen : (order.find(isOn) ?? order[0]);
   // "Distortion On" names the module "Distortion".
@@ -34,34 +45,45 @@ export function Rack({ order, params, routes }: Props) {
   };
   const place = order.indexOf(shown ?? "");
   const drag = (from: number) => (e: ReactPointerEvent) => {
-    let far = false;
+    const start = e.clientY + window.scrollY;
+    let tops: number[] | undefined;
+    let next: Moving | undefined;
     follow(
       e,
       (dx, dy, now) => {
-        far ||= Math.hypot(dx, dy) > 4;
-        if (far) setMoving({ from, to: placeAt(now) });
+        // A press that hardly moves is a click.
+        if (!tops && Math.hypot(dx, dy) <= 4) return;
+        tops ??= [...(list.current?.children ?? [])].map(
+          (row) => row.getBoundingClientRect().top + window.scrollY,
+        );
+        const [first = 0, last = 0, own = 0] = [tops[0], tops.at(-1), tops[from]];
+        const by = Math.min(last - own, Math.max(first - own, now.clientY + window.scrollY - start));
+        next = { from, to: nearest(tops, own + by), dy: by, tops };
+        setMoving(next);
       },
       (end) => {
         setMoving(null);
-        const to = far && end.type !== "pointercancel" ? placeAt(end) : undefined;
-        if (to !== undefined) move(from, to);
+        if (next && end.type !== "pointercancel") move(from, next.to);
       },
     );
-  };
-  const state = (i: number) => {
-    if (moving?.from === i) return "moving";
-    return moving?.to === i ? "over" : undefined;
   };
 
   return (
     // The last row takes up whatever height the chosen effect needs beyond the list.
     <div className="rack" style={{ gridTemplateRows: `repeat(${order.length}, auto) 1fr` }}>
-      <ol aria-label="Effects, first to last">
+      <ol ref={list} aria-label="Effects, first to last" className={moving ? "sorting" : undefined}>
         {order.map((effect, i) => {
           const on = params.get(`fx.${effect}.on`);
           return (
             // On a phone the chosen effect's controls sit under its row, so the rows leave gaps.
-            <li key={effect} data-place={i} className={state(i)} style={{ order: i * 2 }}>
+            <li
+              key={effect}
+              className={moving?.from === i ? "moving" : undefined}
+              style={{
+                order: i * 2,
+                transform: moving ? `translateY(${offset(moving, i)}px)` : undefined,
+              }}
+            >
               {on && <Switch param={on} label="" />}
               <button
                 type="button"
@@ -115,6 +137,7 @@ export function Rack({ order, params, routes }: Props) {
             </button>
           </div>
           <div className="groups">
+            {shown === "filter" && <FilterView slot="fx.filter" />}
             {arrange(`fx.${shown}`, title(shown), params, routes).map((group) => (
               <Controls key={group.title} group={group} />
             ))}

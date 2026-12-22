@@ -38,6 +38,8 @@ export type Snapshot = {
   presets: readonly string[];
   /** Pictures of each oscillator's wavetable. */
   tables: ReadonlyMap<string, number[][]>;
+  /** Each filter's gain in dB from low to high frequencies. */
+  responses: ReadonlyMap<string, number[]>;
   /** Goes up whenever something other than a parameter changes. */
   revision: number;
 };
@@ -54,6 +56,7 @@ let snapshot: Snapshot = {
   history: { undo: false, redo: false },
   presets: [],
   tables: new Map(),
+  responses: new Map(),
   revision: 0,
 };
 const listeners = new Set<() => void>();
@@ -123,6 +126,8 @@ function connect() {
       update({ presets: message.names });
     } else if (message.type === "table") {
       update({ tables: new Map(snapshot.tables).set(message.osc, message.frames) });
+    } else if (message.type === "response") {
+      update({ responses: new Map(snapshot.responses).set(message.filter, message.db) });
     } else if (message.type === "patch" && !naming) {
       update({ patch: message.name });
     } else if (message.type === "changed" && !dragging.has(message.id)) {
@@ -212,6 +217,10 @@ export const listPresets = () => send({ type: "preset.list" });
 
 export function viewTable(osc: string) {
   send({ type: "wavetable.view", osc });
+}
+
+export function viewFilter(filter: string) {
+  send({ type: "filter.view", filter });
 }
 
 export function setDrawing(lfo: string) {

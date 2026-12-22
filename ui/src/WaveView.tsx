@@ -3,8 +3,8 @@ import { beginEdit, edit, endEdit, store, viewTable } from "./connection";
 import { clamp, follow } from "./drag";
 import { useSize } from "./size";
 
-/** How far back the last frame sits, as a part of the picture. */
-const DEPTH = { x: 0.22, y: 0.36 };
+/** How far back the last frame sits, as a part of the picture, and how much smaller it looks. */
+const DEPTH = { x: 0.3, y: 0.46, shrink: 0.3 };
 const MARGIN = 12;
 
 /** The oscillator's wavetable, one line for each frame, the one being played picked out. */
@@ -46,13 +46,17 @@ export function WaveView({ osc }: { osc: string }) {
     const last = frames.length - 1;
     // A single frame has nothing behind it.
     const [across, back] = last ? [width * DEPTH.x, height * DEPTH.y] : [0, 0];
-    const swing = (height - back) / 2 - MARGIN;
+    const swing = Math.max(0, (height - back) / 2 - MARGIN);
     const middle = (depth: number) => height - MARGIN - swing - depth * back;
+    // Frames further back are smaller, as if seen from in front of and above the first one.
+    const size = (depth: number) => (last ? 1 - DEPTH.shrink * depth : 1);
+    const full = width - 2 * MARGIN - across;
+    const left = (depth: number) => MARGIN + depth * across;
     const trace = (wave: number[], depth: number) => {
       paint.beginPath();
       wave.forEach((sample, i) => {
-        const x = MARGIN + depth * across + (i / (wave.length - 1)) * (width - 2 * MARGIN - across);
-        const y = middle(depth) - sample * swing;
+        const x = left(depth) + (i / (wave.length - 1)) * full * size(depth);
+        const y = middle(depth) - sample * swing * size(depth);
         if (i) paint.lineTo(x, y);
         else paint.moveTo(x, y);
       });
@@ -62,10 +66,18 @@ export function WaveView({ osc }: { osc: string }) {
     for (let i = last; i >= 0; i -= 1) {
       const wave = frames[i];
       if (!wave || !last) continue;
-      trace(wave, i / last);
+      const depth = i / last;
+      trace(wave, depth);
       // Frames further back fade away.
-      paint.globalAlpha = 0.5 - 0.35 * (i / last);
+      paint.globalAlpha = 0.65 - 0.45 * depth;
       paint.stroke();
+      // Each one hides a little of those behind it, which is what reads as depth.
+      paint.lineTo(left(depth) + full * size(depth), middle(depth) + swing * size(depth));
+      paint.lineTo(left(depth), middle(depth) + swing * size(depth));
+      paint.fillStyle = style.backgroundColor;
+      paint.globalAlpha = 0.35;
+      paint.fill();
+      paint.fillStyle = accent;
     }
     const at = last ? position * last : 0;
     const [low, high] = [frames[Math.floor(at)], frames[Math.ceil(at)]];
@@ -80,8 +92,8 @@ export function WaveView({ osc }: { osc: string }) {
       paint.shadowBlur = 12;
       paint.stroke();
       paint.shadowBlur = 0;
-      paint.lineTo(width - MARGIN - (1 - depth) * across, middle(depth));
-      paint.lineTo(MARGIN + depth * across, middle(depth));
+      paint.lineTo(left(depth) + full * size(depth), middle(depth));
+      paint.lineTo(left(depth), middle(depth));
       paint.globalAlpha = 0.14;
       paint.fill();
     }

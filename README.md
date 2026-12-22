@@ -88,6 +88,8 @@ alone, so save it yourself. There is no pitch bend yet.
 - **Wavetable:** each oscillator draws its table. Drag it up or down to change Position.
 - **Effects:** drag a name up or down the list to reorder, or use the arrows beside the effect's
   title. The switch turns it on.
+- **Filters:** each filter draws what it lets through, low notes on the left. It follows the knobs,
+  not modulation.
 - **Envelopes:** drag the large dots for times and sustain, the small ones to bend a stage.
 - **LFOs:** drag points and curves. Double-click adds or removes a point. Drawing on a built-in
   shape makes your own copy and sets Shape to Custom.

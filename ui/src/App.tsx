@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EnvEditor } from "./EnvEditor";
+import { FilterView } from "./FilterView";
 import { Controls } from "./Group";
 import { Icon, type IconName } from "./Icon";
 import { Control, Switch } from "./Knob";
@@ -75,8 +76,10 @@ export function App() {
   /** The controls of a module, with its picture among them. */
   const groups = (slot: string) => {
     const drawn = /^osc\d$/.test(slot);
+    const filter = /^filter\d$/.test(slot);
     return (
       <div className={drawn ? "groups drawn" : "groups"}>
+        {filter && <FilterView slot={slot} />}
         {arrange(slot, title(slot), params, routes).map((group, i) => (
           <Controls key={group.title} group={group}>
             {drawn && i === 0 && <WaveView osc={slot} />}

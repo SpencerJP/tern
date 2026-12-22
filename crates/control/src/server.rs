@@ -12,7 +12,9 @@ use std::{
 };
 
 use tern_engine::{
-    FxOrder, Patch, Route, UserTable, layout, modulation, modules::osc, patch::table_slot,
+    FxOrder, Patch, Route, UserTable, layout, modulation,
+    modules::{filter, osc},
+    patch::table_slot,
 };
 use tern_protocol::{Command, InstanceInfo, LfoInfo, ParamInfo, Request, RouteInfo, ServerMessage};
 use tungstenite::{
@@ -564,6 +566,25 @@ fn view_table(shared: &Shared, seq: u32, slot: String) -> Result<ServerMessage, 
     })
 }
 
+fn view_filter(shared: &Shared, seq: u32, slot: String) -> Result<ServerMessage, String> {
+    let value = |id: &str| shared.target.value(&format!("{slot}.{id}"));
+    let (Some(kind), Some(cutoff)) = (value("type"), value("cutoff")) else {
+        return Err(format!("\"{slot}\" is not a filter"));
+    };
+    let db = filter::response(
+        kind,
+        cutoff,
+        value("resonance").unwrap_or(0.0),
+        value("character").unwrap_or(50.0),
+        value("mix").unwrap_or(100.0),
+    );
+    Ok(ServerMessage::Response {
+        seq,
+        filter: slot,
+        db,
+    })
+}
+
 /// Does what a request asks, and remembers it if it can be undone.
 fn handle(shared: &Shared, request: Request, group: Option<u64>) -> ServerMessage {
     // A preset is noted here but recorded where it is loaded, which knows the new values.
@@ -627,6 +648,7 @@ fn perform(shared: &Shared, request: Request, watched: Option<(Watch, Group)>) -
             .and_then(|folder| presets::remove(folder, &name))
             .map(|_| ServerMessage::Ok { seq, note: None }),
         Command::ViewTable { osc } => view_table(shared, seq, osc),
+        Command::ViewFilter { filter } => view_filter(shared, seq, filter),
         Command::Describe => {
             let (routes, lfos) = modulation_of(shared);
             Ok(ServerMessage::Described {
