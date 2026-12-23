@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { beginEdit, edit, endEdit, store, viewTable } from "./connection";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { beginEdit, edit, endEdit, live, store, viewTable } from "./connection";
 import { clamp, follow } from "./drag";
 import { useSize } from "./size";
 import { WaveEditor } from "./WaveEditor";
@@ -14,6 +14,9 @@ export function WaveView({ osc }: { osc: string }) {
   const value = (name: string) => params.get(`${osc}.${name}`)?.value ?? 0;
   const [type, shape, table] = [value("type"), value("basic.shape"), value("wt.table")];
   const position = value("wt.position") / 100;
+  // While a note sounds, the picked out frame follows modulation.
+  const moved = useSyncExternalStore(live.subscribe, () => live.get(`${osc}.wt.position`));
+  const shown = moved === undefined ? position : clamp(moved / 100);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [editing, setEditing] = useState(false);
   const { width, height } = useSize(canvas, 280, 160);
@@ -26,14 +29,26 @@ export function WaveView({ osc }: { osc: string }) {
     if (connected) viewTable(osc);
   }, [osc, type, shape, table, imported, connected]);
 
+  // The frames behind stay put while modulation moves, so they are drawn once, on their own.
+  const behind = useMemo(() => document.createElement("canvas"), []);
+  const drawn = useRef("");
+  const serial = useRef(0);
+  const stamp = useMemo(() => (serial.current += 1), [frames, width, height, on]);
+
   useEffect(() => {
     const surface = canvas.current;
     const paint = surface?.getContext("2d");
     if (!surface || !paint) return;
     const scale = window.devicePixelRatio || 1;
-    surface.width = Math.round(width * scale);
-    surface.height = Math.round(height * scale);
+    const [wide, tall] = [Math.round(width * scale), Math.round(height * scale)];
+    if (surface.width !== wide || surface.height !== tall) {
+      surface.width = wide;
+      surface.height = tall;
+    }
     paint.setTransform(scale, 0, 0, scale, 0, 0);
+    paint.clearRect(0, 0, width, height);
+    paint.globalAlpha = 1;
+    paint.lineWidth = 1;
     paint.lineJoin = "round";
     // The page's own colours, which change when the oscillator is switched off.
     const style = getComputedStyle(surface);
@@ -54,7 +69,7 @@ export function WaveView({ osc }: { osc: string }) {
     const size = (depth: number) => (last ? 1 - DEPTH.shrink * depth : 1);
     const full = width - 2 * MARGIN - across;
     const left = (depth: number) => MARGIN + depth * across;
-    const trace = (wave: number[], depth: number) => {
+    const trace = (paint: CanvasRenderingContext2D, wave: number[], depth: number) => {
       paint.beginPath();
       wave.forEach((sample, i) => {
         const x = left(depth) + (i / (wave.length - 1)) * full * size(depth);
@@ -63,31 +78,46 @@ export function WaveView({ osc }: { osc: string }) {
         else paint.moveTo(x, y);
       });
     };
+    const backdrop = (paint: CanvasRenderingContext2D) => {
+      paint.setTransform(scale, 0, 0, scale, 0, 0);
+      paint.lineJoin = "round";
+      paint.strokeStyle = accent;
+      paint.fillStyle = accent;
+      for (let i = last; i >= 0; i -= 1) {
+        const wave = frames[i];
+        if (!wave || !last) continue;
+        const depth = i / last;
+        trace(paint, wave, depth);
+        // Frames further back fade away.
+        paint.globalAlpha = 0.65 - 0.45 * depth;
+        paint.stroke();
+        // Each one hides a little of those behind it, which is what reads as depth.
+        paint.lineTo(left(depth) + full * size(depth), middle(depth) + swing * size(depth));
+        paint.lineTo(left(depth), middle(depth) + swing * size(depth));
+        paint.fillStyle = style.backgroundColor;
+        paint.globalAlpha = 0.35;
+        paint.fill();
+        paint.fillStyle = accent;
+      }
+    };
+    const key = `${stamp} ${accent} ${scale}`;
+    const layer = behind.getContext("2d");
+    if (layer && drawn.current !== key) {
+      drawn.current = key;
+      behind.width = wide;
+      behind.height = tall;
+      backdrop(layer);
+    }
+    paint.drawImage(behind, 0, 0, width, height);
     paint.strokeStyle = accent;
     paint.fillStyle = accent;
-    for (let i = last; i >= 0; i -= 1) {
-      const wave = frames[i];
-      if (!wave || !last) continue;
-      const depth = i / last;
-      trace(wave, depth);
-      // Frames further back fade away.
-      paint.globalAlpha = 0.65 - 0.45 * depth;
-      paint.stroke();
-      // Each one hides a little of those behind it, which is what reads as depth.
-      paint.lineTo(left(depth) + full * size(depth), middle(depth) + swing * size(depth));
-      paint.lineTo(left(depth), middle(depth) + swing * size(depth));
-      paint.fillStyle = style.backgroundColor;
-      paint.globalAlpha = 0.35;
-      paint.fill();
-      paint.fillStyle = accent;
-    }
-    const at = last ? position * last : 0;
+    const at = last ? shown * last : 0;
     const [low, high] = [frames[Math.floor(at)], frames[Math.ceil(at)]];
     if (low && high) {
       const mix = at - Math.floor(at);
       const now = low.map((v, i) => v + ((high[i] ?? v) - v) * mix);
-      const depth = last ? position : 0;
-      trace(now, depth);
+      const depth = last ? shown : 0;
+      trace(paint, now, depth);
       paint.globalAlpha = 1;
       paint.lineWidth = 2.5;
       paint.shadowColor = accent;
@@ -99,7 +129,7 @@ export function WaveView({ osc }: { osc: string }) {
       paint.globalAlpha = 0.14;
       paint.fill();
     }
-  }, [frames, position, width, height, on]);
+  }, [frames, shown, width, height, on]);
 
   const id = `${osc}.wt.position`;
   return (
