@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tern speed test</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.45 system-ui, sans-serif; background: #15161c; color: #e8e8ee; }
+  h1 { font-size: 1.3rem; }
+  h2 { font-size: 1.05rem; margin-top: 1.6em; }
+  button, select { font: inherit; min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #2b2d38; color: inherit; }
+  button:disabled { opacity: .5; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 6px; border-bottom: 1px solid #2b2d38; }
+  th:first-child, td:first-child { text-align: left; }
+  .ok { color: #7fd69a; } .tight { color: #f2b450; } .over { color: #ff7a7a; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  pre { white-space: pre-wrap; background: #0f1015; padding: 8px; border-radius: 8px; user-select: all; }
+</style>
+<h1>Tern speed test</h1>
+<p>How much of real time the synth needs on this device. Under 50% leaves good headroom; 100% or
+more cannot keep up. It takes under a minute, so keep this page in front.</p>
+<button id="run">Run test</button>
+<p id="status" aria-live="polite"></p>
+<div id="results"></div>
+
+<h2>Listen</h2>
+<div id="listen">
+  <div class="row">
+    <select id="preset" aria-label="Preset"></select>
+    <select id="count" aria-label="Notes at once">
+      <option>1</option><option>4</option><option selected>8</option><option>16</option><option>32</option>
+    </select>
+    <button id="play">Hold notes</button>
+    <button id="tap">Play a key</button>
+  </div>
+  <p id="live"></p>
+</div>
+<script type="module" src="main.js"></script>
+</html>

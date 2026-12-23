@@ -1,0 +1,15 @@
+[package]
+name = "tern-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The engine for a browser. A plain C interface, so it needs no binding generator.
+[dependencies]
+tern-engine.workspace = true

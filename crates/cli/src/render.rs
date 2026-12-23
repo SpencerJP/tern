@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 
 use tern_engine::{
-    Engine, EngineConfig, Event, FxOrder, LfoShape, ModTable, Point, Route, TimedEvent, Transport,
-    UserTable, layout, patch::lfo_source,
+    Engine, EngineConfig, Event, Point, Route, Setup, TimedEvent, Transport, UserTable, layout,
 };
 
 use crate::wav::Audio;
@@ -115,35 +114,21 @@ pub fn render(settings: &Settings) -> Audio {
     let mut engine = Engine::new(EngineConfig {
         seed: settings.seed,
     });
-    for (index, value) in settings.values.iter().enumerate() {
-        engine.set_param(index, *value);
-    }
-    engine.prepare(settings.rate as f32);
-    engine.set_fx_order(FxOrder::from_names(&settings.fx_order).0);
-    // Applies the order at once, before anything sounds.
-    engine.reset();
+    let warnings = engine.set_up(
+        &Setup {
+            values: &settings.values,
+            tables: settings.tables.iter().map(|(o, t)| (*o, t)).collect(),
+            routes: &settings.routes,
+            lfos: &settings.lfos,
+            fx_order: &settings.fx_order,
+        },
+        settings.rate as f32,
+    );
+    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
     // Long enough for the release and then whatever the effects still hold.
     let tail = release + 0.05 + f64::from(engine.tail_seconds());
     let last = events.last().map_or(0, |e| e.0);
     let total = (last + at(tail)).min(at(MAX_SECONDS));
-    for (osc, table) in &settings.tables {
-        match table.build() {
-            Ok(built) => drop(engine.swap_table(*osc, Some(built))),
-            Err(e) => eprintln!("warning: {e}"),
-        }
-    }
-
-    let (mods, warnings) = ModTable::build(&settings.routes);
-    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
-    drop(engine.swap_mods(mods));
-    for (name, points) in &settings.lfos {
-        match (lfo_source(name), LfoShape::from_points(points)) {
-            (Some(source), Ok(shape)) => drop(engine.swap_shape(source, Some(shape))),
-            (_, Err(e)) => eprintln!("warning: {name}: {e}"),
-            (None, _) => eprintln!("warning: there is no {name}"),
-        }
-    }
-
     let (mut left, mut right) = (vec![0.0; total], vec![0.0; total]);
     let mut next = 0;
     let mut pos = 0;

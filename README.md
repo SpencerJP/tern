@@ -205,6 +205,11 @@ keyboard that no other program is holding.
 - `--mute` runs silently, and `--no-open` only prints the address.
 - Install UI packages with `cargo xtask setup`, not bare `pnpm install` (see `xtask/src/util.rs`).
 
+**Speed in a browser:** `cargo xtask speed --lan` builds the engine as WebAssembly and prints a
+QR code for a page that times it on a phone. It needs
+`rustup target add wasm32-unknown-unknown` once. The page also plays live, but only over https or
+on this computer.
+
 **On a phone or tablet:** `cargo xtask dev --lan` also serves your local network and prints a QR code
 to scan, with the link under it. The sound comes out of the computer; the phone has an on-screen keyboard and the
 controls. It is off unless you pass `--lan`. Anyone on the network with the link can play and change

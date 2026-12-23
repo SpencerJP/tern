@@ -212,7 +212,7 @@ fn vite(lan: bool) -> Result<(u16, Option<Running>)> {
 
 /// This computer's address on the local network: the one it would use to reach outwards.
 /// Connecting a UDP socket only picks a route, and sends nothing.
-fn lan_address() -> Option<IpAddr> {
+pub(crate) fn lan_address() -> Option<IpAddr> {
     let socket = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("192.0.2.1", 9)).ok()?;
     let address = socket.local_addr().ok()?.ip();
