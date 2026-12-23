@@ -61,9 +61,14 @@ const PLANS: Record<string, Plan[]> = {
     OUTPUT,
     { title: "Voices", icon: "unison", ids: ["glide", "mode"], names: { mode: "" } },
     { title: "Filter routing", icon: "filter", ids: ["routing"], names: { routing: "" } },
+    { title: "Pitch bend", icon: "tuning", ids: ["bend_up", "bend_down"], names: { bend_up: "Up", bend_down: "Down" } },
   ],
   filter: FILTER,
   "fx.filter": FILTER,
+  "fx.compressor": [
+    { title: "Level", icon: "output", ids: ["mix", "threshold", "ratio", "attack", "release", "makeup"] },
+    { title: "Bands", icon: "filter", ids: ["multiband", "low", "mid", "high"] },
+  ],
   "fx.delay": [
     { title: "Time", icon: "time", ids: ["sync", "time", "division", "split", "time_r", "division_r"], names: { division: "", division_r: "R" } },
     { title: "Echoes", icon: "wave", ids: ["feedback", "tone", "pingpong"] },
