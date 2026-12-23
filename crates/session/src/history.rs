@@ -1,10 +1,7 @@
 //! Undo and redo of edits made through the control server. It records only what changed, so
 //! undoing never touches anything a host's automation has moved.
 
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, time::Duration};
 
 /// Edits of the same kind closer together than this are one step, such as turns of a wheel.
 const JOIN: Duration = Duration::from_millis(600);
@@ -60,16 +57,17 @@ pub enum Group {
 pub struct History {
     done: Vec<Edit>,
     undone: Vec<Edit>,
-    last: Option<(Group, Instant)>,
+    last: Option<(Group, Duration)>,
 }
 
 impl History {
-    pub fn record(&mut self, edit: Edit, group: Group, now: Instant) {
+    /// `now` counts from any fixed moment, as the host likes.
+    pub fn record(&mut self, edit: Edit, group: Group, now: Duration) {
         if edit.is_empty() {
             return;
         }
         let joins = self.last.as_ref().is_some_and(|(last, at)| {
-            *last == group && (matches!(group, Group::Gesture(_)) || now.duration_since(*at) < JOIN)
+            *last == group && (matches!(group, Group::Gesture(_)) || now.saturating_sub(*at) < JOIN)
         });
         match self.done.last_mut() {
             Some(top) if joins => {
@@ -130,7 +128,7 @@ mod tests {
     #[test]
     fn a_gesture_is_one_step_however_long_it_takes() {
         let mut history = History::default();
-        let start = Instant::now();
+        let start = Duration::from_secs(1);
         history.record(set("a", 0.0, 1.0), Group::Gesture(1), start);
         history.record(set("a", 1.0, 2.0), Group::Gesture(1), start + 10 * JOIN);
         history.record(set("b", 5.0, 6.0), Group::Gesture(1), start + 11 * JOIN);
@@ -143,7 +141,7 @@ mod tests {
     #[test]
     fn quick_edits_of_a_kind_join_and_slow_ones_do_not() {
         let mut history = History::default();
-        let start = Instant::now();
+        let start = Duration::from_secs(1);
         history.record(set("a", 0.0, 1.0), kind("a"), start);
         history.record(set("a", 1.0, 2.0), kind("a"), start + JOIN / 2);
         history.record(set("a", 2.0, 3.0), kind("a"), start + JOIN * 3);
@@ -156,7 +154,7 @@ mod tests {
     #[test]
     fn a_new_edit_forgets_what_was_undone_and_a_non_change_is_no_step() {
         let mut history = History::default();
-        let now = Instant::now();
+        let now = Duration::from_secs(1);
         history.record(set("a", 0.0, 1.0), kind("a"), now);
         history.undo();
         history.record(set("b", 0.0, 0.0), kind("b"), now);

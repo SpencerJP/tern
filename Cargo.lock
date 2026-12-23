@@ -2346,12 +2346,12 @@ name = "tern-control"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
- "rtrb",
  "serde",
  "serde_json",
  "tern-dsp",
  "tern-engine",
  "tern-protocol",
+ "tern-session",
  "tungstenite",
 ]
 
@@ -2399,6 +2399,18 @@ dependencies = [
  "miniz_oxide",
  "tern-engine",
  "tern-test-host",
+]
+
+[[package]]
+name = "tern-session"
+version = "0.1.0"
+dependencies = [
+ "rtrb",
+ "serde",
+ "serde_json",
+ "tern-dsp",
+ "tern-engine",
+ "tern-protocol",
 ]
 
 [[package]]

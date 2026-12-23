@@ -1,64 +1,30 @@
 use std::{
-    collections::{BTreeSet, HashSet},
     io,
     net::{IpAddr, TcpListener, TcpStream},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+        atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-use tern_engine::{
-    FrameEdit, FxOrder, Patch, Route, UserTable, harmonics, layout, modulation,
-    modules::{filter, osc},
-    patch::table_slot,
-};
-use tern_protocol::{
-    Command, InstanceInfo, LfoInfo, LiveValue, ParamInfo, Request, RouteInfo, ServerMessage,
-    TableEdit,
-};
+use tern_protocol::{InstanceInfo, ServerMessage};
+use tern_session::{Connection, Session, Target, presets::Store};
 use tungstenite::{
     Message, WebSocket,
     handshake::server::{ErrorResponse, Request as HttpRequest, Response},
     http::StatusCode,
 };
 
-use crate::{
-    Extras, InstanceFile,
-    history::{Edit, ExtrasText, Group, History},
-    presets,
-};
+use crate::{InstanceFile, presets};
 
 /// How often each connection checks for value changes. Also bounds how long shutdown takes.
 const POLL: Duration = Duration::from_millis(16);
 
-/// Longest patch name accepted, in characters.
-pub const MAX_NAME: usize = 64;
-
 const ACCEPT_THREAD: &str = "tern-control";
 const CLIENT_THREAD: &str = "tern-client";
-
-/// What the server controls. Called from server threads, never from the audio thread.
-pub trait Target: Send + Sync + 'static {
-    fn params(&self) -> Vec<ParamInfo>;
-    fn value(&self, id: &str) -> Option<f32>;
-    /// Returns a note for the caller when the change worked, but with a limitation.
-    fn set(&self, id: &str, value: f32) -> Result<Option<String>, String>;
-    fn gesture(&self, id: &str, begin: bool) -> Result<(), String>;
-    fn patch_name(&self) -> String;
-    fn rename(&self, name: &str);
-    /// The wavetables, modulation and LFO shapes, if this instance has them.
-    fn extras(&self) -> Option<&Extras> {
-        None
-    }
-    /// A velocity starts the note, `None` ends it. Hosts that send their own notes keep this.
-    fn note(&self, _note: u8, _velocity: Option<f32>) -> Result<(), String> {
-        Err("this instance takes no notes; play it from its host, or run `tern serve`".into())
-    }
-}
 
 /// Where to listen. The default is a free port and a new token.
 #[derive(Default)]
@@ -105,13 +71,10 @@ impl Server {
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Shared {
             token: file.token.clone(),
-            info: file.info.clone(),
             stop: stop.clone(),
-            target,
             lan: listen.lan,
-            history: Mutex::default(),
-            serial: AtomicU64::new(0),
-            presets: listen.presets.or_else(presets::default_folder),
+            session: Session::new(file.info.clone(), target, store(listen.presets)),
+            started: Instant::now(),
         });
         let thread = thread::Builder::new()
             .name(ACCEPT_THREAD.into())
@@ -151,21 +114,17 @@ impl Drop for Server {
 
 struct Shared {
     token: String,
-    info: InstanceInfo,
     stop: Arc<AtomicBool>,
-    target: Arc<dyn Target>,
     lan: bool,
-    /// Shared by every client, like the sound itself.
-    history: Mutex<History>,
-    /// Tells one gesture from another.
-    serial: AtomicU64,
-    presets: Option<PathBuf>,
+    session: Session,
+    /// What the session's times count from.
+    started: Instant,
 }
 
-impl Shared {
-    fn history(&self) -> MutexGuard<'_, History> {
-        self.history.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// Presets as files, in the given folder or the usual one.
+fn store(folder: Option<PathBuf>) -> Option<Box<dyn Store>> {
+    let folder = folder.or_else(presets::default_folder)?;
+    Some(Box::new(presets::Folder(folder)))
 }
 
 pub fn random_token() -> io::Result<String> {
@@ -256,61 +215,19 @@ fn serve_client(stream: TcpStream, shared: &Shared) {
         return;
     }
 
-    let mut held = Held::default();
-    run_client(&mut socket, shared, &mut held);
-    // A client that vanished must not leave a note ringing, or the host waiting for an edit's end.
-    for note in held.notes {
-        let _ = shared.target.note(note, None);
-    }
-    for id in held.gestures {
-        let _ = shared.target.gesture(&id, false);
-    }
+    let mut client = shared.session.connect();
+    run_client(&mut socket, shared, &mut client);
+    shared.session.disconnect(client);
     let _ = socket.close(None);
     let _ = socket.flush();
 }
 
-/// What one client has started and not yet ended.
-#[derive(Default)]
-struct Held {
-    gestures: HashSet<String>,
-    /// Everything edited while any gesture lasts is one step to undo.
-    group: Option<u64>,
-    notes: BTreeSet<u8>,
-}
-
-fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Held) {
-    let mut known = shared.target.params();
-    let mut known_name = shared.target.patch_name();
-    let version = || shared.target.extras().map_or(0, Extras::version);
-    let mut known_version = version();
-    let mut known_history = (false, false);
-    let mut known_live = Vec::new();
+fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, client: &mut Connection) {
     while !shared.stop.load(Ordering::Relaxed) {
         match socket.read() {
             Ok(Message::Text(text)) => {
-                let reply = match tern_engine::parse_json::<Request>(&text) {
-                    Ok(request) => {
-                        match &request.command {
-                            Command::GestureBegin { id } => held.gestures.insert(id.clone()),
-                            Command::GestureEnd { id } => held.gestures.remove(id),
-                            Command::NoteOn { note, .. } if *note <= 127 => {
-                                held.notes.insert(*note)
-                            }
-                            Command::NoteOff { note } => held.notes.remove(note),
-                            _ => false,
-                        };
-                        if held.gestures.is_empty() {
-                            held.group = None;
-                        } else if held.group.is_none() {
-                            held.group = Some(shared.serial.fetch_add(1, Ordering::Relaxed));
-                        }
-                        handle(shared, request, held.group)
-                    }
-                    Err(e) => ServerMessage::Error {
-                        seq: 0,
-                        message: format!("bad request: {e}"),
-                    },
-                };
+                let now = shared.started.elapsed();
+                let reply = shared.session.receive(client, &text, now);
                 if send(socket, &reply).is_err() {
                     return;
                 }
@@ -323,61 +240,8 @@ fn run_client(socket: &mut WebSocket<TcpStream>, shared: &Shared, held: &mut Hel
                 ) => {}
             Err(_) => return,
         }
-        // Polling catches every source of change: host automation, other clients, state loads.
-        // Read first and sent last, so a client hears of a change before it can be undone.
-        let history = shared.history().available();
-        let name = shared.target.patch_name();
-        if name != known_name {
-            known_name.clone_from(&name);
-            if send(socket, &ServerMessage::Patch { name }).is_err() {
-                return;
-            }
-        }
-        if version() != known_version {
-            known_version = version();
-            let (routes, lfos) = modulation_of(shared);
-            let message = ServerMessage::Modulation {
-                routes,
-                lfos,
-                fx_order: fx_order_of(shared),
-            };
+        for message in shared.session.changes(client) {
             if send(socket, &message).is_err() {
-                return;
-            }
-        }
-        for param in &mut known {
-            let Some(value) = shared.target.value(&param.id) else {
-                continue;
-            };
-            if value != param.value {
-                param.value = value;
-                let message = ServerMessage::Changed {
-                    id: param.id.clone(),
-                    value,
-                };
-                if send(socket, &message).is_err() {
-                    return;
-                }
-            }
-        }
-        let live = shared.target.extras().map(Extras::live).unwrap_or_default();
-        if live != known_live {
-            known_live = live;
-            let values = known_live.iter().filter_map(|(index, value)| {
-                let id = layout().params.get(*index)?.id.clone();
-                Some(LiveValue { id, value: *value })
-            });
-            let message = ServerMessage::Live {
-                values: values.collect(),
-            };
-            if send(socket, &message).is_err() {
-                return;
-            }
-        }
-        if history != known_history {
-            known_history = history;
-            let (undo, redo) = history;
-            if send(socket, &ServerMessage::History { undo, redo }).is_err() {
                 return;
             }
         }
@@ -392,503 +256,13 @@ fn send(
     socket.send(Message::text(text)).map_err(Box::new)
 }
 
-fn modulation_of(shared: &Shared) -> (Vec<RouteInfo>, Vec<LfoInfo>) {
-    let Some(extras) = shared.target.extras() else {
-        return Default::default();
-    };
-    let routes = extras.routes().into_iter().map(|r| RouteInfo {
-        src: r.src,
-        dst: r.dst,
-        amount: r.amount,
-        bipolar: r.bipolar,
-        via: r.via,
-    });
-    let lfos = extras.lfos().into_iter();
-    (
-        routes.collect(),
-        lfos.map(|(lfo, points)| LfoInfo { lfo, points }).collect(),
-    )
-}
-
-/// Every effect in the order it runs.
-fn fx_order_of(shared: &Shared) -> Vec<String> {
-    let moved = shared.target.extras().map(Extras::fx_order);
-    let (order, _) = FxOrder::from_names(&moved.unwrap_or_default());
-    order.names().into_iter().map(str::to_owned).collect()
-}
-
-fn extras_of(shared: &Shared) -> Result<&Extras, String> {
-    let missing = || "this instance has no wavetables or modulation".to_owned();
-    shared.target.extras().ok_or_else(missing)
-}
-
-/// The sound as a patch: parameters, and whatever else the instance has.
-pub fn capture(target: &dyn Target, name: &str) -> Patch {
-    let params = layout().params.iter();
-    let values: Vec<f32> = params
-        .map(|p| target.value(&p.id).unwrap_or(p.default))
-        .collect();
-    let mut patch = Patch::from_values(name, &values);
-    if let Some(extras) = target.extras() {
-        for (osc, table) in extras.tables() {
-            patch.set_table(osc, &table);
-        }
-        patch.set_routes(&extras.routes());
-        patch.set_lfos(&extras.lfos());
-        patch.set_fx_order(&extras.fx_order());
-    }
-    patch
-}
-
-/// What a command is about to change.
-enum Watch {
-    Param(String, f32, f32),
-    Extras(ExtrasText),
-    /// A whole patch: the parameters, extras and name.
-    All(Vec<(String, f32)>, Option<ExtrasText>, String),
-}
-
-/// Notes what `command` may change, and which earlier edits it belongs with.
-fn watch(shared: &Shared, command: &Command) -> Option<(Watch, Group)> {
-    let target = &shared.target;
-    let alone = || Group::Gesture(shared.serial.fetch_add(1, Ordering::Relaxed));
-    let kind = |name: String| Group::Kind(name);
-    let extras = || target.extras().map(|e| Watch::Extras(e.to_json()));
-    Some(match command {
-        Command::Set { id, value } => {
-            let before = target.value(id)?;
-            (Watch::Param(id.clone(), before, *value), kind(id.clone()))
-        }
-        // Slider drags join; adding or removing a route is its own step.
-        Command::SetRoutes { routes } => {
-            let same = target.extras()?.routes().len() == routes.len();
-            let group = if same { kind("mod".into()) } else { alone() };
-            (extras()?, group)
-        }
-        Command::SetLfo { .. } | Command::SetFxOrder { .. } | Command::LoadWavetable { .. } => {
-            (extras()?, alone())
-        }
-        Command::LoadPreset { .. } | Command::EditWavetable { .. } => {
-            let params = layout().params.iter();
-            let values = params
-                .filter_map(|p| Some((p.id.clone(), target.value(&p.id)?)))
-                .collect();
-            let extras = target.extras().map(Extras::to_json);
-            (Watch::All(values, extras, target.patch_name()), alone())
-        }
-        _ => return None,
-    })
-}
-
-/// The difference between what `watch` saw and what there is now.
-fn changes(shared: &Shared, watch: Watch) -> Edit {
-    let target = &shared.target;
-    let extras_now = |before: ExtrasText| {
-        let now = target.extras()?.to_json();
-        (now != before).then(|| Box::new((before, now)))
-    };
-    let mut edit = Edit::default();
-    match watch {
-        // A plugin applies the value a moment later, so it is taken from the command.
-        Watch::Param(id, before, after) => {
-            edit.params.insert(id, (before, after));
-        }
-        Watch::Extras(before) => edit.extras = extras_now(before),
-        Watch::All(values, extras, name) => {
-            // Filled in from the patch that was loaded, for the same reason.
-            edit.params = values.into_iter().map(|(id, v)| (id, (v, v))).collect();
-            edit.extras = extras.and_then(extras_now);
-            edit.name = Some((name, target.patch_name()));
-        }
-    }
-    edit
-}
-
-/// Sets a value as one whole edit of the host's.
-fn set_whole(target: &dyn Target, id: &str, value: f32) -> Result<(), String> {
-    target.gesture(id, true)?;
-    let set = target.set(id, value);
-    target.gesture(id, false)?;
-    set.map(drop)
-}
-
-/// Puts the sound back to one side of an edit.
-fn restore(shared: &Shared, edit: &Edit, redo: bool) -> Vec<String> {
-    let target = &shared.target;
-    let mut problems = Vec::new();
-    // Extras first: an Imported oscillator needs its table.
-    if let (Some(both), Some(extras)) = (&edit.extras, target.extras()) {
-        let side = if redo { &both.1 } else { &both.0 };
-        problems.extend(extras.restore(side.each_ref().map(String::as_str)));
-    }
-    for (id, &(before, after)) in &edit.params {
-        if before != after {
-            let value = if redo { after } else { before };
-            problems.extend(set_whole(target.as_ref(), id, value).err());
-        }
-    }
-    if let Some((before, after)) = &edit.name {
-        target.rename(if redo { after } else { before });
-    }
-    problems
-}
-
-fn note_of(mut problems: Vec<String>) -> Option<String> {
-    problems.dedup();
-    (!problems.is_empty()).then(|| problems.join("; "))
-}
-
-fn presets_of(shared: &Shared) -> Result<&Path, String> {
-    let missing = || "there is no home folder to keep presets in".to_owned();
-    shared.presets.as_deref().ok_or_else(missing)
-}
-
-/// Each parameter a patch sets, and what of it could not be used.
-type Loaded = (Vec<(String, f32)>, Vec<String>);
-
-fn load_preset(shared: &Shared, name: &str) -> Result<Loaded, String> {
-    let text = presets::read(presets_of(shared)?, name)?;
-    let (patch, mut problems) = Patch::parse(&text)?;
-    let (values, more) = patch.values();
-    problems.extend(more);
-    let (tables, more) = patch.tables();
-    problems.extend(more);
-    let (routes, more) = patch.routes();
-    problems.extend(more);
-    let (lfos, more) = patch.lfos();
-    problems.extend(more);
-    let (order, more) = patch.fx_order();
-    problems.extend(more);
-    let target = &shared.target;
-    if let Some(extras) = target.extras() {
-        problems.extend(extras.replace(tables.into_iter().collect(), routes, lfos, order));
-    }
-    let mut wanted = Vec::new();
-    for (param, value) in layout().params.iter().zip(values) {
-        let Some(now) = target.value(&param.id) else {
-            continue;
-        };
-        wanted.push((param.id.clone(), value));
-        if now != value {
-            problems.extend(set_whole(target.as_ref(), &param.id, value).err());
-        }
-    }
-    // The file's name is what the preset is called.
-    target.rename(if name.eq_ignore_ascii_case(presets::INIT) {
-        presets::INIT
-    } else {
-        name
-    });
-    Ok((wanted, problems))
-}
-
-/// The table an oscillator plays, as one that can be edited, with its place.
-fn editable(shared: &Shared, slot: &str) -> Result<(usize, UserTable), String> {
-    let number = table_slot(slot)
-        .ok_or_else(|| format!("\"{slot}\" takes no wavetable; use osc1, osc2 or osc3"))?;
-    let value = |id: &str| shared.target.value(&format!("{slot}.{id}")).unwrap_or(0.0);
-    let kind = value("type");
-    if kind as usize == imported_type() {
-        let found = extras_of(shared)?.tables().remove(&number);
-        return found
-            .map(|table| (number, table))
-            .ok_or_else(|| format!("{slot} has no imported wavetable yet"));
-    }
-    let samples = osc::built_in(kind, value("basic.shape"), value("wt.table"));
-    Ok((number, UserTable::from_samples("edited", &samples)?))
-}
-
-fn imported_type() -> usize {
-    osc::TYPES
-        .iter()
-        .position(|t| *t == "Imported")
-        .unwrap_or(0)
-}
-
-fn edit_table(shared: &Shared, slot: &str, edit: TableEdit) -> Result<(), String> {
-    let at = |frame: u32| frame as usize;
-    let edit = match edit {
-        TableEdit::Draw { frame, points } => FrameEdit::Draw {
-            frame: at(frame),
-            points,
-        },
-        TableEdit::Harmonics { frame, levels } => FrameEdit::Harmonics {
-            frame: at(frame),
-            levels,
-        },
-        TableEdit::Copy { frame } => FrameEdit::Copy { frame: at(frame) },
-        TableEdit::Remove { frame } => FrameEdit::Remove { frame: at(frame) },
-        TableEdit::Morph { count } => FrameEdit::Morph { count: at(count) },
-    };
-    let (number, table) = editable(shared, slot)?;
-    extras_of(shared)?.load_table(number, Some(table.edited(&edit)?))?;
-    let kind = format!("{slot}.type");
-    let imported = imported_type() as f32;
-    if shared.target.value(&kind) != Some(imported) {
-        set_whole(shared.target.as_ref(), &kind, imported)?;
-    }
-    Ok(())
-}
-
-/// Enough of a cycle to draw on, and its first harmonics.
-fn view_frame(
-    shared: &Shared,
-    seq: u32,
-    slot: String,
-    frame: u32,
-) -> Result<ServerMessage, String> {
-    const POINTS: usize = 256;
-    const HARMONICS: usize = 32;
-    let (_, table) = editable(shared, &slot)?;
-    let frames = table.frames()?;
-    let frame = (frame as usize).min(frames.len().saturating_sub(1));
-    let cycle = frames.get(frame).ok_or("the table is empty")?;
-    Ok(ServerMessage::Frame {
-        seq,
-        osc: slot,
-        frame: frame as u32,
-        count: frames.len() as u32,
-        samples: cycle
-            .iter()
-            .step_by(cycle.len() / POINTS)
-            .copied()
-            .collect(),
-        harmonics: harmonics(cycle, HARMONICS),
-    })
-}
-
-fn view_table(shared: &Shared, seq: u32, slot: String) -> Result<ServerMessage, String> {
-    let number = table_slot(&slot).ok_or_else(|| format!("\"{slot}\" has no wavetable"))?;
-    let value = |id: &str| shared.target.value(&format!("{slot}.{id}")).unwrap_or(0.0);
-    let imported = match shared.target.extras() {
-        Some(extras) => match extras.tables().get(&number) {
-            Some(table) => Some(table.build()?),
-            None => None,
-        },
-        None => None,
-    };
-    let frames = osc::preview(
-        value("type"),
-        value("basic.shape"),
-        value("wt.table"),
-        imported.as_deref(),
-    );
-    Ok(ServerMessage::Table {
-        seq,
-        osc: slot,
-        frames,
-    })
-}
-
-fn view_filter(shared: &Shared, seq: u32, slot: String) -> Result<ServerMessage, String> {
-    let value = |id: &str| shared.target.value(&format!("{slot}.{id}"));
-    let (Some(kind), Some(cutoff)) = (value("type"), value("cutoff")) else {
-        return Err(format!("\"{slot}\" is not a filter"));
-    };
-    let db = filter::response(
-        kind,
-        cutoff,
-        value("resonance").unwrap_or(0.0),
-        value("character").unwrap_or(50.0),
-        value("mix").unwrap_or(100.0),
-    );
-    Ok(ServerMessage::Response {
-        seq,
-        filter: slot,
-        db,
-    })
-}
-
-/// Does what a request asks, and remembers it if it can be undone.
-fn handle(shared: &Shared, request: Request, group: Option<u64>) -> ServerMessage {
-    // A preset is noted here but recorded where it is loaded, which knows the new values.
-    let preset = matches!(request.command, Command::LoadPreset { .. });
-    let watched = watch(shared, &request.command);
-    if preset {
-        return perform(shared, request, watched);
-    }
-    let reply = perform(shared, request, None);
-    if let (Some((watch, kind)), ServerMessage::Ok { .. }) = (watched, &reply) {
-        let group = group.map_or(kind, Group::Gesture);
-        let edit = changes(shared, watch);
-        shared.history().record(edit, group, Instant::now());
-    }
-    reply
-}
-
-fn perform(shared: &Shared, request: Request, watched: Option<(Watch, Group)>) -> ServerMessage {
-    let seq = request.seq;
-    let target = &shared.target;
-    let result = match request.command {
-        Command::Undo | Command::Redo => {
-            let redo = request.command == Command::Redo;
-            // Held while restoring, so two clients cannot undo over each other.
-            let mut history = shared.history();
-            let step = if redo { history.redo() } else { history.undo() };
-            let note = match step {
-                Some(edit) => note_of(restore(shared, &edit, redo)),
-                None => Some(format!("nothing to {}", if redo { "redo" } else { "undo" })),
-            };
-            Ok(ServerMessage::Ok { seq, note })
-        }
-        Command::ListPresets => presets_of(shared).map(|folder| ServerMessage::Presets {
-            seq,
-            names: presets::list(folder),
-            tags: presets::tags(folder),
-            built_in: presets::built_in(folder),
-        }),
-        Command::SavePreset { name, tags } => presets_of(shared)
-            .and_then(|folder| {
-                let mut patch = capture(target.as_ref(), &name);
-                let kept = || {
-                    let text = presets::read(folder, &name).ok()?;
-                    Some(Patch::parse(&text).ok()?.0.tags())
-                };
-                patch.set_tags(&tags.or_else(kept).unwrap_or_default());
-                presets::write(folder, &name, &patch.to_json())
-            })
-            .map(|_| {
-                target.rename(&name);
-                ServerMessage::Ok { seq, note: None }
-            }),
-        Command::LoadPreset { name } => load_preset(shared, &name).map(|(wanted, problems)| {
-            if let Some((watch, group)) = watched {
-                let mut edit = changes(shared, watch);
-                for (id, value) in wanted {
-                    if let Some(both) = edit.params.get_mut(&id) {
-                        both.1 = value;
-                    }
-                }
-                edit.params.retain(|_, (before, after)| before != after);
-                shared.history().record(edit, group, Instant::now());
-            }
-            let note = note_of(problems);
-            ServerMessage::Ok { seq, note }
-        }),
-        Command::DeletePreset { name } => presets_of(shared)
-            .and_then(|folder| presets::remove(folder, &name))
-            .map(|_| ServerMessage::Ok { seq, note: None }),
-        Command::ViewTable { osc } => view_table(shared, seq, osc),
-        Command::ViewFilter { filter } => view_filter(shared, seq, filter),
-        Command::Describe => {
-            let (routes, lfos) = modulation_of(shared);
-            Ok(ServerMessage::Described {
-                seq,
-                instance: shared.info.clone(),
-                params: target.params(),
-                patch: target.patch_name(),
-                routes,
-                lfos,
-                fx_order: fx_order_of(shared),
-                sources: modulation::sources().to_vec(),
-            })
-        }
-        Command::SetRoutes { routes } => {
-            let routes = routes.into_iter().map(|r| Route {
-                src: r.src,
-                dst: r.dst,
-                amount: r.amount,
-                bipolar: r.bipolar,
-                via: r.via,
-            });
-            extras_of(shared)
-                .and_then(|extras| extras.set_routes(routes.collect()))
-                .map(|_| ServerMessage::Ok { seq, note: None })
-        }
-        Command::SetLfo { lfo, points } => extras_of(shared)
-            .and_then(|extras| extras.set_lfo(&lfo, points))
-            .map(|_| ServerMessage::Ok { seq, note: None }),
-        Command::SetFxOrder { order } => extras_of(shared)
-            .and_then(|extras| extras.set_fx_order(order))
-            .map(|_| ServerMessage::Ok { seq, note: None }),
-        Command::Rename { name } if name.chars().count() > MAX_NAME => {
-            Err(format!("a patch name has at most {MAX_NAME} characters"))
-        }
-        Command::Rename { name } => {
-            target.rename(&name);
-            Ok(ServerMessage::Ok { seq, note: None })
-        }
-        Command::NoteOn { note, velocity } if note > 127 || !(0.0..=1.0).contains(&velocity) => {
-            Err("a note is 0 to 127, with a velocity from 0 to 1".into())
-        }
-        Command::NoteOn { note, velocity } => target
-            .note(note, Some(velocity))
-            .map(|_| ServerMessage::Ok { seq, note: None }),
-        Command::NoteOff { note } => target
-            .note(note, None)
-            .map(|_| ServerMessage::Ok { seq, note: None }),
-        Command::LoadWavetable { osc, name, data } => match table_slot(&osc) {
-            Some(slot) => {
-                let table = data.map(|data| UserTable { name, data });
-                extras_of(shared)
-                    .and_then(|extras| extras.load_table(slot, table))
-                    .map(|_| ServerMessage::Ok { seq, note: None })
-            }
-            None => Err(format!(
-                "\"{osc}\" takes no wavetable; use osc1, osc2 or osc3"
-            )),
-        },
-        Command::EditWavetable { osc, edit } => {
-            edit_table(shared, &osc, edit).map(|_| ServerMessage::Ok { seq, note: None })
-        }
-        Command::ViewFrame { osc, frame } => view_frame(shared, seq, osc, frame),
-        Command::Get { id } => match target.value(&id) {
-            Some(value) => Ok(ServerMessage::Value { seq, id, value }),
-            None => Err(unknown(shared, &id)),
-        },
-        Command::Set { id, .. } | Command::GestureBegin { id } | Command::GestureEnd { id }
-            if target.value(&id).is_none() =>
-        {
-            Err(unknown(shared, &id))
-        }
-        Command::Set { id, value } => target
-            .set(&id, value)
-            .map(|note| ServerMessage::Ok { seq, note }),
-        Command::GestureBegin { id } => target
-            .gesture(&id, true)
-            .map(|_| ServerMessage::Ok { seq, note: None }),
-        Command::GestureEnd { id } => target
-            .gesture(&id, false)
-            .map(|_| ServerMessage::Ok { seq, note: None }),
-    };
-    result.unwrap_or_else(|message| ServerMessage::Error { seq, message })
-}
-
-fn unknown(shared: &Shared, id: &str) -> String {
-    let params = shared.target.params();
-    match nearest(id, params.iter().map(|p| p.id.as_str())) {
-        Some(best) => format!("unknown param \"{id}\"; did you mean \"{best}\"?"),
-        None => format!("unknown param \"{id}\"; run `tern describe` for the list"),
-    }
-}
-
-/// The closest known name to a mistyped one, if any is close.
-pub fn nearest<'a>(wanted: &str, known: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let ranked = known.map(|name| (edit_distance(name, wanted), name));
-    ranked
-        .min()
-        .filter(|(distance, _)| *distance <= 3)
-        .map(|(_, name)| name)
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let substitute = diagonal + usize::from(ca != *cb);
-            diagonal = row[j + 1];
-            row[j + 1] = substitute.min(row[j] + 1).min(diagonal + 1);
-        }
-    }
-    row[b.len()]
-}
-
 #[cfg(test)]
 mod tests {
-    use std::{sync::Mutex, time::Instant};
+    use std::sync::Mutex;
+
+    use tern_engine::layout;
+    use tern_protocol::{Command, ParamInfo};
+    use tern_session::MAX_NAME;
 
     use super::*;
     use crate::Client;

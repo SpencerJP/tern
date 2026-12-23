@@ -1,0 +1,19 @@
+[package]
+name = "tern-session"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Wavetables reach the audio thread through a lock-free queue.
+rtrb.workspace = true
+tern-protocol.workspace = true
+tern-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tern-dsp.workspace = true

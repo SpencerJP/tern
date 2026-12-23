@@ -25,6 +25,7 @@ const SOURCES: &[&str] = &[
     "crates/engine",
     "crates/host-dev",
     "crates/protocol",
+    "crates/session",
 ];
 
 /// Changes to these mean the UI's types need rewriting first.

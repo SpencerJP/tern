@@ -1,0 +1,14 @@
+//! What a running synth does for its clients, whatever carries their messages: commands, undo,
+//! modulation and presets. No networking, files or clock, so it also builds for a browser.
+
+mod describe;
+mod extras;
+mod factory;
+mod history;
+pub mod presets;
+mod session;
+
+pub use describe::param_info;
+pub use extras::{Extras, ExtrasReceiver, Lfos, extras};
+pub use factory::FACTORY;
+pub use session::{Connection, MAX_NAME, Session, Target, capture, nearest};

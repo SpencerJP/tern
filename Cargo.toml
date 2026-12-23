@@ -17,6 +17,7 @@ rtrb = "=0.4.1"
 miniz_oxide = "=0.9.1"
 tern-host-dev = { path = "crates/host-dev" }
 tern-control = { path = "crates/control" }
+tern-session = { path = "crates/session" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 
