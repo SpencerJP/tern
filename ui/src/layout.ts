@@ -89,14 +89,24 @@ const PLANS: Record<string, Plan[]> = {
     { title: "Start", icon: "phase", ids: ["phase", "mode"], names: { mode: "" } },
   ],
   "fx.eq": [
-    { title: "Low", icon: "low", ids: ["low.frequency", "low.gain"], names: freq("low") },
+    {
+      title: "Low",
+      icon: "low",
+      ids: ["low.type", "low.frequency", "low.gain", "low.q"],
+      names: { ...freq("low"), "low.type": "", "low.q": "Q" },
+    },
     {
       title: "Mid",
       icon: "mid",
       ids: ["mid.frequency", "mid.gain", "mid.q"],
       names: { ...freq("mid"), "mid.q": "Q" },
     },
-    { title: "High", icon: "high", ids: ["high.frequency", "high.gain"], names: freq("high") },
+    {
+      title: "High",
+      icon: "high",
+      ids: ["high.type", "high.frequency", "high.gain", "high.q"],
+      names: { ...freq("high"), "high.type": "", "high.q": "Q" },
+    },
     OUTPUT,
   ],
 };
@@ -110,6 +120,9 @@ const WHEN: Record<string, Condition | Condition[]> = {
   rate: ["sync", (v) => v < 0.5],
   time: ["sync", (v) => v < 0.5],
   division: ["sync", (v) => v >= 0.5],
+  // A pass takes no gain.
+  "low.gain": ["low.type", (v) => Math.round(v) !== 1],
+  "high.gain": ["high.type", (v) => Math.round(v) !== 1],
   cutoff: ["filter", (v) => v >= 0.5],
   morph: ["filter", (v) => v >= 0.5],
   resonance: ["filter", (v) => v >= 0.5],

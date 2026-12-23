@@ -291,3 +291,30 @@ fn the_pitch_bend_range_is_carried_over() {
     assert_eq!(value(&imported.patch, "master.bend_down"), -24.0);
     assert!(!imported.left_out.join(" ").contains("bend range"));
 }
+
+#[test]
+fn the_eq_bands_keep_their_type_place_and_width() {
+    let knobs = knobs(&[
+        ("EQ Enable", 1.0, "on"),
+        ("EQ TypL", 1.0, "LPF"),
+        ("EQ FrqL", 0.5, "656"),
+        ("EQ Q L", 0.6, "60"),
+        ("EQ VolL", 0.5, "0.0"),
+        ("EQ TypH", 0.5, "Peak"),
+        ("EQ FrqH", 0.666, "2041"),
+        ("EQ Q H", 0.75, "75"),
+        ("EQ VolH", 0.75, "12.0"),
+    ]);
+    let imported = run(&empty(), &knobs);
+    let patch = imported.patch;
+    // The low band sits two octaves under what Serum shows, and its third type is a high-pass.
+    assert_eq!(patch.params["fx.eq.low.type"].as_str(), Some("High-pass"));
+    assert!(close(value(&patch, "fx.eq.low.frequency"), 164.0));
+    assert!(close(value(&patch, "fx.eq.low.q"), 2.5));
+    assert_eq!(patch.params["fx.eq.high.type"].as_str(), Some("Peak"));
+    assert!(close(value(&patch, "fx.eq.high.frequency"), 2041.0));
+    assert!(close(value(&patch, "fx.eq.high.gain"), 12.0));
+    assert!(close(value(&patch, "fx.eq.high.q"), 6.0));
+    assert_eq!(value(&patch, "fx.eq.mid.gain"), 0.0);
+    assert!(!imported.left_out.join(" ").contains("band type"));
+}

@@ -52,6 +52,26 @@ impl Knobs {
     }
 }
 
+/// The Q that Serum's EQ resonance knob, 0 to 1, gives a peak or a pass, as measured.
+fn eq_q(knob: f32) -> f32 {
+    const MEASURED: [(f32, f32); 6] = [
+        (0.0, 0.1),
+        (0.25, 0.17),
+        (0.5, 1.27),
+        (0.6, 2.5),
+        (0.75, 6.0),
+        (1.0, 18.6),
+    ];
+    let knob = knob.clamp(0.0, 1.0);
+    let above = MEASURED
+        .iter()
+        .position(|(at, _)| *at >= knob)
+        .unwrap_or(5)
+        .max(1);
+    let ((from, low), (to, high)) = (MEASURED[above - 1], MEASURED[above]);
+    low * (high / low).powf((knob - from) / (to - from))
+}
+
 fn leading(text: &str) -> f32 {
     let end = text
         .char_indices()
@@ -495,17 +515,30 @@ impl Builder<'_> {
     fn eq(&mut self) {
         let k = self.knobs;
         self.set("fx.eq.on", 1.0);
-        for (band, end) in [("low", "L"), ("high", "H")] {
-            let frequency = k.number(&format!("EQ Frq{end}"));
+        // Serum calls the third type "LPF" on both bands, but the low band's is a high-pass. Its low
+        // band also sits two octaves under the frequency it shows.
+        for (band, end, pass, divide) in [
+            ("low", "L", "High-pass", 4.0),
+            ("high", "H", "Low-pass", 1.0),
+        ] {
+            let frequency = k.number(&format!("EQ Frq{end}")) / divide;
             let gain = k.number(&format!("EQ Vol{end}"));
+            let q = eq_q(k.value(&format!("EQ Q {end}")));
             match k.shown(&format!("EQ Typ{end}")) {
                 "Shelf" => {
                     self.set(&format!("fx.eq.{band}.frequency"), frequency);
                     self.set(&format!("fx.eq.{band}.gain"), gain);
                 }
                 "Peak" => {
-                    self.set("fx.eq.mid.frequency", frequency);
-                    self.set("fx.eq.mid.gain", gain);
+                    self.choose(&format!("fx.eq.{band}.type"), "Peak");
+                    self.set(&format!("fx.eq.{band}.frequency"), frequency);
+                    self.set(&format!("fx.eq.{band}.gain"), gain);
+                    self.set(&format!("fx.eq.{band}.q"), q);
+                }
+                "LPF" => {
+                    self.choose(&format!("fx.eq.{band}.type"), pass);
+                    self.set(&format!("fx.eq.{band}.frequency"), frequency);
+                    self.set(&format!("fx.eq.{band}.q"), q);
                 }
                 other => self.lose(format!("EQ {band} band type {other}")),
             }

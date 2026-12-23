@@ -148,6 +148,9 @@ The compressor has a **Multiband** switch. It splits the sound at 90 Hz and 2.5 
 each part by itself, turning quiet sounds up as well as loud ones down, with a level for each band.
 The lower the threshold, the less it lifts and the more it cuts.
 
+The EQ's low and high bands are each a shelf or a peak. The low band can also be a high-pass, and
+the high band a low-pass.
+
 The delay has a **Split** switch, which gives the right side its own time or division.
 
 The distortion has a filter of its own, placed before or after the shaping, that slides from

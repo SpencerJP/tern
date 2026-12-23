@@ -1,4 +1,4 @@
-//! Shelves and a bell, as state-variable filters (Andrew Simper's published formulas), so they
+//! Shelves, a bell and the two passes, as state-variable filters (Andrew Simper's published formulas), so they
 //! stay stable while their settings move.
 
 use std::f32::consts::PI;
@@ -8,6 +8,8 @@ pub enum EqKind {
     LowShelf,
     Bell,
     HighShelf,
+    LowPass,
+    HighPass,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -37,6 +39,12 @@ impl EqCoefficients {
                 let k = 1.0 / q;
                 let mix = [a * a, k * (1.0 - a) * a, 1.0 - a * a];
                 (g * a.sqrt(), k, mix)
+            }
+            // The passes take no gain. Their level at the frequency is `q`.
+            EqKind::LowPass => (g, 1.0 / q, [0.0, 0.0, 1.0]),
+            EqKind::HighPass => {
+                let k = 1.0 / q;
+                (g, k, [1.0, -k, -1.0])
             }
         };
         let a1 = 1.0 / (1.0 + g * (g + k));

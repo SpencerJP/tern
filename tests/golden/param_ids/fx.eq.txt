@@ -7,3 +7,7 @@ fx.eq.mid.gain
 fx.eq.mid.q
 fx.eq.high.frequency
 fx.eq.high.gain
+fx.eq.low.type = Shelf|High-pass|Peak
+fx.eq.low.q
+fx.eq.high.type = Shelf|Low-pass|Peak
+fx.eq.high.q
