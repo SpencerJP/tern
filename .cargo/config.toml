@@ -3,3 +3,7 @@ xtask = "run --quiet --package xtask --"
 
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+# Every current phone browser has WebAssembly SIMD, and it takes about a fifth off the cost.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

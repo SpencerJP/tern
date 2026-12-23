@@ -10,6 +10,7 @@ pub mod params;
 pub mod patch;
 mod rack;
 pub mod registry;
+mod setup;
 mod user_table;
 mod voice;
 
@@ -20,6 +21,7 @@ pub use module::{
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::{Patch, parse_json};
 pub use rack::{FxOrder, MAX_EFFECTS};
+pub use setup::Setup;
 pub use user_table::{FrameEdit, UserTable, harmonics};
 
 pub use tern_dsp::Wavetable as Table;
