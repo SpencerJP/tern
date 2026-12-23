@@ -148,6 +148,8 @@ The compressor has a **Multiband** switch. It splits the sound at 90 Hz and 2.5 
 each part by itself, turning quiet sounds up as well as loud ones down, with a level for each band.
 The lower the threshold, the less it lifts and the more it cuts.
 
+Each LFO has a **Smooth** control, which rounds off its corners and fades it in on each new note.
+
 The EQ's low and high bands are each a shelf or a peak. The low band can also be a high-pass, and
 the high band a low-pass.
 

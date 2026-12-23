@@ -318,3 +318,29 @@ fn the_eq_bands_keep_their_type_place_and_width() {
     assert_eq!(value(&patch, "fx.eq.mid.gain"), 0.0);
     assert!(!imported.left_out.join(" ").contains("band type"));
 }
+
+#[test]
+fn lfo_smoothing_is_carried_over() {
+    let knobs = knobs(&[
+        ("Fil Cutoff", 0.5, "330 Hz"),
+        ("Filter On", 1.0, "on"),
+        ("Fil Type", 0.0, "MG Low 12"),
+        ("LFO1 Rate", 0.5, "1/4"),
+        ("LFO1 smooth", 0.75, "75"),
+    ]);
+    let mut chunk = empty();
+    let route = Slot {
+        source: 5,
+        via: 0,
+        amount: 0.5,
+        out: 1.0,
+        dest: place(&knobs, "Fil Cutoff"),
+        option: 0,
+        bipolar: false,
+    };
+    put_slot(&mut chunk, 1, route);
+    put_lfo(&mut chunk, 0, &[[0.0, 1.0, 0.5], [1.0, 0.0, 0.5]]);
+    let imported = run(&chunk, &knobs);
+    assert_eq!(value(&imported.patch, "lfo1.smooth"), 75.0);
+    assert!(!imported.left_out.join(" ").contains("smoothing"));
+}

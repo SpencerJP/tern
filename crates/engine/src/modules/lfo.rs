@@ -16,6 +16,20 @@ const DIVISION: usize = 2;
 const MODE: usize = 3;
 const SHAPE: usize = 4;
 const PHASE: usize = 5;
+const SMOOTH: usize = 6;
+
+/// The smoothing knob against the low-pass time constant in seconds it gives, as measured in
+/// Serum, so that its presets need no translation.
+const SMOOTHING: [(f32, f32); 8] = [
+    (0.0, 0.0),
+    (25.0, 0.0006),
+    (50.0, 0.0021),
+    (62.5, 0.0047),
+    (75.0, 0.0105),
+    (87.5, 0.037),
+    (95.0, 0.166),
+    (100.0, 0.479),
+];
 
 /// Only add at the end.
 pub const DIVISIONS: &[&str] = &[
@@ -57,6 +71,7 @@ const PARAMS: &[ParamDesc] = &[
     stepped("mode", "Mode", Range::Choice(MODES), 0.0),
     stepped("shape", "Shape", Range::Choice(SHAPES), 0.0),
     percent("phase", "Phase", 0.0),
+    percent("smooth", "Smooth", 0.0),
 ];
 
 pub static DESC: ModuleDesc = ModuleDesc {
@@ -76,6 +91,8 @@ struct Lfo {
     /// Cycles since the start. `f64`, so a slow free LFO stays accurate for hours.
     cycles: f64,
     started: bool,
+    /// The output, which lags behind the shape when smoothing.
+    held: f32,
 }
 
 /// Cycles per second.
@@ -86,6 +103,20 @@ fn speed(params: &ParamBlock, tempo: f32) -> f32 {
     let tempo = if tempo > 0.0 { tempo } else { 120.0 };
     let beats = BEATS.get(params.get(DIVISION) as usize).copied();
     tempo / 60.0 / beats.unwrap_or(1.0)
+}
+
+fn time_constant(knob: f32) -> f32 {
+    let knob = knob.clamp(0.0, 100.0);
+    let above = SMOOTHING.iter().position(|(at, _)| *at >= knob);
+    let above = above.unwrap_or(SMOOTHING.len() - 1).max(1);
+    let ((from, low), (to, high)) = (SMOOTHING[above - 1], SMOOTHING[above]);
+    let t = (knob - from) / (to - from);
+    // The times grow by ratios, except from the first, which is nothing.
+    if low > 0.0 {
+        low * (high / low).powf(t)
+    } else {
+        high * t
+    }
 }
 
 fn value(shape: usize, phase: f32) -> f32 {
@@ -120,6 +151,8 @@ impl ModSource for Lfo {
         let rate = f64::from(self.sample_rate.max(1.0));
         if !self.started {
             self.started = true;
+            // Smoothing rises from nothing on each new note.
+            self.held = 0.0;
             // A free LFO is wherever it would be had it run since playback began.
             self.cycles = if mode == 1 {
                 (cx.clock as f64 * speed / rate).fract()
@@ -139,7 +172,14 @@ impl ModSource for Lfo {
             Some(drawn) if shape == SHAPES.len() - 1 => drawn.sample(phase),
             _ => value(shape, phase),
         };
-        out.fill(now);
+        let seconds = time_constant(params.get(SMOOTH));
+        self.held = if seconds > 0.0 {
+            let elapsed = out.len() as f32 / self.sample_rate.max(1.0);
+            self.held + (now - self.held) * (1.0 - (-elapsed / seconds).exp())
+        } else {
+            now
+        };
+        out.fill(self.held);
     }
 
     fn is_finished(&self) -> bool {

@@ -85,7 +85,7 @@ const PLANS: Record<string, Plan[]> = {
   ],
   lfo: [
     { title: "Shape", icon: "wave", ids: ["shape"], names: { shape: "" } },
-    { title: "Speed", icon: "time", ids: ["sync", "rate", "division"], names: { division: "" } },
+    { title: "Speed", icon: "time", ids: ["sync", "rate", "division", "smooth"], names: { division: "" } },
     { title: "Start", icon: "phase", ids: ["phase", "mode"], names: { mode: "" } },
   ],
   "fx.eq": [

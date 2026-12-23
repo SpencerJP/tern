@@ -607,3 +607,25 @@ fn the_pitch_wheel_bends_by_the_range_each_way() {
     assert!(near(bent(1.0, &[("master.bend_up", 12.0)]), 81.0));
     assert!(near(bent(-1.0, &[("master.bend_down", -24.0)]), 45.0));
 }
+
+#[test]
+fn a_smoothed_lfo_starts_from_nothing_and_lags_behind_its_shape() {
+    // A square LFO that shuts the level for its first quarter second and then opens it.
+    let play = |smooth: f32| {
+        let settings = [SINE, ("lfo1.shape", 4.0), ("lfo1.smooth", smooth)];
+        let mut synth = engine(48_000.0, &settings);
+        modulate(&mut synth, &[route("lfo1", "osc1.level", -1.0)]);
+        render_with(&mut synth, 24_000, 512, &[note_on(0, 69)]).0
+    };
+    let (sharp, smooth) = (play(0.0), play(100.0));
+    let full = loudness(&sharp[14_000..16_000]);
+    assert!(loudness(&sharp[480..960]) < full / 100.0);
+    assert!(loudness(&smooth[480..960]) > full / 2.0);
+    // Just before the LFO drops it is still closing, and just after it is still closed in part.
+    let before = loudness(&smooth[11_000..11_900]);
+    assert!(
+        before < full * 0.8 && before > full / 10.0,
+        "{before} {full}"
+    );
+    assert!(loudness(&smooth[12_100..13_000]) < full * 0.8);
+}

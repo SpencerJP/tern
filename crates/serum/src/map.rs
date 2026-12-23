@@ -568,9 +568,8 @@ impl Builder<'_> {
                     self.lose(format!("LFO {n} {} {value}", extra.to_lowercase()));
                 }
             }
-            if k.number(&format!("LFO{n} smooth")) > 0.0 {
-                self.lose(format!("LFO {n} smoothing"));
-            }
+            let smooth = k.number(&format!("LFO{n} smooth"));
+            self.set(&format!("{id}.smooth"), smooth);
             let shape = preset.lfo(n - 1);
             if shape.len() < 2 {
                 self.lose(format!("LFO {n} shape could not be read"));

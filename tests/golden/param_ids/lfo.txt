@@ -46,3 +46,11 @@ lfo8.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 
 lfo8.mode = Retrigger|Free|One Shot
 lfo8.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo8.phase
+lfo1.smooth
+lfo2.smooth
+lfo3.smooth
+lfo4.smooth
+lfo5.smooth
+lfo6.smooth
+lfo7.smooth
+lfo8.smooth
