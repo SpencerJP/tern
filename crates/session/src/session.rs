@@ -487,7 +487,18 @@ fn view_table(session: &Session, seq: u32, slot: String) -> Result<ServerMessage
 }
 
 fn view_filter(session: &Session, seq: u32, slot: String) -> Result<ServerMessage, String> {
-    let value = |id: &str| session.target.value(&format!("{slot}.{id}"));
+    // Where modulation has a control while a note sounds, and otherwise where it is set.
+    let live = session
+        .target
+        .extras()
+        .map(Extras::live)
+        .unwrap_or_default();
+    let value = |id: &str| {
+        let id = format!("{slot}.{id}");
+        let index = layout().index_of(&id);
+        let moved = live.iter().find(|(at, _)| Some(*at) == index);
+        moved.map(|m| m.1).or_else(|| session.target.value(&id))
+    };
     let (Some(kind), Some(cutoff)) = (value("type"), value("cutoff")) else {
         return Err(format!("\"{slot}\" is not a filter"));
     };

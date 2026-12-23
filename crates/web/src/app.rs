@@ -322,4 +322,19 @@ mod tests {
         ask(r#"{"seq":7,"type":"preset.delete","name":"mine"}"#);
         assert_eq!(out(app_saves()), r#"[["Mine",null]]"#);
     }
+
+    #[test]
+    fn the_filter_picture_follows_modulation() {
+        app_start(48_000.0);
+        let view = r#"{"seq":2,"type":"filter.view","filter":"filter1"}"#;
+        let still = ask(view);
+        let routes = r#"[{"src":"velocity","dst":"filter1.cutoff","amount":-0.5}]"#;
+        ask(&format!(
+            r#"{{"seq":1,"type":"mod.set","routes":{routes}}}"#
+        ));
+        assert_eq!(ask(view), still, "no note, so nothing moves");
+        ask(r#"{"seq":3,"type":"note.on","note":60,"velocity":1.0}"#);
+        loudest();
+        assert_ne!(ask(view), still);
+    }
 }

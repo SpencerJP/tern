@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { store, viewFilter } from "./connection";
+import { live, store, viewFilter } from "./connection";
 import { useSize } from "./size";
 
 /** The top and bottom of the picture, in dB. */
@@ -10,14 +10,17 @@ const BOTTOM = -48;
 export function FilterView({ slot }: { slot: string }) {
   const { params, responses, connected } = useSyncExternalStore(store.subscribe, store.get);
   const value = (name: string) => params.get(`${slot}.${name}`)?.value ?? 0;
-  const shape = ["type", "cutoff", "resonance", "character", "mix"].map(value).join(" ");
+  const names = ["type", "cutoff", "resonance", "character", "mix"];
+  const set = names.map(value).join(" ");
+  // While a note sounds, the curve is asked for again as modulation moves it.
+  const moved = useSyncExternalStore(live.subscribe, () => names.map((n) => live.get(`${slot}.${n}`)).join(" "));
   const graph = useRef<SVGSVGElement>(null);
   const { width, height } = useSize(graph, 280, 120);
   const db = responses.get(slot);
 
   useEffect(() => {
     if (connected) viewFilter(slot);
-  }, [slot, shape, connected]);
+  }, [slot, set, moved, connected]);
 
   const y = (gain: number) => ((TOP - Math.min(TOP, Math.max(BOTTOM, gain))) / (TOP - BOTTOM)) * height;
   const line = db
