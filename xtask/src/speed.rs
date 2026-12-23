@@ -91,10 +91,28 @@ fn answer(mut stream: TcpStream, files: &HashMap<String, File>) -> std::io::Resu
     stream.write_all(bytes)
 }
 
-pub fn speed(lan: bool) -> Result {
+/// Panic messages carry source paths, which would put the builder's user name on a web page.
+fn hide_folders() -> String {
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"));
+    // The last match wins, so the repository comes after the home folder that may hold it.
+    let flags: Vec<String> = [
+        (home.ok(), "~"),
+        (root().to_str().map(str::to_owned), "tern"),
+    ]
+    .into_iter()
+    .filter_map(|(from, to)| Some(format!("'--remap-path-prefix={}={to}'", from?)))
+    .collect();
+    format!(
+        "target.wasm32-unknown-unknown.rustflags=[{}]",
+        flags.join(",")
+    )
+}
+
+fn build() -> Result {
     let status = cargo()
         .args(["build", "--release", "-p", "tern-web"])
         .args(["--target", "wasm32-unknown-unknown"])
+        .args(["--config", &hide_folders()])
         .status()
         .map_err(|e| format!("cargo: {e}"))?;
     if !status.success() {
@@ -102,6 +120,33 @@ pub fn speed(lan: bool) -> Result {
                     `rustup target add wasm32-unknown-unknown`"
             .into());
     }
+    Ok(())
+}
+
+/// Writes the page as a folder, for putting on a web host.
+pub fn pack() -> Result {
+    build()?;
+    let out = root().join("target/speed-page");
+    let fail = |e: std::io::Error| format!("{}: {e}", out.display());
+    std::fs::create_dir_all(out.join("presets")).map_err(fail)?;
+    for (path, file) in files()? {
+        let name = match path.as_str() {
+            "/" => "index.html".into(),
+            // The server's addresses are escaped, and files are not.
+            path => path
+                .trim_start_matches('/')
+                .replace("%20", " ")
+                .replace("%23", "#")
+                .replace("%25", "%"),
+        };
+        std::fs::write(out.join(name), file.bytes).map_err(fail)?;
+    }
+    println!("{}", out.display());
+    Ok(())
+}
+
+pub fn speed(lan: bool) -> Result {
+    build()?;
     let files = std::sync::Arc::new(files()?);
     let bind = if lan { "0.0.0.0" } else { "127.0.0.1" };
     let listener =

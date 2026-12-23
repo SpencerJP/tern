@@ -17,6 +17,7 @@ cargo xtask <command>
                       the synth and UI without Ableton, reloading as you edit
                       (--lan also serves phones and tablets on your network)
   speed [--lan]       time the synth in a browser, this computer's or a phone's
+  speed --pack        write that page to target/speed-page, for a web host
   ui                  start the UI dev server (for Tern Dev, or a browser)
   gen                 rewrite the UI's types from the Rust protocol
   check               formatting, lints, TypeScript types, dependency rules
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
         }
         ["speed"] => speed::speed(false),
         ["speed", "--lan"] => speed::speed(true),
+        ["speed", "--pack"] => speed::pack(),
         ["gen"] => build::gen_types(),
         ["check"] => checks::check(),
         ["test"] => checks::test(),

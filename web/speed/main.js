@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
-const module = await WebAssembly.compile(await (await fetch("tern.wasm")).arrayBuffer());
+const bytes = await (await fetch("tern.wasm")).arrayBuffer();
+const module = await WebAssembly.compile(bytes.slice(0));
 const names = await (await fetch("presets.json")).json();
 const patches = await Promise.all(
   names.map(async (name) => ({
@@ -49,47 +50,84 @@ $("run").onclick = () => {
 };
 
 // Live sound. Browsers only give an audio worklet to https pages and localhost.
+let context;
 let node;
+let starting;
 let held = [];
 
-async function synth() {
-  if (!node) {
-    const context = new AudioContext({ latencyHint: "interactive" });
-    await context.audioWorklet.addModule("worklet.js");
-    node = new AudioWorkletNode(context, "tern", {
-      outputChannelCount: [2],
-      processorOptions: { module },
-    });
-    node.connect(context.destination);
-    await context.resume();
-    const ms = Math.round(((context.baseLatency || 0) + (context.outputLatency || 0)) * 1000);
-    $("live").textContent = `${context.sampleRate} Hz. The browser reports about ${ms} ms of output delay.`;
-    load();
+const say = (text) => ($("live").textContent = text);
+
+async function start() {
+  context = new AudioContext({ latencyHint: "interactive" });
+  // Asked for at once, while the browser still counts this as the person's tap.
+  const resumed = context.resume();
+  await context.audioWorklet.addModule("worklet.js");
+  node = new AudioWorkletNode(context, "tern", {
+    outputChannelCount: [2],
+    processorOptions: { bytes },
+  });
+  node.onprocessorerror = () => say("The audio thread stopped with an error.");
+  node.port.onmessage = ({ data }) => (data.error ? say(data.error) : report());
+  node.connect(context.destination);
+  load();
+  await resumed;
+  report();
+}
+
+function report() {
+  const ms = (seconds) => (seconds === undefined ? "?" : Math.round(seconds * 1000));
+  say(
+    `Audio ${context.state}, ${context.sampleRate} Hz. Reported delay: ` +
+      `${ms(context.baseLatency)} ms base, ${ms(context.outputLatency)} ms output.`,
+  );
+}
+
+// Everything that plays goes through here, so the first tap starts the sound.
+async function send(message) {
+  try {
+    starting ??= start();
+    await starting;
+    if (context.state !== "running") await context.resume();
+    node.port.postMessage(message);
+  } catch (e) {
+    say(`Live sound failed: ${e}`);
   }
-  return node;
 }
 
 const load = () => {
   held = [];
+  $("play").textContent = "Hold notes";
   node.port.postMessage({ patch: patches[$("preset").selectedIndex].bytes });
 };
 $("preset").onchange = () => node && load();
 
-$("play").onclick = async () => {
-  const to = await synth();
+$("play").onclick = () => {
   if (held.length) {
-    to.port.postMessage({ off: held });
+    send({ off: held });
     held = [];
   } else {
     held = Array.from({ length: Number($("count").value) }, (_, i) => 36 + ((i * 7) % 60));
-    to.port.postMessage({ on: held });
+    send({ on: held });
   }
   $("play").textContent = held.length ? "Let go" : "Hold notes";
 };
 
-$("tap").onpointerdown = async () => (await synth()).port.postMessage({ on: [60] });
-for (const event of ["pointerup", "pointercancel", "pointerleave"]) {
-  $("tap").addEventListener(event, () => node?.port.postMessage({ off: [60] }));
+// One octave of white keys, a finger each.
+for (const [note, name] of [[60, "C"], [62, "D"], [64, "E"], [65, "F"], [67, "G"], [69, "A"], [71, "B"], [72, "C"]]) {
+  const key = document.createElement("button");
+  key.setAttribute("aria-label", name);
+  let down = false;
+  const set = (now) => {
+    if (now === down) return;
+    down = now;
+    key.classList.toggle("down", now);
+    send(now ? { on: [note] } : { off: [note] });
+  };
+  key.onpointerdown = () => set(true);
+  for (const event of ["pointerup", "pointercancel", "pointerleave", "blur"]) {
+    key.addEventListener(event, () => set(false));
+  }
+  $("keys").append(key);
 }
 
 if (!window.isSecureContext) {

@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tern speed test</title>
+<meta name="claude:search" content="A speed and latency test for the Tern software synthesizer running in a web browser. Time how hard the synth works on your device, then play it on an on-screen keyboard with a choice of presets. Dark page with a table of results and piano keys.">
 <style>
   body { margin: 0; padding: 16px; font: 16px/1.45 system-ui, sans-serif; background: #15161c; color: #e8e8ee; }
   h1 { font-size: 1.3rem; }
@@ -14,6 +15,9 @@
   th:first-child, td:first-child { text-align: left; }
   .ok { color: #7fd69a; } .tight { color: #f2b450; } .over { color: #ff7a7a; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #keys { display: flex; gap: 2px; margin-top: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #keys button { flex: 1; min-width: 0; height: 140px; padding: 0; background: #e8e8ee; border-radius: 0 0 6px 6px; }
+  #keys button.down { background: #f2b450; }
   pre { white-space: pre-wrap; background: #0f1015; padding: 8px; border-radius: 8px; user-select: all; }
 </style>
 <h1>Tern speed test</h1>
@@ -31,8 +35,8 @@ more cannot keep up. It takes under a minute, so keep this page in front.</p>
       <option>1</option><option>4</option><option selected>8</option><option>16</option><option>32</option>
     </select>
     <button id="play">Hold notes</button>
-    <button id="tap">Play a key</button>
   </div>
+  <div id="keys"></div>
   <p id="live"></p>
 </div>
 <script type="module" src="main.js"></script>
