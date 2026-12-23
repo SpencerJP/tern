@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { changedParts } from "./changed";
 import { EnvEditor } from "./EnvEditor";
 import { FilterView } from "./FilterView";
 import { Controls } from "./Group";
@@ -74,6 +75,7 @@ export function App() {
     }
   };
   const isOff = (slot: string) => params.get(`${slot}.on`)?.value === 0;
+  const changed = changedParts(params, routes, lfos);
   /** The controls of a module, with its picture among them. */
   const groups = (slot: string) => {
     const drawn = /^osc\d$/.test(slot);
@@ -177,7 +179,7 @@ export function App() {
             <span>{connected ? "Connected" : "Not connected"}</span>
           </span>
         </header>
-        <Sources sources={sources} onOpen={open} />
+        <Sources sources={sources} changed={changed} onOpen={open} />
       </div>
       {error && (
         <p className="toast error" role="alert">
@@ -194,7 +196,11 @@ export function App() {
                   <button
                     key={slot}
                     type="button"
-                    className={params.get(`${slot}.on`)?.value ? "lit" : undefined}
+                    className={[
+                      params.get(`${slot}.on`)?.value ? "lit" : "",
+                      changed.has(slot) ? "changed" : "",
+                    ].join(" ")}
+                    title={changed.has(slot) ? "Changed from a new patch" : undefined}
                     aria-pressed={slot === shown}
                     onClick={() => setChosen({ ...chosen, [picked]: slot })}
                   >
@@ -223,7 +229,7 @@ export function App() {
                 className={isOff(slot) ? "module off" : "module"}
               >
                 <div className="head">
-                  <h2>{title(slot)}</h2>
+                  <h2 className={changed.has(slot) ? "changed" : undefined}>{title(slot)}</h2>
                   {power(slot)}
                 </div>
                 {groups(slot)}
@@ -231,7 +237,7 @@ export function App() {
             ))}
           </div>
         )}
-        {tab === "FX" && <Rack order={fxOrder} params={params} routes={routes} />}
+        {tab === "FX" && <Rack order={fxOrder} params={params} routes={routes} changed={changed} />}
         {tab === "Matrix" && (
           <div className="patching">
             <section className="module macros" aria-label="Macros">

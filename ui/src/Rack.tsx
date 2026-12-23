@@ -11,6 +11,7 @@ type Props = {
   order: readonly string[];
   params: ReadonlyMap<string, Param>;
   routes: readonly Route[];
+  changed: ReadonlySet<string>;
 };
 
 /** An effect being dragged: where it started, where it would land and how far each row is moved. */
@@ -28,7 +29,7 @@ function offset({ from, to, dy, tops }: Moving, i: number) {
 }
 
 /** The effects in the order they run, with the controls of the chosen one beside or below it. */
-export function Rack({ order, params, routes }: Props) {
+export function Rack({ order, params, routes, changed }: Props) {
   const [chosen, setChosen] = useState("");
   const [moving, setMoving] = useState<Moving | null>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -98,7 +99,9 @@ export function Rack({ order, params, routes }: Props) {
                   drag(i)(e);
                 }}
               >
-                {title(effect)}
+                <span className={changed.has(`fx.${effect}`) ? "changed" : undefined}>
+                  {title(effect)}
+                </span>
               </button>
               <span className="grip" title="Drag to reorder" onPointerDown={drag(i)}>
                 <Icon name="grip" />
