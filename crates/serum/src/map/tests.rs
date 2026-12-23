@@ -362,3 +362,43 @@ fn warps_keep_the_source_that_drives_them() {
     assert!(close(value(&patch, "osc2.warp.amount"), 25.0));
     assert!(!imported.left_out.join(" ").contains("warp"));
 }
+
+#[test]
+fn an_eight_bar_lfo_is_carried_over() {
+    let knobs = knobs(&[
+        ("Fil Cutoff", 0.5, "330 Hz"),
+        ("Filter On", 1.0, "on"),
+        ("Fil Type", 0.0, "MG Low 12"),
+        ("LFO1 Rate", 0.5, "8 bar"),
+    ]);
+    let mut chunk = empty();
+    let route = Slot {
+        source: 5,
+        via: 0,
+        amount: 0.5,
+        out: 1.0,
+        dest: place(&knobs, "Fil Cutoff"),
+        option: 0,
+        bipolar: false,
+    };
+    put_slot(&mut chunk, 1, route);
+    put_lfo(&mut chunk, 0, &[[0.0, 1.0, 0.5], [1.0, 0.0, 0.5]]);
+    let imported = run(&chunk, &knobs);
+    assert_eq!(
+        imported.patch.params["lfo1.division"].as_str(),
+        Some("8 bars")
+    );
+    assert!(!imported.left_out.join(" ").contains("speed"));
+}
+
+#[test]
+fn a_delay_time_longer_than_the_delay_has_is_reported() {
+    let knobs = knobs(&[
+        ("Dly Enable", 1.0, "on"),
+        ("Dly_BPM_Sync", 1.0, "on"),
+        ("Dly_TimL", 0.5, "8 bar"),
+    ]);
+    let lost = run(&empty(), &knobs).left_out.join("\n");
+    assert!(lost.contains("delay time 8 bar"), "{lost}");
+    assert!(!lost.contains("importer bug"), "{lost}");
+}

@@ -1,48 +1,48 @@
 lfo1.rate
 lfo1.sync = Off|On
-lfo1.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo1.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo1.mode = Retrigger|Free|One Shot
 lfo1.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo1.phase
 lfo2.rate
 lfo2.sync = Off|On
-lfo2.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo2.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo2.mode = Retrigger|Free|One Shot
 lfo2.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo2.phase
 lfo3.rate
 lfo3.sync = Off|On
-lfo3.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo3.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo3.mode = Retrigger|Free|One Shot
 lfo3.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo3.phase
 lfo4.rate
 lfo4.sync = Off|On
-lfo4.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo4.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo4.mode = Retrigger|Free|One Shot
 lfo4.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo4.phase
 lfo5.rate
 lfo5.sync = Off|On
-lfo5.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo5.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo5.mode = Retrigger|Free|One Shot
 lfo5.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo5.phase
 lfo6.rate
 lfo6.sync = Off|On
-lfo6.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo6.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo6.mode = Retrigger|Free|One Shot
 lfo6.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo6.phase
 lfo7.rate
 lfo7.sync = Off|On
-lfo7.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo7.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo7.mode = Retrigger|Free|One Shot
 lfo7.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo7.phase
 lfo8.rate
 lfo8.sync = Off|On
-lfo8.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D
+lfo8.division = 4 bars|2 bars|1 bar|1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/4 D|1/8 D|8 bars
 lfo8.mode = Retrigger|Free|One Shot
 lfo8.shape = Triangle|Sine|Saw Up|Saw Down|Square|Custom
 lfo8.phase
