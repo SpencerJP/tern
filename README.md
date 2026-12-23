@@ -117,6 +117,26 @@ cargo run -q -- preset ls
 
 `preset load <name>`, `preset save <name>`, `preset rm <name>`, `undo` and `redo` work the same way.
 
+## Import Serum presets
+
+`tern import` turns Serum 1 `.fxp` presets into Tern presets. It needs Serum installed, because it
+loads each preset into Serum to read the knob positions. Serum 2 and `.SerumPreset` files are not
+supported.
+
+```powershell
+cargo run -q --release -p tern-cli -- import "$HOME\Documents\Xfer\Serum Presets\Presets\Bass"
+```
+
+Give it files or folders. The presets go to `%USERPROFILE%\.tern\presets`, and an existing preset is
+never overwritten. One file prints everything that was left out or approximated; a folder prints a
+tally. Options: `-o` for another file or folder, `--serum` for Serum's DLL, `--tables` for its
+wavetable folder.
+
+Expect a starting point, not a copy. Tern has fewer modules than Serum: there is no noise sample,
+multiband compression, filter inside the distortion or separate right delay time, and some filter
+slopes are swapped for the nearest one. Tern also plays quieter. Imported presets embed their
+wavetables, which are Xfer's or the preset author's, so keep them to yourself.
+
 ## Effects
 
 The **FX** page lists the effects in the order they run: hyper, distortion, flanger, phaser,
@@ -334,6 +354,7 @@ crates/engine     voices, parameters and patches; no I/O. One file per module in
 crates/protocol   messages shared by the UI, CLI and plugin
 crates/control    WebSocket server and client, instance discovery
 crates/cli        the `tern` command
+crates/serum      reads Serum 1 presets for `tern import`
 crates/shell      the VST3 plugin; the only crate using nice-plug or wry
 crates/test-host  loads the plugin without a DAW
 crates/host-dev   standalone audio and MIDI

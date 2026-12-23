@@ -156,6 +156,25 @@ impl Instance {
         }
     }
 
+    /// A parameter's position, 0 to 1.
+    pub fn value(&self, id: ParamID) -> f64 {
+        // SAFETY: asking about an unknown ID is allowed.
+        unsafe { self.controller.getParamNormalized(id) }
+    }
+
+    /// The plugin's own text for a value, such as "1134 Hz".
+    pub fn shown(&self, id: ParamID, value: f64) -> String {
+        let mut text: String128 = [0; 128];
+        // SAFETY: the buffer is the size the call expects.
+        unsafe {
+            if self.controller.getParamStringByValue(id, value, &mut text) != kResultOk {
+                return String::new();
+            }
+        }
+        let end = text.iter().position(|c| *c == 0).unwrap_or(128);
+        String::from_utf16_lossy(&text[..end])
+    }
+
     pub fn save(&self) -> Result<Vec<u8>> {
         let stream = ComWrapper::new(Stream::default());
         let pointer = stream.to_com_ptr::<IBStream>().ok_or("no stream")?;

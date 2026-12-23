@@ -2338,6 +2338,7 @@ dependencies = [
  "tern-engine",
  "tern-host-dev",
  "tern-protocol",
+ "tern-serum",
 ]
 
 [[package]]
@@ -2389,6 +2390,15 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+]
+
+[[package]]
+name = "tern-serum"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "tern-engine",
+ "tern-test-host",
 ]
 
 [[package]]

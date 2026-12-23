@@ -13,6 +13,8 @@ tern-dsp.workspace = true
 tern-engine.workspace = true
 tern-host-dev.workspace = true
 tern-protocol.workspace = true
+# `tern import`, which hosts Serum to read its presets.
+tern-serum = { path = "../serum" }
 serde.workspace = true
 serde_json.workspace = true
 

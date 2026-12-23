@@ -3,6 +3,7 @@
 mod analyze;
 mod compare;
 mod describe;
+mod import;
 mod modulate;
 mod render;
 mod serve;
@@ -32,6 +33,8 @@ tern render --notes <n> -o <file.wav>    render offline
     --mod <source>:<id>:<percent>   --lfo lfo1=<points>   --fx-order <name>,<name>...
 tern analyze <file.wav>       pitch, loudness, brightness, envelope, width, clicks
 tern compare <a.wav> <b.wav>  score out of 100, and how the first differs
+tern import <preset.fxp|folder>...   Serum 1 presets to patches (needs Serum)
+    -o <file|folder>  (else ~/.tern/presets)  --serum <dll>  --tables <folder>
 
 play without a DAW:
 tern serve                    audio, MIDI and control, until Ctrl+C
@@ -108,6 +111,8 @@ struct Options {
     session: Option<String>,
     until_stdin_closes: bool,
     tags: Vec<String>,
+    serum: Option<String>,
+    serum_tables: Option<String>,
 }
 
 fn number<T: std::str::FromStr>(
@@ -136,6 +141,8 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             "--port" => options.port = Some(value()?),
             "--session" => options.session = Some(value()?),
             "--until-stdin-closes" => options.until_stdin_closes = true,
+            "--serum" => options.serum = Some(value()?),
+            "--tables" => options.serum_tables = Some(value()?),
             "-i" => wanted = Some(value()?),
             "--patch" => options.patch = Some(value()?),
             "--notes" => options.notes = Some(value()?),
@@ -169,6 +176,14 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
             Ok(())
         }
         "render" if operands.is_empty() => render_file(&options),
+        "import" if !operands.is_empty() => {
+            let import = import::Import {
+                output: options.output,
+                serum: options.serum,
+                tables: options.serum_tables,
+            };
+            Ok(import::run(operands, import, json)?)
+        }
         "analyze" if operands.len() == 1 => analyze_file(&operands[0], json),
         "compare" if operands.len() == 2 => compare_files(&operands[0], &operands[1], json),
         "serve" if operands.is_empty() => serve::serve(

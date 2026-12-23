@@ -1,0 +1,17 @@
+[package]
+name = "tern-serum"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Reads Serum 1 presets into Tern patches. Nothing from Xfer is stored in this repository.
+[dependencies]
+tern-engine.workspace = true
+miniz_oxide.workspace = true
+
+# Serum itself is asked for its knob values, since the file's layout for them is not known.
+[target.'cfg(windows)'.dependencies]
+tern-test-host = { path = "../test-host" }

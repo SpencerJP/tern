@@ -5,9 +5,7 @@
 #[cfg(windows)]
 mod checks;
 #[cfg(windows)]
-mod com;
-#[cfg(windows)]
-mod plugin;
+use tern_test_host::{com, plugin};
 #[cfg(windows)]
 mod window;
 

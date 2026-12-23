@@ -1,0 +1,224 @@
+use tern_engine::{Patch, layout, modulation};
+
+use super::*;
+use crate::file::{
+    Slot,
+    tests::{empty, fxp, fxp_with_tables, put_lfo, put_name, put_slot},
+};
+
+/// Serum's parameters as far as a test needs them, with the macros in their places.
+fn knobs(set: &[(&str, f32, &str)]) -> Knobs {
+    let knob = |name: &str, value, shown: &str| Knob {
+        name: name.to_owned(),
+        value,
+        shown: shown.to_owned(),
+    };
+    let mut all: Vec<Knob> = (0..MACROS + 4).map(|_| knob("", 0.0, "")).collect();
+    all[0] = knob("Osc A On", 1.0, "on");
+    for (i, (name, value, shown)) in set.iter().enumerate() {
+        all[i + 1] = knob(name, *value, shown);
+    }
+    all[0].shown = "on".into();
+    Knobs(all)
+}
+
+fn place(knobs: &Knobs, name: &str) -> usize {
+    knobs.0.iter().position(|k| k.name == name).unwrap()
+}
+
+fn no_table(_: &str) -> Result<Vec<f32>, String> {
+    Err("none".into())
+}
+
+fn run(chunk: &[u8], knobs: &Knobs) -> Imported {
+    let preset = Preset::parse(&fxp(chunk)).unwrap();
+    import("Test", &preset, knobs, &no_table).unwrap()
+}
+
+/// The patch as Tern will read it, which must be without complaint.
+fn value(patch: &Patch, id: &str) -> f32 {
+    let (values, warnings) = patch.values();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    values[layout().index_of(id).unwrap()]
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() <= 0.02 * b.abs().max(0.05)
+}
+
+#[test]
+fn knobs_become_the_same_physical_values() {
+    let knobs = knobs(&[
+        ("A Vol", 0.5, "50% (-12.0 dB)"),
+        ("A Octave", 0.3, "-2"),
+        ("A Unison", 0.4, "7"),
+        ("Env1 Atk", 0.4613, "668"),
+        ("Filter On", 1.0, "on"),
+        ("Fil Type", 0.0, "MG Low 24"),
+        ("Fil Cutoff", 0.4, "1134"),
+        ("OscA>Fil", 1.0, "on"),
+    ]);
+    let patch = run(&empty(), &knobs).patch;
+    assert!(close(value(&patch, "osc1.level"), 25.0));
+    assert_eq!(value(&patch, "osc1.octave"), -2.0);
+    assert_eq!(value(&patch, "osc1.unison"), 7.0);
+    assert!(close(value(&patch, "env1.attack"), 0.668));
+    assert_eq!(value(&patch, "filter1.on"), 1.0);
+    assert!(close(value(&patch, "filter1.cutoff"), 1134.0));
+    assert_eq!(value(&patch, "osc2.on"), 0.0);
+}
+
+#[test]
+fn envelope_curves_and_detune_match_what_serum_was_measured_to_do() {
+    let knobs = knobs(&[
+        ("D curve1", 0.666, "67"),
+        ("A curve1", 0.5, "50"),
+        ("A UniDet", 0.5, "0.25"),
+        ("MasterVol", 0.7, "70% (-9.3 dB)"),
+    ]);
+    let patch = run(&empty(), &knobs).patch;
+    assert!(close(value(&patch, "env1.decay_curve"), -58.0));
+    assert_eq!(value(&patch, "env1.attack_curve"), 0.0);
+    // 0.354 semitones of Tern's 1.
+    assert!(close(value(&patch, "osc1.detune"), 35.4));
+    assert!(value(&patch, "master.gain").abs() < 0.01);
+}
+
+#[test]
+fn the_matrix_is_carried_over_and_the_rest_is_listed() {
+    let knobs = knobs(&[("Fil Cutoff", 0.4, "1134"), ("A Pan", 0.5, "0")]);
+    let mut chunk = empty();
+    let slot = |source, via, dest| Slot {
+        amount: 0.5,
+        out: 1.0,
+        source,
+        via,
+        dest,
+        option: 0,
+        bipolar: false,
+    };
+    put_slot(&mut chunk, 1, slot(5, 17, place(&knobs, "Fil Cutoff")));
+    put_slot(&mut chunk, 2, slot(14, 0, place(&knobs, "A Pan")));
+    put_slot(&mut chunk, 3, slot(2, 0, 600));
+    let drawn = [[0.0, 1.0, 0.5], [0.25, 0.0, 0.5], [1.0, 1.0, 0.5]];
+    put_lfo(&mut chunk, 0, &drawn);
+    // Serum's two-way routes swing half the amount each way.
+    let both = Slot {
+        bipolar: true,
+        ..slot(5, 0, place(&knobs, "A Pan"))
+    };
+    put_slot(&mut chunk, 4, both);
+    let imported = run(&chunk, &knobs);
+    let (routes, warnings) = imported.patch.routes();
+    assert!(warnings.is_empty());
+    assert_eq!(routes.len(), 2);
+    assert!(!routes[0].bipolar && routes[1].bipolar);
+    assert!(close(routes[1].amount, 0.25), "{}", routes[1].amount);
+    assert_eq!(
+        (routes[0].src.as_str(), routes[0].dst.as_str()),
+        ("lfo1", "filter1.cutoff")
+    );
+    assert_eq!(routes[0].via.as_deref(), Some("macro1"));
+    // Serum's cutoff knob spans more octaves than Tern's.
+    assert!(routes[0].amount > 0.55 && routes[0].amount < 0.6);
+    let lost = imported.left_out.join("\n");
+    assert!(lost.contains("modulation 2: source 14"), "{lost}");
+    assert!(lost.contains("modulation 3"), "{lost}");
+    // The drawn shape, turned the right way up.
+    let (lfos, _) = imported.patch.lfos();
+    assert_eq!(lfos["lfo1"][1], [0.25, 1.0, 0.0]);
+}
+
+#[test]
+fn every_source_number_names_a_tern_source() {
+    for code in 0..=255 {
+        if let Some(name) = source(code) {
+            assert!(modulation::sources().contains(&name), "{name}");
+        }
+    }
+}
+
+#[test]
+fn everything_switched_on_names_only_parameters_tern_has() {
+    let on = [
+        "Osc B On",
+        "Osc N On",
+        "Osc S On",
+        "Filter On",
+        "Hyp Enable",
+        "Dist Enable",
+        "Flg Enable",
+        "Phs Enable",
+        "Cho Enable",
+        "Dly Enable",
+        "Comp Enable",
+        "Rev Enable",
+        "EQ Enable",
+        "FX Fil Enable",
+    ];
+    let mut set: Vec<(&str, f32, &str)> = on.iter().map(|name| (*name, 1.0, "on")).collect();
+    set.extend([
+        ("Fil Type", 0.0, "Formant-I"),
+        ("FX Fil Type", 0.0, "Cmb +"),
+        ("WarpOscA", 0.0, "FM (from B)"),
+        ("WarpOscB", 0.0, "Bend +/-"),
+        ("SubOscShape", 0.0, "Pulse"),
+        ("EQ TypL", 0.0, "Shelf"),
+        ("EQ TypH", 0.0, "Peak"),
+        ("Dly_BPM_Sync", 1.0, "on"),
+        ("Dly_TimL", 0.5, "1/4"),
+        ("Flg_Rate", 0.5, "0.30 Hz"),
+    ]);
+    let imported = run(&empty(), &knobs(&set));
+    let (_, warnings) = imported.patch.values();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(imported.patch.fx_order().1.is_empty());
+    let lost = imported.left_out.join("\n");
+    assert!(!lost.contains("importer bug"), "{lost}");
+    assert_eq!(value(&imported.patch, "fx.reverb.on"), 1.0);
+    assert_eq!(value(&imported.patch, "osc1.warp.amount"), 0.0);
+}
+
+#[test]
+fn a_wavetable_stored_in_the_preset_is_used() {
+    let cycle: Vec<f32> = (0..2048).map(|i| (i as f32 / 2048.0) - 0.5).collect();
+    let file = fxp_with_tables(empty(), &cycle, &[]);
+    let preset = Preset::parse(&file).unwrap();
+    let imported = import("Test", &preset, &knobs(&[]), &no_table).unwrap();
+    let (tables, _) = imported.patch.tables();
+    assert_eq!((tables.len(), tables[0].0), (1, 0));
+    assert_eq!(tables[0].1.name, "Test");
+}
+
+#[test]
+fn a_named_wavetable_is_embedded_or_reported() {
+    let knobs = knobs(&[("A WTPos", 0.25, "64")]);
+    let mut chunk = empty();
+    put_name(&mut chunk, 0, "Analog/Mine.wav");
+    let missing = run(&chunk, &knobs);
+    assert!(missing.left_out.join("\n").contains("Analog/Mine.wav"));
+
+    let preset = Preset::parse(&fxp(&chunk)).unwrap();
+    let ramp = |name: &str| {
+        assert_eq!(name, "Analog/Mine.wav");
+        Ok((0..4096).map(|i| (i % 2048) as f32 / 2048.0).collect())
+    };
+    let imported = import("Test", &preset, &knobs, &ramp).unwrap();
+    let (tables, _) = imported.patch.tables();
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].1.name, "Mine");
+    assert_eq!(value(&imported.patch, "osc1.wt.position"), 25.0);
+}
+
+#[test]
+fn reverb_length_and_level_follow_what_serum_was_measured_to_do() {
+    let knobs = knobs(&[
+        ("Rev Enable", 1.0, "on"),
+        ("Verb Wet", 0.5, "50"),
+        ("VerbSize", 0.35, "35"),
+    ]);
+    let patch = run(&empty(), &knobs).patch;
+    assert!(close(value(&patch, "fx.reverb.decay"), 2.8));
+    // Tern's reverb is much louder while a note sounds, at the same setting.
+    assert!(close(value(&patch, "fx.reverb.mix"), 30.0));
+}
