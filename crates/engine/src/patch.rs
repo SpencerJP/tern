@@ -46,6 +46,11 @@ struct Drawn {
     points: Vec<Point>,
 }
 
+fn words(list: Option<&Value>) -> Vec<String> {
+    let list = list.and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
 /// Where among the modulation sources a name such as `lfo1` is, if it is an LFO's.
 pub fn lfo_source(name: &str) -> Option<usize> {
     name.strip_prefix("lfo")?;
@@ -266,11 +271,24 @@ impl Patch {
         };
     }
 
+    /// The tags of a patch's text, without building the rest of it: a list of presets needs
+    /// them for every file, and an imported wavetable makes a file large. Text that is not a
+    /// patch has none.
+    pub fn tags_in(text: &str) -> Vec<String> {
+        #[derive(Deserialize)]
+        struct Head {
+            format: u32,
+            #[serde(default)]
+            tags: Value,
+        }
+        let head = serde_json::from_str::<Head>(text).ok();
+        let list = head.filter(|h| h.format > 0).map(|h| h.tags);
+        words(list.as_ref())
+    }
+
     /// Words a preset is found by, such as "Bass".
     pub fn tags(&self) -> Vec<String> {
-        let list = self.rest.get(TAGS).and_then(Value::as_array);
-        let words = list.into_iter().flatten().filter_map(Value::as_str);
-        words.map(str::to_owned).collect()
+        words(self.rest.get(TAGS))
     }
 
     pub fn set_tags(&mut self, tags: &[String]) {
@@ -293,6 +311,23 @@ mod tests {
 
     fn index(id: &str) -> usize {
         layout().index_of(id).unwrap()
+    }
+
+    #[test]
+    fn tags_are_read_without_the_rest_of_the_patch() {
+        let text =
+            r#"{"format":1,"params":{"a":1},"wavetables":{"osc1":[0.5]},"tags":["Bass",2,"Lead"]}"#;
+        assert_eq!(Patch::tags_in(text), ["Bass", "Lead"]);
+        assert_eq!(Patch::tags_in(text), Patch::parse(text).unwrap().0.tags());
+        for none in [
+            "",
+            "[]",
+            "{}",
+            r#"{"format":0,"tags":["x"]}"#,
+            r#"{"format":1}"#,
+        ] {
+            assert!(Patch::tags_in(none).is_empty(), "{none}");
+        }
     }
 
     #[test]

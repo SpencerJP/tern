@@ -81,8 +81,7 @@ pub fn built_in(store: &dyn Store) -> Vec<String> {
 /// Each preset's tags, for those that have any. A file that cannot be read has none.
 pub fn tags(store: &dyn Store) -> BTreeMap<String, Vec<String>> {
     let tagged = |name: String| {
-        let (patch, _) = Patch::parse(&read(store, &name).ok()?).ok()?;
-        let tags = patch.tags();
+        let tags = Patch::tags_in(&read(store, &name).ok()?);
         (!tags.is_empty()).then_some((name, tags))
     };
     list(store).into_iter().filter_map(tagged).collect()
