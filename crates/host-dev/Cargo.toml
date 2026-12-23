@@ -11,6 +11,7 @@ workspace = true
 tern-control.workspace = true
 tern-engine.workspace = true
 tern-protocol.workspace = true
+tern-session.workspace = true
 serde_json.workspace = true
 # Audio output, so the synth can be heard without a DAW.
 cpal = "=0.18.2"

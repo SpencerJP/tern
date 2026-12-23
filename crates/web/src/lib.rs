@@ -1,6 +1,8 @@
 //! The engine inside a web page. JavaScript writes a patch into `input`, calls `load`, then asks
 //! for `BLOCK` samples at a time with `render` and reads them from `left` and `right`.
 
+pub mod app;
+
 use std::cell::RefCell;
 
 use tern_engine::{Engine, Event, Patch, Setup, Transport};

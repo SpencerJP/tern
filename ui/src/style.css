@@ -195,6 +195,16 @@ button {
     color var(--quick);
 }
 
+/* Over everything in the web build, until the first tap. */
+.start {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  border-radius: 0;
+  background: rgb(10 12 16 / 92%);
+  font-size: 1.25rem;
+}
+
 button:disabled {
   opacity: 0.35;
   cursor: default;

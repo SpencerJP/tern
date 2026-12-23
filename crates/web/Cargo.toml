@@ -13,3 +13,8 @@ crate-type = ["cdylib", "rlib"]
 # The engine for a browser. A plain C interface, so it needs no binding generator.
 [dependencies]
 tern-engine.workspace = true
+# The commands the UI sends, handled as the PC does.
+tern-session.workspace = true
+tern-protocol.workspace = true
+# The messages are JSON.
+serde_json.workspace = true

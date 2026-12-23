@@ -11,7 +11,7 @@ use crate::util::{Result, cargo, root};
 
 const PORT: u16 = 5180;
 
-struct File {
+pub(crate) struct File {
     kind: &'static str,
     bytes: Vec<u8>,
 }
@@ -56,6 +56,42 @@ fn files() -> Result<HashMap<String, File>> {
     names.sort();
     let list = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
     add("/presets.json".into(), "application/json", list);
+    Ok(files)
+}
+
+/// A folder's files by their addresses, for serving it as a web host would.
+pub(crate) fn folder(from: &std::path::Path) -> Result<HashMap<String, File>> {
+    fn visit(dir: &std::path::Path, at: &str, into: &mut HashMap<String, File>) -> Result {
+        let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
+        for entry in std::fs::read_dir(dir).map_err(fail)? {
+            let path = entry.map_err(fail)?.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let address = format!("{at}/{}", escape(name));
+            if path.is_dir() {
+                visit(&path, &address, into)?;
+                continue;
+            }
+            let kind = match path.extension().and_then(|e| e.to_str()) {
+                Some("html") => "text/html; charset=utf-8",
+                Some("js") => "text/javascript",
+                Some("css") => "text/css",
+                Some("wasm") => "application/wasm",
+                Some("json") => "application/json",
+                _ => "application/octet-stream",
+            };
+            let bytes = std::fs::read(&path).map_err(fail)?;
+            let address = match address.as_str() {
+                "/index.html" => "/".into(),
+                _ => address,
+            };
+            into.insert(address, File { kind, bytes });
+        }
+        Ok(())
+    }
+    let mut files = HashMap::new();
+    visit(from, "", &mut files)?;
     Ok(files)
 }
 
@@ -108,7 +144,7 @@ fn hide_folders() -> String {
     )
 }
 
-fn build() -> Result {
+pub(crate) fn build() -> Result {
     let status = cargo()
         .args(["build", "--release", "-p", "tern-web"])
         .args(["--target", "wasm32-unknown-unknown"])
@@ -147,14 +183,18 @@ pub fn pack() -> Result {
 
 pub fn speed(lan: bool) -> Result {
     build()?;
-    let files = std::sync::Arc::new(files()?);
+    serve(files()?, PORT, lan)
+}
+
+pub(crate) fn serve(files: HashMap<String, File>, port: u16, lan: bool) -> Result {
+    let files = std::sync::Arc::new(files);
     let bind = if lan { "0.0.0.0" } else { "127.0.0.1" };
     let listener =
-        TcpListener::bind((bind, PORT)).map_err(|e| format!("cannot listen on {PORT}: {e}"))?;
+        TcpListener::bind((bind, port)).map_err(|e| format!("cannot listen on {port}: {e}"))?;
     if lan {
         match crate::dev::lan_address() {
             Some(address) => {
-                let link = format!("http://{address}:{PORT}/");
+                let link = format!("http://{address}:{port}/");
                 match crate::qr::draw(&link) {
                     Ok(code) => println!("Scan with a phone on this network:\n\n{code}"),
                     Err(e) => eprintln!("{e}"),
@@ -164,7 +204,7 @@ pub fn speed(lan: bool) -> Result {
             None => eprintln!("no local network address found"),
         }
     }
-    println!("On this computer: http://127.0.0.1:{PORT}/\nCtrl+C stops.");
+    println!("On this computer: http://127.0.0.1:{port}/\nCtrl+C stops.");
     for stream in listener.incoming().filter_map(std::io::Result::ok) {
         let nearby = stream.peer_addr().is_ok_and(|peer| match peer.ip() {
             IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),

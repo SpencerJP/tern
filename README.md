@@ -230,6 +230,11 @@ QR code for a page that times it on a phone. It needs
 `rustup target add wasm32-unknown-unknown` once. The page also plays live, but only over https or
 on this computer.
 
+**Wholly in a browser:** `cargo xtask web` builds the real UI with the synth inside the page and
+serves it to this computer. `cargo xtask web --pack` only writes `target/web`, a folder for any https
+host, which a phone needs. Built-in presets work; nothing is saved yet. Editing a wavetable with
+many frames drops out, because the table is rebuilt on the audio thread.
+
 **On a phone or tablet:** `cargo xtask dev --lan` also serves your local network and prints a QR code
 to scan, with the link under it. The sound comes out of the computer; the phone has an on-screen keyboard and the
 controls. It is off unless you pass `--lan`. Anyone on the network with the link can play and change

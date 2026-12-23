@@ -65,6 +65,7 @@ fn dependency_rules() -> Result {
         ("tern-protocol", IO),
         // No sockets or random tokens: it also runs in a web page.
         ("tern-session", IO),
+        ("tern-web", IO),
         ("tern-control", PLUGIN),
         ("tern-cli", PLUGIN),
         ("tern-host-dev", PLUGIN),

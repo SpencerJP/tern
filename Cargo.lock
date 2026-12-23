@@ -2381,6 +2381,7 @@ dependencies = [
  "tern-control",
  "tern-engine",
  "tern-protocol",
+ "tern-session",
 ]
 
 [[package]]
@@ -2443,7 +2444,10 @@ dependencies = [
 name = "tern-web"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tern-engine",
+ "tern-protocol",
+ "tern-session",
 ]
 
 [[package]]

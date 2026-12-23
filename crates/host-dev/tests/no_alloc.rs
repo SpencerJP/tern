@@ -8,6 +8,7 @@ use std::{
 
 use tern_control::Target as _;
 use tern_engine::UserTable;
+use tern_host_dev::Fill as _;
 
 thread_local! {
     static FORBIDDEN: Cell<bool> = const { Cell::new(false) };

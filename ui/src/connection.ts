@@ -1,5 +1,6 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
+import { PageSocket } from "./page";
 import type { Command, LfoInfo, ParamInfo, RouteInfo, ServerMessage, TableEdit } from "./generated/protocol";
 
 export type Param = ParamInfo;
@@ -85,7 +86,16 @@ function complain(error: string) {
   clearTimeout(forgetError);
   forgetError = setTimeout(() => update({ error: "" }), 6000);
 }
-let socket: WebSocket | undefined;
+type Socket = Pick<WebSocket, "readyState" | "close"> & {
+  send(text: string): void;
+  onopen: (() => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onclose: (() => void) | null;
+};
+
+/** The web build has its synth inside the page; the others reach one over a WebSocket. */
+const inPage = import.meta.env.MODE === "web";
+let socket: Socket | undefined;
 
 // Kept apart from the rest, because it changes many times a second.
 let moving: ReadonlyMap<string, number> = new Map();
@@ -124,11 +134,12 @@ function send(command: Command) {
 }
 
 function connect() {
-  if (!plugin.url) {
+  if (!inPage && !plugin.url) {
     update({ error: "No synth address. Open this page from the plugin." });
     return;
   }
-  const current = new WebSocket(plugin.url);
+  // A WebSocket's handlers also take the event, which nothing here uses.
+  const current = (inPage ? new PageSocket() : new WebSocket(plugin.url!)) as Socket;
   socket = current;
   current.onopen = () => {
     update({ connected: true, error: "" });

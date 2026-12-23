@@ -1,15 +1,16 @@
-//! The state shared with the audio thread: parameters as atomics, notes through a queue.
+//! A synth with no DAW around it, as the dev server and the web page run it: parameters as
+//! atomics and notes through a queue, shared with the audio thread.
 
 use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicU32, Ordering},
 };
 
-use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
-use tern_control::{Extras, ExtrasReceiver, Target, capture, extras, param_info};
 use tern_engine::{Engine, Event, Patch, Transport, layout};
 use tern_protocol::ParamInfo;
+
+use crate::{Extras, ExtrasReceiver, Target, capture, extras, param_info};
 
 /// Notes waiting for the next audio block.
 const QUEUE: usize = 1024;
@@ -17,7 +18,7 @@ const QUEUE: usize = 1024;
 const FRAMES: usize = 1024;
 
 /// Everything outside the audio thread talks to this.
-pub struct Store {
+pub struct Synth {
     /// Real values as `f32` bits, in `layout()` order.
     values: Vec<AtomicU32>,
     name: Mutex<String>,
@@ -29,17 +30,17 @@ pub struct Store {
 /// The audio thread's side. Never locks or allocates.
 pub struct Audio {
     engine: Engine,
-    store: Arc<Store>,
+    store: Arc<Synth>,
     notes: Consumer<Event>,
     extras: ExtrasReceiver,
     left: Vec<f32>,
     right: Vec<f32>,
 }
 
-pub fn new() -> (Arc<Store>, Audio) {
+pub fn new() -> (Arc<Synth>, Audio) {
     let (producer, consumer) = RingBuffer::new(QUEUE);
     let (extras, receiver) = extras();
-    let store = Arc::new(Store {
+    let store = Arc::new(Synth {
         extras,
         values: layout()
             .defaults()
@@ -60,7 +61,7 @@ pub fn new() -> (Arc<Store>, Audio) {
     (store, audio)
 }
 
-impl Store {
+impl Synth {
     fn get(&self, index: usize) -> f32 {
         f32::from_bits(self.values[index].load(Ordering::Relaxed))
     }
@@ -104,7 +105,7 @@ impl Store {
     }
 }
 
-impl Target for Store {
+impl Target for Synth {
     fn params(&self) -> Vec<ParamInfo> {
         let params = layout().params.iter().enumerate();
         params.map(|(i, p)| param_info(p, self.get(i))).collect()
@@ -169,8 +170,9 @@ impl Audio {
         self.extras.apply(&mut self.engine);
     }
 
-    /// Fills an interleaved buffer. Real-time safe.
-    pub fn fill<T: Sample + FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
+    /// Fills an interleaved buffer, turning each sample into the output's kind with `to`.
+    /// Real-time safe.
+    pub fn fill_with<T: Copy>(&mut self, out: &mut [T], channels: usize, to: impl Fn(f32) -> T) {
         self.send_params();
         self.extras.apply(&mut self.engine);
         while let Ok(event) = self.notes.pop() {
@@ -184,13 +186,13 @@ impl Audio {
                 .process([&mut *left, &mut *right], &[], &Transport::default());
             for (i, frame) in part.chunks_exact_mut(channels).enumerate() {
                 if let [only] = frame {
-                    *only = T::from_sample((left[i] + right[i]) / 2.0);
+                    *only = to((left[i] + right[i]) / 2.0);
                     continue;
                 }
                 // The first two channels are the speakers; any others stay silent.
                 for (channel, sample) in frame.iter_mut().enumerate() {
                     let value = [left[i], right[i]].get(channel).copied().unwrap_or(0.0);
-                    *sample = T::from_sample(value);
+                    *sample = to(value);
                 }
             }
         }
@@ -203,6 +205,12 @@ mod tests {
     use tern_engine::UserTable;
 
     use super::*;
+
+    impl Audio {
+        fn fill(&mut self, out: &mut [f32], channels: usize) {
+            self.fill_with(out, channels, |sample| sample);
+        }
+    }
 
     fn peak(out: &[f32]) -> f32 {
         out.iter().fold(0.0, |m, s| m.max(s.abs()))

@@ -9,7 +9,7 @@ use cpal::{
 use midir::{MidiInput, MidiInputConnection};
 use tern_engine::Event;
 
-use crate::{Audio, Store};
+use crate::{Audio, Fill as _, Store};
 
 fn stream<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,

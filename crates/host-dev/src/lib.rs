@@ -1,7 +1,6 @@
 //! The synth without a DAW: audio out, MIDI in and the control server.
 
 mod device;
-mod store;
 
 use std::{
     fs, io,
@@ -17,7 +16,19 @@ use std::{
 use tern_control::{Listen, Server, random_token};
 use tern_protocol::InstanceInfo;
 
-pub use store::{Audio, Store, new};
+pub use tern_session::synth::{Audio, Synth as Store, new};
+
+/// Fills a sound card's buffer, whatever its kind of sample.
+pub trait Fill {
+    /// Real-time safe.
+    fn fill<T: cpal::Sample + cpal::FromSample<f32>>(&mut self, out: &mut [T], channels: usize);
+}
+
+impl Fill for Audio {
+    fn fill<T: cpal::Sample + cpal::FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
+        self.fill_with(out, channels, T::from_sample_);
+    }
+}
 
 pub struct Options {
     /// Where the patch and the token are kept, so a restart carries on where it was.

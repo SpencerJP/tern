@@ -7,6 +7,7 @@ mod factory;
 mod history;
 pub mod presets;
 mod session;
+pub mod synth;
 
 pub use describe::param_info;
 pub use extras::{Extras, ExtrasReceiver, Lfos, extras};
