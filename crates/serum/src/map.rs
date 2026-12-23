@@ -382,7 +382,15 @@ impl Builder<'_> {
         }
         if k.on("Comp Enable") {
             self.set("fx.compressor.on", 1.0);
-            self.set("fx.compressor.threshold", k.number("Cmp_Thr"));
+            // The two modes read Serum's threshold differently, as measured.
+            let multiband = k.shown("CmpMBnd") == "MultBand";
+            let offset = if multiband {
+                TERN_LEVEL_DB
+            } else {
+                SINGLE_BAND_OFFSET_DB
+            };
+            self.set("fx.compressor.threshold", k.number("Cmp_Thr") + offset);
+            self.set("fx.compressor.mix", k.number("Comp_Wet"));
             let ratio = match k.shown("Cmp_Rat") {
                 "Limit" => 20.0,
                 _ => k.number("Cmp_Rat"),
@@ -391,8 +399,13 @@ impl Builder<'_> {
             self.set("fx.compressor.attack", k.number("Cmp_Att") / 1000.0);
             self.set("fx.compressor.release", k.number("Cmp_Rel") / 1000.0);
             self.set("fx.compressor.makeup", k.number("CmpGain"));
-            if k.shown("CmpMBnd") == "MultBand" {
-                self.lose("multiband compression; one band is used");
+            if multiband {
+                self.set("fx.compressor.multiband", 1.0);
+                // Serum's band amounts run from 0 to 200 %, about 5 dB either side of 100.
+                for (id, knob) in [("low", "L"), ("mid", "M"), ("high", "H")] {
+                    let amount = k.number(&format!("CompMB {knob}"));
+                    self.set(&format!("fx.compressor.{id}"), (amount - 100.0) * 0.05);
+                }
             }
         }
         if k.on("Rev Enable") {
@@ -586,6 +599,13 @@ struct Filter {
     drive: &'static str,
     character: &'static str,
 }
+
+/// How much quieter the same sound is when it reaches Tern's effects than Serum's, measured.
+const TERN_LEVEL_DB: f32 = -18.0;
+
+/// Serum's single band compressor starts 9.5 dB (on average, 12.5 at the peaks) above the
+/// threshold it shows.
+const SINGLE_BAND_OFFSET_DB: f32 = 12.5 + TERN_LEVEL_DB;
 
 /// Tern is much quieter than Serum at the same settings, to leave room for chords. This puts
 /// Serum's usual master level (70 %, -9.3 dB) at Tern's usual 0 dB.

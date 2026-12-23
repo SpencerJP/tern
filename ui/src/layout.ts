@@ -104,6 +104,9 @@ const WHEN: Record<string, [string, (value: number) => boolean]> = {
   rate: ["sync", (v) => v < 0.5],
   time: ["sync", (v) => v < 0.5],
   division: ["sync", (v) => v >= 0.5],
+  low: ["multiband", (v) => v >= 0.5],
+  mid: ["multiband", (v) => v >= 0.5],
+  high: ["multiband", (v) => v >= 0.5],
 };
 
 /** "lfo1" is "LFO 1" and "modwheel" is "Mod wheel". */

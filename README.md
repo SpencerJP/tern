@@ -133,7 +133,7 @@ tally. Options: `-o` for another file or folder, `--serum` for Serum's DLL, `--t
 wavetable folder.
 
 Expect a starting point, not a copy. Tern has fewer modules than Serum: there is no noise sample,
-multiband compression, filter inside the distortion or separate right delay time, and some filter
+filter inside the distortion or separate right delay time, and some filter
 slopes are swapped for the nearest one. Tern also plays quieter. Imported presets embed their
 wavetables, which are Xfer's or the preset author's, so keep them to yourself.
 
@@ -144,6 +144,10 @@ chorus, delay, compressor, reverb, EQ and filter. All are off in a new patch. Th
 on, the arrows move it, and its name shows its controls. Each has **Mix**, and every control can
 be automated and modulated; an envelope or velocity follows the newest note. The delay follows the
 song's tempo when **Sync** is on. Distortion runs at 2x the sample rate by default, or 4x.
+
+The compressor has a **Multiband** switch. It splits the sound at 90 Hz and 2.5 kHz and works on
+each part by itself, turning quiet sounds up as well as loud ones down, with a level for each band.
+The lower the threshold, the less it lifts and the more it cuts.
 
 ```powershell
 cargo run -q -- set fx.reverb.on=1 fx.reverb.decay=4

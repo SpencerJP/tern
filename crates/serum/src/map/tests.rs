@@ -222,3 +222,30 @@ fn reverb_length_and_level_follow_what_serum_was_measured_to_do() {
     // Tern's reverb is much louder while a note sounds, at the same setting.
     assert!(close(value(&patch, "fx.reverb.mix"), 30.0));
 }
+
+#[test]
+fn the_compressor_allows_for_terns_quieter_signal_and_carries_multiband_over() {
+    let knobs = knobs(&[
+        ("Comp Enable", 1.0, "on"),
+        ("Cmp_Thr", 0.5, "-18.8"),
+        ("Cmp_Rat", 0.9, "32:1"),
+        ("Comp_Wet", 0.8, "80"),
+        ("CmpMBnd", 1.0, "MultBand"),
+        ("CompMB L", 0.5, "100"),
+        ("CompMB M", 1.0, "200"),
+        ("CompMB H", 0.0, "0"),
+    ]);
+    let imported = run(&empty(), &knobs);
+    let patch = imported.patch;
+    assert!(close(value(&patch, "fx.compressor.threshold"), -36.8));
+    assert!(close(value(&patch, "fx.compressor.mix"), 80.0));
+    assert_eq!(value(&patch, "fx.compressor.multiband"), 1.0);
+    assert_eq!(value(&patch, "fx.compressor.low"), 0.0);
+    assert!(close(value(&patch, "fx.compressor.mid"), 5.0));
+    assert!(close(value(&patch, "fx.compressor.high"), -5.0));
+    assert!(!imported.left_out.join(" ").contains("multiband"));
+
+    let single = self::knobs(&[("Comp Enable", 1.0, "on"), ("Cmp_Thr", 0.5, "-18.8")]);
+    let patch = run(&empty(), &single).patch;
+    assert!(close(value(&patch, "fx.compressor.threshold"), -24.3));
+}

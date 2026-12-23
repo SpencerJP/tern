@@ -5,3 +5,7 @@ fx.compressor.ratio
 fx.compressor.attack
 fx.compressor.release
 fx.compressor.makeup
+fx.compressor.multiband = Off|On
+fx.compressor.low
+fx.compressor.mid
+fx.compressor.high
