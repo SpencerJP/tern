@@ -65,7 +65,7 @@ const PLANS: Record<string, Plan[]> = {
   filter: FILTER,
   "fx.filter": FILTER,
   "fx.delay": [
-    { title: "Time", icon: "time", ids: ["sync", "time", "division"], names: { division: "" } },
+    { title: "Time", icon: "time", ids: ["sync", "time", "division", "split", "time_r", "division_r"], names: { division: "", division_r: "R" } },
     { title: "Echoes", icon: "wave", ids: ["feedback", "tone", "pingpong"] },
     OUTPUT,
   ],
@@ -97,13 +97,25 @@ const PLANS: Record<string, Plan[]> = {
 };
 
 /** Controls that do nothing while another one in the same module has the wrong value. */
-const WHEN: Record<string, [string, (value: number) => boolean]> = {
+type Condition = [string, (value: number) => boolean];
+const WHEN: Record<string, Condition | Condition[]> = {
   "basic.shape": ["type", (v) => v === 0],
   "wt.table": ["type", (v) => v === 1],
   "wt.position": ["type", (v) => v !== 0],
   rate: ["sync", (v) => v < 0.5],
   time: ["sync", (v) => v < 0.5],
   division: ["sync", (v) => v >= 0.5],
+  time_r: [
+    ["split", (v) => v >= 0.5],
+    ["sync", (v) => v < 0.5],
+  ],
+  division_r: [
+    ["split", (v) => v >= 0.5],
+    ["sync", (v) => v >= 0.5],
+  ],
+  low: ["multiband", (v) => v >= 0.5],
+  mid: ["multiband", (v) => v >= 0.5],
+  high: ["multiband", (v) => v >= 0.5],
 };
 
 /** "lfo1" is "LFO 1" and "modwheel" is "Mod wheel". */
@@ -127,10 +139,14 @@ export function arrange(
     const id = param.id.slice(slot.length + 1);
     // The switch sits beside the module's name.
     if (id === "on") continue;
-    const [other, works] = WHEN[id] ?? [];
-    const decides = other && params.get(`${slot}.${other}`);
+    const when = WHEN[id] ?? [];
+    const conditions = typeof when[0] === "string" ? [when as Condition] : (when as Condition[]);
+    const idle = conditions.some(([other, works]) => {
+      const decides = params.get(`${slot}.${other}`);
+      return decides !== undefined && !works(decides.value);
+    });
     // A control something still moves stays in view, so that the route can be seen and removed.
-    if (decides && !works?.(decides.value) && !routes.some((r) => r.dst === param.id)) continue;
+    if (idle && !routes.some((r) => r.dst === param.id)) continue;
     left.set(id, param);
   }
   const plans = PLANS[slot] ?? PLANS[slot.replace(/\d+$/, "")] ?? [];

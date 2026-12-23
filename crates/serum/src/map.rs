@@ -382,7 +382,15 @@ impl Builder<'_> {
         }
         if k.on("Comp Enable") {
             self.set("fx.compressor.on", 1.0);
-            self.set("fx.compressor.threshold", k.number("Cmp_Thr"));
+            // The two modes read Serum's threshold differently, as measured.
+            let multiband = k.shown("CmpMBnd") == "MultBand";
+            let offset = if multiband {
+                TERN_LEVEL_DB
+            } else {
+                SINGLE_BAND_OFFSET_DB
+            };
+            self.set("fx.compressor.threshold", k.number("Cmp_Thr") + offset);
+            self.set("fx.compressor.mix", k.number("Comp_Wet"));
             let ratio = match k.shown("Cmp_Rat") {
                 "Limit" => 20.0,
                 _ => k.number("Cmp_Rat"),
@@ -391,8 +399,13 @@ impl Builder<'_> {
             self.set("fx.compressor.attack", k.number("Cmp_Att") / 1000.0);
             self.set("fx.compressor.release", k.number("Cmp_Rel") / 1000.0);
             self.set("fx.compressor.makeup", k.number("CmpGain"));
-            if k.shown("CmpMBnd") == "MultBand" {
-                self.lose("multiband compression; one band is used");
+            if multiband {
+                self.set("fx.compressor.multiband", 1.0);
+                // Serum's band amounts run from 0 to 200 %, about 5 dB either side of 100.
+                for (id, knob) in [("low", "L"), ("mid", "M"), ("high", "H")] {
+                    let amount = k.number(&format!("CompMB {knob}"));
+                    self.set(&format!("fx.compressor.{id}"), (amount - 100.0) * 0.05);
+                }
             }
         }
         if k.on("Rev Enable") {
@@ -443,19 +456,24 @@ impl Builder<'_> {
         self.set("fx.delay.on", 1.0);
         self.set("fx.delay.mix", k.number("Dly_Wet"));
         self.set("fx.delay.feedback", k.number("Dly_Feed"));
-        let time = k.shown("Dly_TimL");
-        if k.on("Dly_BPM_Sync") {
-            self.set("fx.delay.sync", 1.0);
-            match division(time) {
-                Some(d) => self.choose("fx.delay.division", d),
-                None => self.lose(format!("delay time {time}")),
+        let synced = k.on("Dly_BPM_Sync");
+        self.set("fx.delay.sync", f32::from(u8::from(synced)));
+        let left = k.shown("Dly_TimL");
+        let right = k.shown("Dly_TimR");
+        let split = k.shown("Dly_Link") != "Link" && left != right;
+        self.set("fx.delay.split", f32::from(u8::from(split)));
+        let sides = [("fx.delay.time", "fx.delay.division", left)]
+            .into_iter()
+            .chain(split.then_some(("fx.delay.time_r", "fx.delay.division_r", right)));
+        for (time_id, division_id, shown) in sides {
+            if synced {
+                match division(shown) {
+                    Some(d) => self.choose(division_id, d),
+                    None => self.lose(format!("delay time {shown}")),
+                }
+            } else {
+                self.set(time_id, leading(shown) / 1000.0);
             }
-        } else {
-            self.set("fx.delay.sync", 0.0);
-            self.set("fx.delay.time", leading(time) / 1000.0);
-        }
-        if time != k.shown("Dly_TimR") {
-            self.lose("a different delay time on the right");
         }
         let ping = k.shown("Dly_Mode") == "Ping-Pong";
         self.set("fx.delay.pingpong", f32::from(u8::from(ping)));
@@ -586,6 +604,13 @@ struct Filter {
     drive: &'static str,
     character: &'static str,
 }
+
+/// How much quieter the same sound is when it reaches Tern's effects than Serum's, measured.
+const TERN_LEVEL_DB: f32 = -18.0;
+
+/// Serum's single band compressor starts 9.5 dB (on average, 12.5 at the peaks) above the
+/// threshold it shows.
+const SINGLE_BAND_OFFSET_DB: f32 = 12.5 + TERN_LEVEL_DB;
 
 /// Tern is much quieter than Serum at the same settings, to leave room for chords. This puts
 /// Serum's usual master level (70 %, -9.3 dB) at Tern's usual 0 dB.

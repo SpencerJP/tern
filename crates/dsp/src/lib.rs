@@ -1,5 +1,6 @@
 //! Pure DSP maths. No I/O, no allocation in processing code.
 
+mod crossover;
 mod delay;
 mod denormals;
 mod eq;
@@ -8,6 +9,7 @@ mod filter;
 mod halfband;
 mod random;
 mod wavetable;
+pub use crossover::{Crossover, CrossoverCoefficients};
 pub use delay::DelayLine;
 pub use denormals::FlushToZero;
 pub use eq::{EqBand, EqCoefficients, EqKind};

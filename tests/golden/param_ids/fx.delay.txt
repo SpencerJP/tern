@@ -6,3 +6,6 @@ fx.delay.division = 1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/16 T|1/4 D|1/8 D|1/16 D|
 fx.delay.feedback
 fx.delay.tone
 fx.delay.pingpong = Off|On
+fx.delay.split = Off|On
+fx.delay.time_r
+fx.delay.division_r = 1/2|1/4|1/8|1/16|1/32|1/4 T|1/8 T|1/16 T|1/4 D|1/8 D|1/16 D|1 bar
