@@ -19,9 +19,11 @@ Each of the three has a **Type**:
 | Imported | Your own wavetable, at **Position** |
 
 They all have up to 16-voice unison (detune, blend, stereo width) and one **Warp**: Sync, Bend +,
-Bend -, PWM, Asym, Mirror, FM, AM or RM. FM, AM and RM are driven by the next oscillator (1 by 2,
-2 by 3), which must be on; oscillator 3 has none. Sync and FM can alias at high settings, because
-there is no oversampling yet.
+Bend -, PWM, Asym, Mirror, FM, AM or RM. FM, AM and RM are driven by the source picked under **From**: the
+next oscillator (1 by 2, 2 by 3), the previous one (2 by 1), the noise or the sub. That source has
+to be on, though its level may be zero. Where two oscillators drive each other, one of them hears
+the other a moment late. Sync and FM can alias at high settings, because there is no oversampling
+yet.
 
 To import a `.wav` into a running synth:
 
