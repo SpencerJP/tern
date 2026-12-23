@@ -120,6 +120,8 @@ const WHEN: Record<string, Condition | Condition[]> = {
   rate: ["sync", (v) => v < 0.5],
   time: ["sync", (v) => v < 0.5],
   division: ["sync", (v) => v >= 0.5],
+  // The compressor's attack is fixed while it is multiband.
+  attack: ["multiband", (v) => v < 0.5],
   // A pass takes no gain.
   "low.gain": ["low.type", (v) => Math.round(v) !== 1],
   "high.gain": ["high.type", (v) => Math.round(v) !== 1],

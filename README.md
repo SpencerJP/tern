@@ -148,7 +148,8 @@ song's tempo when **Sync** is on. Distortion runs at 2x the sample rate by defau
 
 The compressor has a **Multiband** switch. It splits the sound at 90 Hz and 2.5 kHz and works on
 each part by itself, turning quiet sounds up as well as loud ones down, with a level for each band.
-The lower the threshold, the less it lifts and the more it cuts.
+The lower the threshold, the less it lifts and the more it cuts. In this mode the attack is fixed
+and very fast, as in Serum, so the Attack knob is hidden.
 
 Each LFO has a **Smooth** control, which rounds off its corners and fades it in on each new note.
 

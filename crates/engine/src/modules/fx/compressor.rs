@@ -3,7 +3,7 @@
 //! Multiband splits the sound in three and works on each part by itself, turning quiet sounds up
 //! as well as loud ones down. Its curve was fitted to measurements of Serum's multiband mode, to
 //! within about 1 dB. Its threshold works as Serum's does: the lower it is, the less gets lifted and
-//! the more gets cut.
+//! the more gets cut. As in Serum, its attack is fixed and the Attack knob does nothing to it.
 
 use tern_dsp::{Crossover, CrossoverCoefficients, db_to_gain};
 
@@ -25,8 +25,12 @@ const BANDS: usize = 8;
 /// Where the bands meet, in Hz.
 const SPLITS: [f32; 2] = [90.0, 2_500.0];
 
-/// How long the multiband level is averaged over, before attack and release.
+/// How long the multiband level is averaged over, before the release.
 const AVERAGE: f32 = 0.01;
+
+/// The average lags behind a note starting, so the level is never taken to be less than this much
+/// of the sample's own square. A steady tone's peaks stay well under it.
+const PEAK_FLOOR: f32 = 0.125;
 
 /// The most the lift for quiet sounds ever adds.
 const MOST_LIFT: f32 = 27.8;
@@ -194,13 +198,14 @@ impl Effect for Compressor {
                 let [l, r] = [split[0][band], split[1][band]];
                 let square = (l * l).max(r * r);
                 self.average[band] += average * (square - self.average[band]);
-                let target = self.average[band];
-                let rate = if target > self.followed[band] {
-                    attack
+                let target = self.average[band].max(PEAK_FLOOR * square);
+                // Rises at once: the lift is at its most during silence, and a slow attack
+                // would leave it on as a note starts.
+                if target > self.followed[band] {
+                    self.followed[band] = target;
                 } else {
-                    release
-                };
-                self.followed[band] += rate * (target - self.followed[band]);
+                    self.followed[band] += release * (target - self.followed[band]);
+                }
                 // The floor keeps silence from being the logarithm of nothing.
                 let level = 10.0 * (self.followed[band] + 1e-12).log10();
                 let trim = from + (to - from) * t;
@@ -258,6 +263,25 @@ mod tests {
         assert!(gain(0.005) > 10.0, "{}", gain(0.005));
         assert!(gain(0.7) < 0.0, "{}", gain(0.7));
         assert_eq!(out(600.0, 0.0, &[], None), 0.0);
+    }
+
+    #[test]
+    fn a_note_starting_out_of_silence_is_not_blown_up() {
+        // The lift for quiet sounds is at its most while there is silence, so it has to come off
+        // quickly whatever the Attack knob says, as it does in Serum.
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            let mut input = sine(440.0, 0.3, rate as usize);
+            input[..rate as usize / 2].fill(0.0);
+            let settings = [("multiband", 1.0), ("threshold", -30.0), ("ratio", 20.0), ("attack", 0.2)];
+            let mut effect = build(&DESC, rate);
+            let [l, _] = feed(effect.as_mut(), &values(&DESC, &settings), rate, &input);
+            let peak = |from: f32, to: f32| {
+                let range = (from * rate) as usize..(to * rate) as usize;
+                l[range].iter().fold(0.0f32, |p, s| p.max(s.abs()))
+            };
+            let over = 20.0 * (peak(0.5, 0.6) / peak(0.9, 1.0)).log10();
+            assert!(over < 6.0, "{over} dB over at {rate}");
+        }
     }
 
     #[test]
