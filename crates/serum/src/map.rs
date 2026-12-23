@@ -456,19 +456,24 @@ impl Builder<'_> {
         self.set("fx.delay.on", 1.0);
         self.set("fx.delay.mix", k.number("Dly_Wet"));
         self.set("fx.delay.feedback", k.number("Dly_Feed"));
-        let time = k.shown("Dly_TimL");
-        if k.on("Dly_BPM_Sync") {
-            self.set("fx.delay.sync", 1.0);
-            match division(time) {
-                Some(d) => self.choose("fx.delay.division", d),
-                None => self.lose(format!("delay time {time}")),
+        let synced = k.on("Dly_BPM_Sync");
+        self.set("fx.delay.sync", f32::from(u8::from(synced)));
+        let left = k.shown("Dly_TimL");
+        let right = k.shown("Dly_TimR");
+        let split = k.shown("Dly_Link") != "Link" && left != right;
+        self.set("fx.delay.split", f32::from(u8::from(split)));
+        let sides = [("fx.delay.time", "fx.delay.division", left)]
+            .into_iter()
+            .chain(split.then_some(("fx.delay.time_r", "fx.delay.division_r", right)));
+        for (time_id, division_id, shown) in sides {
+            if synced {
+                match division(shown) {
+                    Some(d) => self.choose(division_id, d),
+                    None => self.lose(format!("delay time {shown}")),
+                }
+            } else {
+                self.set(time_id, leading(shown) / 1000.0);
             }
-        } else {
-            self.set("fx.delay.sync", 0.0);
-            self.set("fx.delay.time", leading(time) / 1000.0);
-        }
-        if time != k.shown("Dly_TimR") {
-            self.lose("a different delay time on the right");
         }
         let ping = k.shown("Dly_Mode") == "Ping-Pong";
         self.set("fx.delay.pingpong", f32::from(u8::from(ping)));

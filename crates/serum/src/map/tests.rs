@@ -249,3 +249,17 @@ fn the_compressor_allows_for_terns_quieter_signal_and_carries_multiband_over() {
     let patch = run(&empty(), &single).patch;
     assert!(close(value(&patch, "fx.compressor.threshold"), -24.3));
 }
+
+#[test]
+fn a_different_right_delay_time_is_carried_over() {
+    let knobs = knobs(&[
+        ("Dly Enable", 1.0, "on"),
+        ("Dly_BPM_Sync", 1.0, "on"),
+        ("Dly_Link", 0.0, "Unlink"),
+        ("Dly_TimL", 0.4, "1/4"),
+        ("Dly_TimR", 0.3, "1/8"),
+    ]);
+    let imported = run(&empty(), &knobs);
+    assert_eq!(value(&imported.patch, "fx.delay.split"), 1.0);
+    assert!(!imported.left_out.join(" ").contains("right"));
+}
