@@ -585,3 +585,25 @@ fn modulated_values_can_be_watched() {
     render_with(&mut synth, 48_000, 64, &[note_off(0, 60)]);
     assert!(watch(&synth).is_empty());
 }
+
+#[test]
+fn the_pitch_wheel_bends_by_the_range_each_way() {
+    let bent = |value: f32, settings: &[(&str, f32)]| {
+        let settings: Vec<_> = [SINE].iter().chain(settings).copied().collect();
+        let mut synth = engine(48_000.0, &settings);
+        let wheel = TimedEvent {
+            offset: 0,
+            event: Event::PitchBend { value },
+        };
+        let (out, _) = render_with(&mut synth, 48_000, 512, &[wheel, note_on(0, 69)]);
+        pitch(&out[4800..], 48_000.0)
+    };
+    let near = |hz: f32, note: f32| (hz - 440.0 * 2f32.powf((note - 69.0) / 12.0)).abs() < 3.0;
+    assert!(near(bent(0.0, &[]), 69.0));
+    // Two semitones each way unless the range says otherwise.
+    assert!(near(bent(1.0, &[]), 71.0));
+    assert!(near(bent(-1.0, &[]), 67.0));
+    assert!(near(bent(0.5, &[]), 70.0));
+    assert!(near(bent(1.0, &[("master.bend_up", 12.0)]), 81.0));
+    assert!(near(bent(-1.0, &[("master.bend_down", -24.0)]), 45.0));
+}

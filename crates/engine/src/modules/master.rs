@@ -8,11 +8,16 @@ pub const GAIN: usize = 0;
 pub const MODE: usize = 1;
 pub const GLIDE: usize = 2;
 pub const ROUTING: usize = 3;
+pub const BEND_UP: usize = 4;
+pub const BEND_DOWN: usize = 5;
 
 /// Only add at the end.
 pub const MODES: &[&str] = &["Poly", "Mono", "Legato"];
 /// Series sends the first filter's output through the second.
 pub const ROUTINGS: &[&str] = &["Parallel", "Series"];
+
+/// Where the two ends of the pitch wheel take a note, in semitones.
+const RANGE: Range = Range::Steps { min: -48, max: 48 };
 
 pub static DESC: ModuleDesc = ModuleDesc {
     kind: ModuleKind::Global,
@@ -48,6 +53,8 @@ pub static DESC: ModuleDesc = ModuleDesc {
             modulatable: true,
         },
         stepped("routing", "Filter Routing", Range::Choice(ROUTINGS), 0.0),
+        stepped("bend_up", "Bend Up", RANGE, 2.0),
+        stepped("bend_down", "Bend Down", RANGE, -2.0),
     ],
     first_slot_defaults: &[],
     factory: Factory::None,

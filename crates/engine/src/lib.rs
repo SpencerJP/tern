@@ -50,6 +50,10 @@ pub enum Event {
     Aftertouch {
         value: f32,
     },
+    /// The pitch wheel, -1 to 1, with 0 in the middle.
+    PitchBend {
+        value: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,6 +102,8 @@ pub struct Engine {
     /// Drawn LFO shapes, by modulation source.
     shapes: Vec<Option<Box<LfoShape>>>,
     modwheel: f32,
+    /// Where the pitch wheel is, -1 to 1.
+    bend: f32,
     aftertouch: f32,
     tempo: f32,
     /// Keys that are down, newest last, for mono and legato. Never grows past its capacity.
@@ -137,6 +143,7 @@ impl Engine {
             mods: Box::default(),
             shapes: (0..sources).map(|_| None).collect(),
             modwheel: 0.0,
+            bend: 0.0,
             aftertouch: 0.0,
             tempo: 120.0,
             held: Vec::with_capacity(128),
@@ -272,6 +279,13 @@ impl Engine {
             }
             Event::ModWheel { value } => self.modwheel = unit(value),
             Event::Aftertouch { value } => self.aftertouch = unit(value),
+            Event::PitchBend { value } => {
+                self.bend = if value.is_finite() {
+                    value.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+            }
         }
     }
 
@@ -400,6 +414,7 @@ impl Engine {
             tempo: self.tempo,
             clock: self.clock,
             modwheel: self.modwheel,
+            bend: self.bend,
             aftertouch: self.aftertouch,
         };
         // Settings of the whole synth follow the newest voice's modulation.

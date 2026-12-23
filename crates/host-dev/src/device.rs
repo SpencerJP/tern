@@ -70,6 +70,15 @@ fn event(message: &[u8]) -> Option<Event> {
         [status, 1, value] if status & 0xF0 == 0xB0 => Some(Event::ModWheel {
             value: f32::from(value & 0x7F) / 127.0,
         }),
+        [status, low, high] if status & 0xF0 == 0xE0 => {
+            let position = i32::from(low & 0x7F) | i32::from(high & 0x7F) << 7;
+            // The two sides of the middle differ by one step, so each is scaled to reach 1.
+            let from_middle = position - 0x2000;
+            let most = if from_middle < 0 { 8192.0 } else { 8191.0 };
+            Some(Event::PitchBend {
+                value: from_middle as f32 / most,
+            })
+        }
         [status, pressure] if status & 0xF0 == 0xD0 => Some(Event::Aftertouch {
             value: f32::from(pressure & 0x7F) / 127.0,
         }),
@@ -126,6 +135,17 @@ mod tests {
             Some(Event::ModWheel { value }) if value == 1.0
         ));
         assert!(matches!(event(&[0xD0, 0]), Some(Event::Aftertouch { value }) if value == 0.0));
+        // The wheel sends 14 bits, low ones first, with 0x2000 in the middle.
+        for (message, bend) in [
+            ([0xE0, 0, 64], 0.0),
+            ([0xE0, 0, 0], -1.0),
+            ([0xE0, 127, 127], 1.0),
+        ] {
+            assert!(matches!(
+                event(&message),
+                Some(Event::PitchBend { value }) if (value - bend).abs() < 0.001
+            ));
+        }
         for ignored in [&[0xB0, 7, 64][..], &[0xF8], &[]] {
             assert!(event(ignored).is_none());
         }

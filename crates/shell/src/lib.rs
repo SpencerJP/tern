@@ -139,6 +139,10 @@ impl Plugin for Tern {
                 }
                 // Control change 1 is the mod wheel.
                 NoteEvent::MidiCC { cc: 1, value, .. } => Event::ModWheel { value },
+                // The host's 0 to 1 has the wheel's middle at a half.
+                NoteEvent::MidiPitchBend { value, .. } => Event::PitchBend {
+                    value: value * 2.0 - 1.0,
+                },
                 NoteEvent::MidiChannelPressure { pressure, .. } => {
                     Event::Aftertouch { value: pressure }
                 }

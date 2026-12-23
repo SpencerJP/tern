@@ -282,3 +282,12 @@ fn the_filter_inside_the_distortion_is_carried_over() {
     assert!(close(value(&patch, "fx.distortion.morph"), 25.0));
     assert!(!imported.left_out.join(" ").contains("filter inside"));
 }
+
+#[test]
+fn the_pitch_bend_range_is_carried_over() {
+    let knobs = knobs(&[("Bend U", 0.625, "12"), ("Bend D", 0.25, "-24")]);
+    let imported = run(&empty(), &knobs);
+    assert_eq!(value(&imported.patch, "master.bend_up"), 12.0);
+    assert_eq!(value(&imported.patch, "master.bend_down"), -24.0);
+    assert!(!imported.left_out.join(" ").contains("bend range"));
+}

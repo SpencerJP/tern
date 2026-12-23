@@ -319,9 +319,9 @@ impl Builder<'_> {
             let value = k.0.get(MACROS + n).map_or(0.0, |knob| knob.value);
             self.set(&format!("macro{}.value", n + 1), 100.0 * value);
         }
-        for (knob, usual) in [("Bend U", 2.0), ("Bend D", -2.0)] {
-            if k.knob(knob).is_some() && k.number(knob) != usual {
-                self.lose(format!("pitch bend range ({knob} {})", k.shown(knob)));
+        for (id, knob) in [("master.bend_up", "Bend U"), ("master.bend_down", "Bend D")] {
+            if k.knob(knob).is_some() {
+                self.set(id, k.number(knob));
             }
         }
         self.roughly("mono, legato and voice count are not read; check the voice mode");

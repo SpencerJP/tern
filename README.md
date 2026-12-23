@@ -154,6 +154,9 @@ The delay has a **Split** switch, which gives the right side its own time or div
 The distortion has a filter of its own, placed before or after the shaping, that slides from
 low-pass through band-pass to high-pass.
 
+The pitch wheel bends notes by **Bend Up** and **Bend Down** in the master controls: two semitones
+each way to start with, up to 48.
+
 ```powershell
 cargo run -q -- set fx.reverb.on=1 fx.reverb.decay=4
 ```

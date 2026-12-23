@@ -48,6 +48,8 @@ pub struct Chunk<'a> {
     pub tempo: f32,
     pub clock: u64,
     pub modwheel: f32,
+    /// The pitch wheel, -1 to 1.
+    pub bend: f32,
     pub aftertouch: f32,
 }
 
@@ -389,9 +391,15 @@ impl Voice {
             if on_from == 0.0 && on_to == 0.0 {
                 continue;
             }
+            // The wheel's two ends each have their own distance, in semitones.
+            let range = if chunk.bend >= 0.0 {
+                self.end[master::BEND_UP]
+            } else {
+                -self.end[master::BEND_DOWN]
+            };
             let cx = BlockCtx {
                 sample_rate: chunk.sample_rate,
-                note: self.pitch,
+                note: self.pitch + chunk.bend * range,
                 modulator: &modulator[..len],
                 // Numbered slots come first in the list, so this is the slot's number.
                 imported: chunk.imported.get(index).and_then(Option::as_deref),
