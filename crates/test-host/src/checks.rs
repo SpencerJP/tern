@@ -342,7 +342,9 @@ const PRESS_SPACE: &str = "for (const type of ['keydown', 'keyup']) document.act
 fn check_keyboard(open: &Window) -> Result {
     open.wait_for_page(
         "the text field to take focus",
-        "document.querySelector('input').focus(); \
+        "if (!document.querySelector('.save input')) \
+             document.querySelector('[aria-label=\"Save preset\"]').click(); \
+         document.querySelector('.save input')?.focus(); \
          document.activeElement.tagName === 'INPUT'",
     )?;
     window::take_space();

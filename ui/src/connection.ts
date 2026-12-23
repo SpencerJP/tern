@@ -73,8 +73,6 @@ let snapshot: Snapshot = {
 const listeners = new Set<() => void>();
 /** Parameters being dragged here. Their echoes are ignored, or the knob would jump back. */
 const dragging = new Set<string>();
-/** True while the name is being typed here, for the same reason. */
-let naming = false;
 /** The LFO being drawn here, for the same reason. */
 let drawing = "";
 let forgetError: ReturnType<typeof setTimeout> | undefined;
@@ -172,7 +170,7 @@ function connect() {
       update({ frames: new Map(snapshot.frames).set(message.osc, message) });
     } else if (message.type === "response") {
       update({ responses: new Map(snapshot.responses).set(message.filter, message.db) });
-    } else if (message.type === "patch" && !naming) {
+    } else if (message.type === "patch") {
       update({ patch: message.name });
     } else if (message.type === "changed" && !dragging.has(message.id)) {
       setLocal(message.id, message.value);
@@ -213,21 +211,12 @@ export function endEdit(id: string) {
   send({ type: "gesture.end", id });
 }
 
-export function setNaming(active: boolean) {
-  naming = active;
-}
-
 export function noteOn(note: number, velocity: number) {
   send({ type: "note.on", note, velocity });
 }
 
 export function noteOff(note: number) {
   send({ type: "note.off", note });
-}
-
-export function rename(name: string) {
-  update({ patch: name });
-  send({ type: "patch.rename", name });
 }
 
 export function setRoutes(routes: Route[]) {

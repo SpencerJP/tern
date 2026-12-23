@@ -92,8 +92,8 @@ alone, so save it yourself. There is no pitch bend yet.
   title. The switch turns it on.
 - **Filters:** each filter draws what it lets through, low notes on the left. It follows the knobs,
   not modulation.
-- **Presets:** 32 come built in, with tags such as Bass or Pad. The list can show one tag at a
-  time. Yours are saved in `~/.tern/presets`.
+- **Presets:** 32 come built in, with tags such as Bass or Pad. The browser can be searched
+  and can show one tag, or your own, at a time. Yours are saved in `~/.tern/presets`.
 - **Wavetables:** Edit, on the wave picture, draws one cycle at a time, sets its harmonics and
   morphs between frames. From the command line it is `tern wavetable osc1 ...`.
 - **Matching a sound:** `tern compare mine.wav theirs.wav` scores two files out of 100 and says
@@ -103,8 +103,8 @@ alone, so save it yourself. There is no pitch bend yet.
 - **Envelopes:** drag the large dots for times and sustain, the small ones to bend a stage.
 - **LFOs:** drag points and curves. Double-click adds or removes a point. Drawing on a built-in
   shape makes your own copy and sets Shape to Custom.
-- **Presets:** the arrows beside the patch name step through them; the list button beside it lists,
-  saves and loads. `Init` resets everything. They are patch files in `%USERPROFILE%\.tern\presets`.
+- **Presets:** the arrows beside the patch name step through them, the name opens the browser and the
+  disk button saves. `Init` resets everything. They are patch files in `%USERPROFILE%\.tern\presets`.
 - **Undo** and **Redo** (the curved arrows) reverse edits made in the window or from the command
   line, not Live's automation. In a browser Ctrl+Z and Ctrl+Y work too; inside Live those keys stay
   Live's.

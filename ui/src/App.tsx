@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { changedParts } from "./changed";
 import { EnvEditor } from "./EnvEditor";
 import { FilterView } from "./FilterView";
@@ -13,7 +13,7 @@ import { WaveView } from "./WaveView";
 import { Matrix } from "./Matrix";
 import { Piano } from "./Piano";
 import { Rack } from "./Rack";
-import { type Param, plugin, redo, rename, setNaming, store, tellWindow, undo } from "./connection";
+import { type Param, plugin, redo, store, tellWindow, undo } from "./connection";
 
 /** Each tab shows the module slots whose names start with one of these. */
 const TABS: { name: string; icon: IconName; slots: string[] }[] = [
@@ -29,8 +29,6 @@ export function App() {
   const snapshot = useSyncExternalStore(store.subscribe, store.get);
   const { connected, params, patch, error, routes, sources, fxOrder, lfos, history, presets } =
     snapshot;
-  const [browsing, setBrowsing] = useState(false);
-  const closePresets = useCallback(() => setBrowsing(false), []);
   /** The oscillator page's panel, the envelope and the LFO on show. */
   const [chosen, setChosen] = useState({ osc: "osc1", env: "env1", lfo: "lfo1" });
   // In the plugin window these keys belong to Live.
@@ -116,24 +114,7 @@ export function App() {
             <Icon name="tern" />
             <span>{plugin.product}</span>
           </h1>
-          <Presets
-            presets={presets}
-            patch={patch}
-            open={browsing}
-            show={() => setBrowsing(true)}
-            close={closePresets}
-          >
-            <input
-              aria-label="Patch name"
-              value={patch}
-              maxLength={64}
-              disabled={!connected}
-              onFocus={() => setNaming(true)}
-              onBlur={() => setNaming(false)}
-              onChange={(e) => rename(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            />
-          </Presets>
+          <Presets presets={presets} patch={patch} connected={connected} />
           <div className="history">
             <button
               type="button"

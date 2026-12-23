@@ -312,7 +312,7 @@ h1 .icon {
   /* The same wherever you are. */
   --accent: var(--osc);
   position: relative;
-  flex: 0 1 230px;
+  flex: 0 1 280px;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -320,17 +320,26 @@ h1 .icon {
   background: var(--card);
 }
 
-.presets > input {
+.presets > .current {
   flex: 1;
-  width: 0;
   min-width: 0;
-  height: var(--target);
   padding: 0 var(--space-1);
-  border-radius: var(--radius-small);
-  background: none;
   font: var(--type-group);
-  text-align: center;
+}
+
+.current span {
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.current .icon {
+  width: 12px;
+  height: 12px;
+  color: var(--accent);
+}
+
+.current[aria-expanded="true"] {
+  background: var(--raised);
 }
 
 .history {
@@ -1197,82 +1206,246 @@ section.open,
 
 /* ---- Presets */
 
-.browser {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  left: 0;
-  z-index: 4;
-  width: 440px;
+/* Browsing and saving each have their own panel, under the header. */
+.panel {
+  position: fixed;
+  top: calc(var(--target) + 2 * var(--space-2));
+  left: var(--space-3);
+  z-index: 5;
   padding: var(--space-3);
-  display: grid;
   gap: var(--space-3);
   border-radius: var(--radius-large);
-  background: var(--raised);
-  box-shadow: var(--shadow);
+  background: var(--card);
+  box-shadow:
+    var(--shadow),
+    0 0 0 100vmax #0008;
 }
 
-.saving {
+.panel:focus {
+  outline: none;
+}
+
+.panel-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
 }
 
-.saving button {
-  max-width: 100%;
-  overflow: hidden;
+.panel input {
+  width: 100%;
+  min-width: 0;
+  height: var(--target);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius);
+  background: var(--well);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
-.browser .shut {
-  margin-left: auto;
-}
-
-.browser ul {
+.browser {
+  width: min(920px, 100vw - 2 * var(--space-3));
+  height: min(600px, 100dvh - var(--target) - 4 * var(--space-2));
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
-  gap: 2px var(--space-2);
-  max-height: min(320px, 60dvh);
+  grid-template: auto minmax(0, 1fr) / 140px minmax(0, 1fr);
+}
+
+.browser .panel-head {
+  grid-column: 1 / -1;
+}
+
+.categories {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   overflow-y: auto;
 }
 
-.browser li {
+.categories button {
+  flex: none;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius);
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.categories button[aria-pressed="true"],
+.chips button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.categories small {
+  font: var(--type-hint);
+  opacity: 0.75;
+}
+
+.results {
+  padding-right: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.results,
+.categories,
+.save {
+  scrollbar-width: thin;
+  scrollbar-color: var(--lifted) transparent;
+}
+
+/* In columns, so that names read down in order. */
+.results ul {
+  columns: 160px;
+  column-gap: var(--space-2);
+}
+
+.results li {
   display: flex;
-  min-width: 0;
+  margin-bottom: var(--space-1);
+  break-inside: avoid;
   border-radius: var(--radius-small);
+  background: var(--raised);
 }
 
-.browser li:has([aria-pressed="true"]) {
-  background: color-mix(in srgb, var(--accent) 22%, var(--raised));
-}
-
-.browser li > button:first-child {
+/* A name is never cut off: it takes another line, and so do its categories. */
+.results .load {
   flex: 1;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-content: center;
+  column-gap: var(--space-2);
   min-width: 0;
-  display: block;
-  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
   text-align: left;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
 
-.browser li > [aria-pressed="true"] {
+.results .load span {
+  overflow-wrap: anywhere;
+}
+
+.results .load small {
+  margin-left: auto;
+  color: var(--quiet);
+  font: var(--type-hint);
+}
+
+.results li.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+
+.results li.on small,
+.results li.on .delete:not(.sure) {
+  color: var(--on-accent);
+}
+
+.results li.on :focus-visible {
+  outline-color: var(--text);
+}
+
+.results .delete {
+  flex: none;
+  min-width: var(--target);
+}
+
+.results .sure {
+  background: var(--danger);
+  color: var(--on-accent);
+  font: var(--type-group);
+}
+
+.nothing {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) 0;
+  color: var(--quiet);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.save {
+  width: min(400px, 100vw - 2 * var(--space-3));
+  max-height: calc(100dvh - var(--target) - 4 * var(--space-2));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.save > * {
+  flex: none;
+}
+
+.save label {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--quiet);
+}
+
+.save label input {
+  color: var(--text);
+  font: var(--type-title);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.chips button {
+  padding: 0 var(--space-3);
+  border-radius: var(--round);
+  background: var(--raised);
+}
+
+.note {
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+
+.note.warn {
   color: var(--accent);
 }
 
-.browser .quiet.sure:not(:disabled) {
+.note.wrong {
   color: var(--danger);
 }
 
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.actions button {
+  padding-block: var(--space-1);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.actions .other {
+  background: var(--raised);
+}
+
 @media (hover: hover) {
-  .browser li:hover {
+  .categories button:not([aria-pressed="true"]):hover,
+  .chips button:not([aria-pressed="true"]):hover,
+  .actions .other:hover,
+  .results li:not(.on):hover {
     background: var(--lifted);
   }
 
   /* Its space is kept, so nothing moves when it appears. */
-  .browser .delete:not(.sure, :focus-visible) {
+  .results .delete:not(.sure, :focus-visible) {
     opacity: 0;
   }
 
-  .browser li:hover .delete {
+  .results li:hover .delete {
     opacity: 1;
   }
 }
@@ -1347,7 +1520,8 @@ footer button {
 
   /* Any smaller and a phone zooms in on the field. */
   .knob .entry,
-  .presets > input {
+  .panel input,
+  .panel label input {
     font-size: 16px;
   }
 
@@ -1367,15 +1541,42 @@ footer button {
   }
 
   .presets {
-    position: static;
     flex: 1;
   }
 
-  .browser {
-    left: var(--space-2);
-    right: var(--space-2);
-    top: 56px;
+  .current .icon {
+    display: none;
+  }
+
+  /* The panels take the whole screen. */
+  .panel {
+    inset: 0;
     width: auto;
+    height: auto;
+    max-height: none;
+    padding: var(--space-2) var(--space-2) env(safe-area-inset-bottom);
+    gap: var(--space-2);
+    border-radius: 0;
+  }
+
+  .browser {
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  /* One row, which scrolls sideways and fades where there is more. */
+  .categories {
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--space-5)), #0000);
+  }
+
+  .categories button {
+    background: var(--raised);
+  }
+
+  .categories button:last-child {
+    margin-right: var(--space-5);
   }
 
   /* The pages move to the bottom, under the thumbs. */
@@ -1545,35 +1746,6 @@ footer button {
   opacity: 0.55;
 }
 
-/* ---- Choosing presets by tag. */
-
-.browser .tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.browser .tags span {
-  min-width: 56px;
-  color: var(--quiet);
-}
-
-.browser .tags button {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--round);
-}
-
-.browser .tags button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 30%, var(--card));
-  color: var(--accent);
-}
-
-.browser li small {
-  margin-left: var(--space-2);
-  color: var(--quiet);
-}
-
 /* ---- The keyboard on screen, which stays at the bottom while the page scrolls. */
 
 .piano {
@@ -1670,6 +1842,26 @@ footer button {
   padding: 0 var(--space-3);
   background: var(--raised);
   box-shadow: var(--shadow);
+}
+
+/* A phone on its side has little height: saving spreads out, so that its button is in reach. */
+@media (min-width: 720px) and (max-height: 479px) {
+  .panel {
+    padding: var(--space-2) var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .save {
+    width: min(640px, 100vw - 2 * var(--space-3));
+  }
+
+  .save .actions {
+    flex-direction: row;
+  }
+
+  .actions button {
+    flex: 1;
+  }
 }
 
 /* A phone on its side has little height: the header scrolls away and the keys take less. */

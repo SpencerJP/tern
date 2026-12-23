@@ -18,7 +18,7 @@ const PATHS = {
   mid: "M3 17c6 0 5-11 9-11s3 11 9 11",
   high: "M3 16h5c4 0 4-8 8-8h5",
   time: "M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18ZM12 7v5l3 2",
-  list: "M4 6h16M4 12h16M4 18h10",
+  save: "M5 4h11l4 4v12H4V4ZM8 4v5h7V4M8 20v-6h8v6",
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   redo: "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
   back: "m15 5-7 7 7 7",
