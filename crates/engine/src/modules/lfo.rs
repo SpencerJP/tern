@@ -34,10 +34,10 @@ const SMOOTHING: [(f32, f32); 8] = [
 /// Only add at the end.
 pub const DIVISIONS: &[&str] = &[
     "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4 T", "1/8 T", "1/4 D",
-    "1/8 D",
+    "1/8 D", "8 bars",
 ];
 /// The length of each division in quarter notes.
-const BEATS: [f32; 12] = [
+const BEATS: [f32; 13] = [
     16.0,
     8.0,
     4.0,
@@ -50,6 +50,7 @@ const BEATS: [f32; 12] = [
     1.0 / 3.0,
     1.5,
     0.75,
+    32.0,
 ];
 pub const MODES: &[&str] = &["Retrigger", "Free", "One Shot"];
 pub const SHAPES: &[&str] = &["Triangle", "Sine", "Saw Up", "Saw Down", "Square", "Custom"];
@@ -184,5 +185,23 @@ impl ModSource for Lfo {
 
     fn is_finished(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_division_is_eight_bars() {
+        let mut values = [0.0; PARAMS.len()];
+        values[SYNC] = 1.0;
+        values[DIVISION] = DIVISIONS.iter().position(|d| *d == "8 bars").unwrap() as f32;
+        let params = ParamBlock {
+            start: &values,
+            end: &values,
+        };
+        // Thirty-two beats at 120 a minute take sixteen seconds.
+        assert_eq!(speed(&params, 120.0), 1.0 / 16.0);
     }
 }

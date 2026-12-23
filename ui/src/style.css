@@ -756,8 +756,16 @@ section.open,
   grid-template-columns: repeat(auto-fit, minmax(max(86px, 15%), 1fr));
 }
 
-[aria-label$="Division"] .pills:has(> :nth-child(12):last-child) {
+[aria-label$="Division"] .pills:has(> :nth-child(12):last-child),
+[aria-label$="Division"] .pills:has(> :nth-child(13):last-child) {
+  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(max(62px, 15%), 1fr));
+}
+
+/* The LFO's longest was added last, so it is listed last. It goes first, on its own row. */
+[aria-label$="Division"] .pills > :nth-child(13) {
+  order: -1;
+  grid-column: 1 / -1;
 }
 
 .pills:has(> :nth-child(10):last-child) {

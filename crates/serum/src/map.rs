@@ -496,7 +496,8 @@ impl Builder<'_> {
             .chain(split.then_some(("fx.delay.time_r", "fx.delay.division_r", right)));
         for (time_id, division_id, shown) in sides {
             if synced {
-                match division(shown) {
+                // The delay has no division longer than one bar.
+                match division(shown).filter(|d| !d.ends_with("bars")) {
                     Some(d) => self.choose(division_id, d),
                     None => self.lose(format!("delay time {shown}")),
                 }
@@ -728,6 +729,7 @@ fn filter_type(serum: &str) -> Option<(&'static str, bool)> {
 
 fn division(serum: &str) -> Option<&'static str> {
     Some(match serum {
+        "8 bar" => "8 bars",
         "4 bar" => "4 bars",
         "2 bar" => "2 bars",
         "bar" | "1 bar" => "1 bar",
