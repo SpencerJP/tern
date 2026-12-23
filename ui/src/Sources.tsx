@@ -4,7 +4,11 @@ import { Icon, type IconName } from "./Icon";
 import { title } from "./layout";
 import { colour, connectRoute } from "./routes";
 
-type Props = { sources: readonly string[]; onOpen: (source: string) => void };
+type Props = {
+  sources: readonly string[];
+  changed: ReadonlySet<string>;
+  onOpen: (source: string) => void;
+};
 type Held = { source: string; x: number; y: number; fromX: number; fromY: number };
 
 const ICONS: Record<string, IconName> = { env: "env", lfo: "lfo", macro: "macro" };
@@ -16,7 +20,7 @@ const tint = (source: string) => ({ "--accent": colour(source) }) as CSSProperti
  * Every modulation source. Drag one onto a knob to connect it. This follows the pointer itself,
  * as the browser's own dragging is unreliable inside a plugin window.
  */
-export function Sources({ sources, onOpen }: Props) {
+export function Sources({ sources, changed, onOpen }: Props) {
   const [held, setHeld] = useState<Held | null>(null);
 
   // Numbered sources share a name: "Env" and then 1 to 4. The rest, which are played, stand alone.
@@ -71,7 +75,8 @@ export function Sources({ sources, onOpen }: Props) {
               key={source}
               type="button"
               aria-label={source}
-              title={`${title(source)}. Drag onto a knob, or click to open.`}
+              className={changed.has(source) ? "changed" : undefined}
+              title={`${title(source)}${changed.has(source) ? ", changed or in use" : ""}. Drag onto a knob, or click to open.`}
               onPointerDown={drag(source)}
             >
               {kind ? source.slice(kind.length) : title(source)}

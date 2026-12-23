@@ -579,6 +579,11 @@ body.wiring [data-mod].over {
   background: var(--accent);
 }
 
+/* A line under each one the patch changes or uses. */
+.changed {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
 /* A module that is off loses its colour, but can still be read and set up. */
 .off {
   --accent: var(--quiet);
