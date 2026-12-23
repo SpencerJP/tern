@@ -235,6 +235,9 @@ serves it to this computer. `cargo xtask web --pack` only writes `target/web`, a
 host, which a phone needs. Built-in presets work; nothing is saved yet. Editing a wavetable with
 many frames drops out, because the table is rebuilt on the audio thread.
 
+Pushing to `main` publishes it to GitHub Pages (`.github/workflows/pages.yml`):
+<https://spencerjp.github.io/tern/>
+
 **On a phone or tablet:** `cargo xtask dev --lan` also serves your local network and prints a QR code
 to scan, with the link under it. The sound comes out of the computer; the phone has an on-screen keyboard and the
 controls. It is off unless you pass `--lan`. Anyone on the network with the link can play and change
@@ -389,3 +392,7 @@ parts such as delay lines live in `crates/dsp`.
 All under `%USERPROFILE%\.tern`: `presets` (your saved presets), `vst3` (installed plugins, unless you chose another folder),
 `config.json` (your install folder), `instances` (one small file per running
 synth, with the token needed to control it) and `webview2` (browser data for the plugin window).
+
+## Licence
+
+[MIT](LICENSE).

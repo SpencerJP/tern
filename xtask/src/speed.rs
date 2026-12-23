@@ -79,6 +79,7 @@ pub(crate) fn folder(from: &std::path::Path) -> Result<HashMap<String, File>> {
                 Some("css") => "text/css",
                 Some("wasm") => "application/wasm",
                 Some("json") => "application/json",
+                Some("txt") => "text/plain; charset=utf-8",
                 _ => "application/octet-stream",
             };
             let bytes = std::fs::read(&path).map_err(fail)?;
