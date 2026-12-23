@@ -344,3 +344,21 @@ fn lfo_smoothing_is_carried_over() {
     assert_eq!(value(&imported.patch, "lfo1.smooth"), 75.0);
     assert!(!imported.left_out.join(" ").contains("smoothing"));
 }
+
+#[test]
+fn warps_keep_the_source_that_drives_them() {
+    let knobs = knobs(&[
+        ("Osc B On", 1.0, "on"),
+        ("WarpOscA", 0.913, "FM (Noise)"),
+        ("A Warp", 0.5, "50"),
+        ("WarpOscB", 0.7826, "FM (from A)"),
+        ("B Warp", 0.25, "25"),
+    ]);
+    let imported = run(&empty(), &knobs);
+    let patch = imported.patch;
+    assert_eq!(patch.params["osc1.warp.from"].as_str(), Some("Noise"));
+    assert_eq!(patch.params["osc2.warp"].as_str(), Some("FM"));
+    assert_eq!(patch.params["osc2.warp.from"].as_str(), Some("Prev Osc"));
+    assert!(close(value(&patch, "osc2.warp.amount"), 25.0));
+    assert!(!imported.left_out.join(" ").contains("warp"));
+}

@@ -5,8 +5,8 @@ use tern_dsp::{LinearSmoother, Random, Wavetable};
 use crate::{
     modulation::{self, LfoShape, ModTable},
     module::{
-        BlockCtx, CHUNK, LEVEL, ModSource, ON, Oscillator, PAN, PHASE, ParamBlock, RANDOM,
-        SourceCtx, VoiceFilter,
+        BlockCtx, CHUNK, LEVEL, ModSource, Modulator, ON, Oscillator, PAN, PHASE, ParamBlock,
+        RANDOM, SourceCtx, VoiceFilter,
     },
     modules::{filter, master},
     params::{Layout, Slot},
@@ -56,6 +56,8 @@ pub struct Chunk<'a> {
 pub struct Voice {
     oscillators: Vec<Osc>,
     filters: Vec<Filtered>,
+    /// What each oscillator last put out, in mono, for the others to be modulated by.
+    heard: Vec<[f32; CHUNK]>,
     /// The first one that makes a signal is envelope 1, which sets the volume.
     sources: Vec<Source>,
     /// The latest value of each modulation source.
@@ -126,6 +128,7 @@ impl Voice {
         }
         let defaults = layout.defaults();
         Self {
+            heard: vec![[0.0; CHUNK]; oscillators.len()],
             oscillators,
             filters,
             sources,
@@ -206,6 +209,7 @@ impl Voice {
         } else {
             self.velocity.snap(velocity);
             self.fresh = true;
+            self.heard.fill([0.0; CHUNK]);
             for osc in &mut self.oscillators {
                 let phase = params[osc.slot.first + PHASE].target();
                 let spread = params[osc.slot.first + RANDOM].target();
@@ -371,20 +375,54 @@ impl Voice {
         }
     }
 
+    /// Which oscillator slot modulates this one.
+    fn source_of(&self, index: usize) -> Option<usize> {
+        let osc = self.oscillators.get(index)?;
+        let kind = osc.slot.module.id;
+        let same = |at: usize| {
+            let other = self.oscillators.get(at)?;
+            (other.slot.module.id == kind).then_some(at)
+        };
+        match osc
+            .unit
+            .modulator(block(osc.slot, &self.start, &self.end))?
+        {
+            Modulator::Next => same(index + 1),
+            Modulator::Previous => same(index.checked_sub(1)?),
+            Modulator::Module(id) => {
+                let mut slots = self.oscillators.iter();
+                slots.position(|o| o.slot.module.id == id && id != kind)
+            }
+        }
+    }
+
     /// Runs the oscillators, sub and noise into the buses their routes name.
     fn sound(&mut self, len: usize, chunk: &Chunk, into: &mut [Bus; 2], direct: &mut Bus) {
-        // Last to first, so each oscillator can be modulated by the one after it.
         let mut samples = [[0.0; CHUNK]; 2];
-        let mut previous = [0.0; CHUNK];
-        let mut previous_kind = "";
-        for (index, osc) in self.oscillators.iter_mut().enumerate().rev() {
-            let kind = osc.slot.module.id;
-            let mut modulator = [0.0; CHUNK];
-            if kind == previous_kind {
-                modulator = previous;
-            }
-            previous = [0.0; CHUNK];
-            previous_kind = kind;
+        // Each one after whatever modulates it, and otherwise last to first. Where they modulate
+        // each other, one of them hears the other's previous chunk.
+        let mut done = 0u32;
+        for _ in 0..self.oscillators.len() {
+            let waiting = |index: &usize| done & (1 << index) == 0;
+            let ready = |index: &usize| {
+                self.source_of(*index)
+                    .is_none_or(|source| !waiting(&source))
+            };
+            let all = (0..self.oscillators.len()).rev().filter(waiting);
+            let Some(index) = all.clone().find(ready).or_else(|| all.clone().next()) else {
+                break;
+            };
+            done |= 1 << index;
+            let source = self.source_of(index);
+            let modulator = source
+                .and_then(|source| self.heard.get(source).copied())
+                .unwrap_or([0.0; CHUNK]);
+            let (Some(osc), Some(heard)) =
+                (self.oscillators.get_mut(index), self.heard.get_mut(index))
+            else {
+                continue;
+            };
+            *heard = [0.0; CHUNK];
 
             let params = block(osc.slot, &self.start, &self.end);
             let (on_from, on_to) = params.ramp(ON);
@@ -408,7 +446,7 @@ impl Voice {
             osc.unit
                 .process(&mut from_left[..len], &mut from_right[..len], params, &cx);
             for i in 0..len {
-                previous[i] = 0.5 * (from_left[i] + from_right[i]);
+                heard[i] = 0.5 * (from_left[i] + from_right[i]);
             }
             let gains = |on: f32, level: f32, pan: f32| {
                 let gain = on * level / 100.0;

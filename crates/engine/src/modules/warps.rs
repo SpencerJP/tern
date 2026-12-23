@@ -1,7 +1,8 @@
 //! Warps bend an oscillator's waveform. Adding one: a type here that implements [`Warp`], and
 //! one line in the list at the bottom. The list's order is stored in Live sets, so only append.
 //!
-//! `amount` is 0..1 for each sample of the chunk. `modulator` is the next oscillator's output.
+//! `amount` is 0..1 for each sample of the chunk. `modulator` is the output of the sound source
+//! the oscillator chose.
 
 /// Calls happen once per chunk per voice, never per sample.
 pub trait Warp: Sync {

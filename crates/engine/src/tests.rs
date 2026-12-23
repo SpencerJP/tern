@@ -629,3 +629,76 @@ fn a_smoothed_lfo_starts_from_nothing_and_lags_behind_its_shape() {
     );
     assert!(loudness(&smooth[12_100..13_000]) < full * 0.8);
 }
+
+/// The left channel of one note with FM on some oscillator.
+fn frequency_modulated(settings: &[(&str, f32)]) -> Vec<f32> {
+    let mut synth = engine(48_000.0, settings);
+    render_with(&mut synth, 9600, 512, &[note_on(0, 57)]).0
+}
+
+fn difference(a: &[f32], b: &[f32]) -> f32 {
+    let apart: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+    loudness(&apart)
+}
+
+#[test]
+fn an_oscillator_can_be_modulated_by_the_one_before_it() {
+    let sines = [SINE, ("osc2.on", 1.0), ("osc2.basic.shape", 0.0)];
+    // The same pair both ways round, with only the modulated one heard.
+    let forwards = [
+        ("osc1.warp", 7.0),
+        ("osc1.warp.amount", 60.0),
+        ("osc2.level", 0.0),
+    ];
+    let backwards = [
+        ("osc2.warp", 7.0),
+        ("osc2.warp.amount", 60.0),
+        ("osc2.warp.from", 1.0),
+        ("osc1.level", 0.0),
+    ];
+    let next = frequency_modulated(&[&sines[..], &forwards].concat());
+    let previous = frequency_modulated(&[&sines[..], &backwards].concat());
+    let plain = frequency_modulated(&[&sines[..], &[("osc2.level", 0.0)]].concat());
+    assert!(difference(&next, &plain) > 0.05);
+    assert!(
+        difference(&next, &previous) < 1e-6,
+        "{}",
+        difference(&next, &previous)
+    );
+}
+
+#[test]
+fn an_oscillator_can_be_modulated_by_the_noise_or_the_sub() {
+    for (source, on, level) in [
+        (2.0, "noise.on", "noise.level"),
+        (3.0, "sub.on", "sub.level"),
+    ] {
+        let warped = [
+            SINE,
+            ("osc1.warp", 7.0),
+            ("osc1.warp.amount", 60.0),
+            ("osc1.warp.from", source),
+            (level, 0.0),
+        ];
+        let clean = frequency_modulated(&[SINE]);
+        // As with another oscillator, the source has to be on, though it need not be heard.
+        assert!(difference(&frequency_modulated(&warped), &clean) < 1e-6);
+        let with = [&warped[..], &[(on, 1.0)]].concat();
+        assert!(difference(&frequency_modulated(&with), &clean) > 0.05);
+    }
+}
+
+#[test]
+fn oscillators_modulating_each_other_stay_bounded() {
+    let both = [
+        ("osc2.on", 1.0),
+        ("osc1.warp", 7.0),
+        ("osc1.warp.amount", 100.0),
+        ("osc2.warp", 7.0),
+        ("osc2.warp.amount", 100.0),
+        ("osc2.warp.from", 1.0),
+    ];
+    let out = frequency_modulated(&both);
+    assert!(out.iter().all(|s| s.is_finite() && s.abs() < 4.0));
+    assert!(loudness(&out) > 0.01);
+}

@@ -55,6 +55,21 @@ pub trait Oscillator: Send {
     fn reset(&mut self, phase: f32, spread: f32, random: &mut Random);
     /// Overwrites both buffers, which are as long as each other and at most `CHUNK`.
     fn process(&mut self, left: &mut [f32], right: &mut [f32], params: ParamBlock, cx: &BlockCtx);
+    /// Whose output it wants as `BlockCtx::modulator`, if anyone's.
+    fn modulator(&self, _params: ParamBlock) -> Option<Modulator> {
+        None
+    }
+}
+
+/// A sound source that can modulate another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modulator {
+    /// The slot of the same module after this one.
+    Next,
+    /// The slot of the same module before this one.
+    Previous,
+    /// The first slot of the module with this ID.
+    Module(&'static str),
 }
 
 /// Where a sound source goes. Only add at the end.

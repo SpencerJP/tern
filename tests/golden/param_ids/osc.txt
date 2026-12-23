@@ -58,3 +58,6 @@ osc3.route = Filter 1|Filter 2|Both|Direct
 osc1.pitch
 osc2.pitch
 osc3.pitch
+osc1.warp.from = Next Osc|Prev Osc|Noise|Sub
+osc2.warp.from = Next Osc|Prev Osc|Noise|Sub
+osc3.warp.from = Next Osc|Prev Osc|Noise|Sub

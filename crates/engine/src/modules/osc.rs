@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     module::{
-        BlockCtx, CHUNK, Oscillator, ParamBlock, both_ways, percent, pitch_param, route_param,
-        shared_params, stepped,
+        BlockCtx, CHUNK, Modulator, Oscillator, ParamBlock, both_ways, percent, pitch_param,
+        route_param, shared_params, stepped,
     },
     params::{ParamDesc, Range, Unit},
     registry::{Factory, ModuleDesc, ModuleKind},
@@ -37,6 +37,10 @@ const WIDTH: usize = 15;
 const WARP: usize = 16;
 const AMOUNT: usize = 17;
 const PITCH: usize = 19;
+const FROM: usize = 20;
+
+/// Where a warp that needs a modulator gets it. Only add at the end.
+pub const SOURCES: &[&str] = &["Next Osc", "Prev Osc", "Noise", "Sub"];
 
 pub const SHAPES: &[&str] = &["Sine", "Saw", "Square", "Triangle"];
 /// `Imported` plays the wavetable loaded into the slot.
@@ -73,6 +77,7 @@ const PARAMS: &[ParamDesc] = &[
     percent("warp.amount", "Warp Amount", 0.0),
     route_param(),
     pitch_param(),
+    stepped("warp.from", "Warp From", Range::Choice(SOURCES), 0.0),
 ];
 
 pub static DESC: ModuleDesc = ModuleDesc {
@@ -168,6 +173,17 @@ impl Oscillator for Osc {
         for copy in &mut self.phases {
             *copy = (phase + spread * random.next_value()).rem_euclid(1.0);
         }
+    }
+
+    fn modulator(&self, params: ParamBlock) -> Option<Modulator> {
+        let warp = WARPS.get(params.get(WARP) as usize)?;
+        let from = match params.get(FROM) as usize {
+            1 => Modulator::Previous,
+            2 => Modulator::Module("noise"),
+            3 => Modulator::Module("sub"),
+            _ => Modulator::Next,
+        };
+        warp.needs_modulator().then_some(from)
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], params: ParamBlock, cx: &BlockCtx) {

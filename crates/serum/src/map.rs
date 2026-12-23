@@ -209,8 +209,18 @@ impl Builder<'_> {
             "Asym +" => ("Asym", amount),
             "Asym +/-" if amount >= 0.5 => ("Asym", either),
             "Mirror" => ("Mirror", amount),
-            // Tern's modulator is the next oscillator, which is B for A only.
-            _ if n == 1 && mode.ends_with(&format!("(from {other})")) => (&mode[..2], amount),
+            "FM (Noise)" | "FM (Sub)" => {
+                let from = if mode == "FM (Sub)" { "Sub" } else { "Noise" };
+                self.choose(&format!("osc{n}.warp.from"), from);
+                ("FM", amount)
+            }
+            _ if mode.ends_with(&format!("(from {other})")) => {
+                // Serum's A and B are Tern's first and second.
+                if n == 2 {
+                    self.choose("osc2.warp.from", "Prev Osc");
+                }
+                (&mode[..2], amount)
+            }
             _ => {
                 self.lose(format!("Osc {letter} warp {mode}"));
                 return;

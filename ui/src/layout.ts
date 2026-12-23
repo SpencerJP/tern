@@ -47,8 +47,8 @@ const PLANS: Record<string, Plan[]> = {
     {
       title: "Warp",
       icon: "warp",
-      ids: ["warp", "warp.amount"],
-      names: { warp: "", "warp.amount": "Amount" },
+      ids: ["warp", "warp.amount", "warp.from"],
+      names: { warp: "", "warp.amount": "Amount", "warp.from": "From" },
     },
   ],
   sub: [{ title: "Wave", icon: "wave", ids: ["shape"], names: { shape: "" } }, TUNING, PHASE, OUTPUT],
@@ -123,6 +123,8 @@ const WHEN: Record<string, Condition | Condition[]> = {
   // A pass takes no gain.
   "low.gain": ["low.type", (v) => Math.round(v) !== 1],
   "high.gain": ["high.type", (v) => Math.round(v) !== 1],
+  // Only FM, AM and RM take a modulator.
+  "warp.from": ["warp", (v) => v >= 6.5],
   cutoff: ["filter", (v) => v >= 0.5],
   morph: ["filter", (v) => v >= 0.5],
   resonance: ["filter", (v) => v >= 0.5],
