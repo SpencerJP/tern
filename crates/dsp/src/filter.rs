@@ -85,7 +85,7 @@ pub fn soft_clip(x: f32) -> f32 {
 }
 
 /// A state-variable stage's coefficients.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Svf {
     k: f32,
     a1: f32,
@@ -115,6 +115,38 @@ impl Svf {
         *first = 2.0 * v1 - *first;
         *second = 2.0 * v2 - *second;
         (v2, v1, x - self.k * v1 - v2)
+    }
+}
+
+/// A second-order filter that slides from low-pass through band-pass to high-pass. The band is
+/// not levelled, so resonance lifts it along with the peak of the other two.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MorphFilter {
+    state: [f32; 2],
+}
+
+/// A `MorphFilter`'s settings, worked out once for many samples.
+#[derive(Debug, Clone, Copy)]
+pub struct MorphCoefficients(Svf);
+
+impl MorphCoefficients {
+    /// `cutoff` is in cycles per sample.
+    pub fn new(cutoff: f32, q: f32) -> Self {
+        Self(Svf::new(gain(cutoff), 1.0 / q.max(0.5)))
+    }
+}
+
+impl MorphFilter {
+    /// `morph` is 0 for low-pass, 0.5 for band-pass and 1 for high-pass.
+    #[inline]
+    pub fn step(&mut self, c: &MorphCoefficients, morph: f32, input: f32) -> f32 {
+        let [first, second] = &mut self.state;
+        let (low, band, high) = c.0.step(first, second, input);
+        if morph < 0.5 {
+            low + (band - low) * 2.0 * morph
+        } else {
+            band + (high - band) * (2.0 * morph - 1.0)
+        }
     }
 }
 

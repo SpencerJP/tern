@@ -263,3 +263,22 @@ fn a_different_right_delay_time_is_carried_over() {
     assert_eq!(value(&imported.patch, "fx.delay.split"), 1.0);
     assert!(!imported.left_out.join(" ").contains("right"));
 }
+
+#[test]
+fn the_filter_inside_the_distortion_is_carried_over() {
+    let knobs = knobs(&[
+        ("Dist Enable", 1.0, "on"),
+        ("Dist_Mode", 0.1, "HardClip"),
+        ("Dist_PrePost", 1.0, "Post"),
+        ("Dist_Freq", 0.5, "  330"),
+        ("Dist_BW", 0.5, "1.9"),
+        ("Dist_L/B/H", 0.25, "25"),
+    ]);
+    let imported = run(&empty(), &knobs);
+    let patch = imported.patch;
+    assert_eq!(patch.params["fx.distortion.filter"].as_str(), Some("Post"));
+    assert!(close(value(&patch, "fx.distortion.cutoff"), 330.0));
+    assert!(close(value(&patch, "fx.distortion.resonance"), 50.0));
+    assert!(close(value(&patch, "fx.distortion.morph"), 25.0));
+    assert!(!imported.left_out.join(" ").contains("filter inside"));
+}

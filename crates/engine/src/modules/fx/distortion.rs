@@ -1,6 +1,6 @@
 //! Waveshaping, run at a higher sample rate so the new harmonics do not fold back.
 
-use tern_dsp::{HalfBand, db_to_gain, soft_clip};
+use tern_dsp::{HalfBand, MorphCoefficients, MorphFilter, db_to_gain, soft_clip};
 
 use crate::{
     module::{Effect, FxCtx, ParamBlock, fx_mix, fx_on, number, percent, stepped},
@@ -13,10 +13,16 @@ const DRIVE: usize = 3;
 const TONE: usize = 4;
 const OUTPUT: usize = 5;
 const OVERSAMPLE: usize = 6;
+const FILTER: usize = 7;
+const CUTOFF: usize = 8;
+const MORPH: usize = 9;
+const RESONANCE: usize = 10;
 
 /// Only add at the end.
 pub const TYPES: &[&str] = &["Soft", "Hard", "Fold", "Tube"];
 pub const OVERSAMPLING: &[&str] = &["Off", "2x", "4x"];
+/// Where the filter sits: before the shaping or after it.
+pub const PLACES: &[&str] = &["Off", "Pre", "Post"];
 
 const PARAMS: &[ParamDesc] = &[
     fx_on(),
@@ -45,6 +51,21 @@ const PARAMS: &[ParamDesc] = &[
         Unit::Db,
     ),
     stepped("oversample", "Oversample", Range::Choice(OVERSAMPLING), 1.0),
+    stepped("filter", "Filter", Range::Choice(PLACES), 0.0),
+    number(
+        "cutoff",
+        "Cutoff",
+        Range::Skewed {
+            min: 20.0,
+            max: 20_000.0,
+            factor: 0.25,
+        },
+        330.0,
+        Unit::Hz,
+    ),
+    // Low-pass at 0, band-pass in the middle, high-pass at 100.
+    percent("morph", "Morph", 0.0),
+    percent("resonance", "Resonance", 50.0),
 ];
 
 pub static DESC: ModuleDesc = ModuleDesc {
@@ -66,12 +87,18 @@ struct Side {
     dc_in: f32,
     dc_out: f32,
     tone: f32,
+    filter: MorphFilter,
 }
 
 #[derive(Default)]
 struct Distortion {
     sides: [Side; 2],
     sample_rate: f32,
+}
+
+/// The filter's Q for a resonance knob from 0 to 1: about 0.7 to 7, as measured in Serum.
+fn q(resonance: f32) -> f32 {
+    0.72 * 10f32.powf(resonance.clamp(0.0, 1.0).powf(1.4))
 }
 
 fn shape(kind: usize, x: f32) -> f32 {
@@ -106,11 +133,21 @@ impl Effect for Distortion {
         let open = cutoff >= 20_000.0;
         let tone = 1.0 - (-std::f32::consts::TAU * cutoff / self.sample_rate).exp();
         let len = left.len() as f32;
+        let place = params.get(FILTER) as usize;
+        let morph = params.ramp(MORPH);
+        let coefficients = MorphCoefficients::new(
+            params.get(CUTOFF) / self.sample_rate,
+            q(params.get(RESONANCE) / 100.0),
+        );
         for (side, audio) in self.sides.iter_mut().zip([left, right]) {
             for (i, sample) in audio.iter_mut().enumerate() {
                 let t = (i + 1) as f32 / len;
                 let gain = gain_from + (gain_to - gain_from) * t;
                 let run = |x: f32| shape(kind, x * gain);
+                let morph = (morph.0 + (morph.1 - morph.0) * t) / 100.0;
+                if place == 1 {
+                    *sample = side.filter.step(&coefficients, morph, *sample);
+                }
                 let shaped = match factor {
                     0 => run(*sample),
                     1 => {
@@ -124,6 +161,11 @@ impl Effect for Distortion {
                         });
                         side.down[0].down(two)
                     }
+                };
+                let shaped = if place == 2 {
+                    side.filter.step(&coefficients, morph, shaped)
+                } else {
+                    shaped
                 };
                 side.dc_out = shaped - side.dc_in + 0.999 * side.dc_out;
                 side.dc_in = shaped;
@@ -161,5 +203,31 @@ mod tests {
             at(&four, 3_000.0),
             at(&plain, 3_000.0)
         );
+    }
+
+    #[test]
+    fn its_filter_slides_from_low_to_band_to_high_pass() {
+        // Little drive and a quiet input, so the shape hardly bends it.
+        let level = |place: f32, morph: f32, hz: f32| {
+            let settings = [
+                ("type", 1.0),
+                ("drive", 0.0),
+                ("output", 0.0),
+                ("filter", place),
+                ("cutoff", 1_000.0),
+                ("morph", morph),
+                ("resonance", 0.0),
+            ];
+            let [left, _] = run(&DESC, &settings, &sine(hz, 0.2, 48_000));
+            20.0 * (at(&left[24_000..], hz) / 0.2).log10()
+        };
+        for place in [1.0, 2.0] {
+            assert!(level(place, 0.0, 100.0).abs() < 1.0);
+            assert!(level(place, 0.0, 10_000.0) < -35.0);
+            assert!(level(place, 100.0, 100.0) < -35.0);
+            assert!(level(place, 100.0, 10_000.0).abs() < 1.0);
+            assert!(level(place, 50.0, 100.0) < -17.0 && level(place, 50.0, 10_000.0) < -17.0);
+        }
+        assert!(level(0.0, 0.0, 10_000.0).abs() < 1.0, "off leaves the sound alone");
     }
 }

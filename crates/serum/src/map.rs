@@ -350,8 +350,17 @@ impl Builder<'_> {
             };
             self.choose("fx.distortion.type", near);
             self.roughly(format!("distortion {mode} is Tern's {near}"));
-            if k.shown("Dist_PrePost") != "Off" {
-                self.lose("the filter inside the distortion");
+            let place = match k.shown("Dist_PrePost") {
+                "Pre" => "Pre",
+                "Post" => "Post",
+                _ => "Off",
+            };
+            if place != "Off" {
+                self.choose("fx.distortion.filter", place);
+                let cutoff = k.number("Dist_Freq");
+                self.set("fx.distortion.cutoff", cutoff);
+                self.set("fx.distortion.morph", k.value("Dist_L/B/H") * 100.0);
+                self.set("fx.distortion.resonance", k.value("Dist_BW") * 100.0);
             }
         }
         if k.on("Flg Enable") {

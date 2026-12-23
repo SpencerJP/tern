@@ -5,3 +5,7 @@ fx.distortion.drive
 fx.distortion.tone
 fx.distortion.output
 fx.distortion.oversample = Off|2x|4x
+fx.distortion.filter = Off|Pre|Post
+fx.distortion.cutoff
+fx.distortion.morph
+fx.distortion.resonance

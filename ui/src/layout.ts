@@ -105,6 +105,9 @@ const WHEN: Record<string, Condition | Condition[]> = {
   rate: ["sync", (v) => v < 0.5],
   time: ["sync", (v) => v < 0.5],
   division: ["sync", (v) => v >= 0.5],
+  cutoff: ["filter", (v) => v >= 0.5],
+  morph: ["filter", (v) => v >= 0.5],
+  resonance: ["filter", (v) => v >= 0.5],
   time_r: [
     ["split", (v) => v >= 0.5],
     ["sync", (v) => v < 0.5],

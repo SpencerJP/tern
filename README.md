@@ -133,7 +133,7 @@ tally. Options: `-o` for another file or folder, `--serum` for Serum's DLL, `--t
 wavetable folder.
 
 Expect a starting point, not a copy. Tern has fewer modules than Serum: there is no noise sample,
-filter inside the distortion, and some filter
+and some filter
 slopes are swapped for the nearest one. Tern also plays quieter. Imported presets embed their
 wavetables, which are Xfer's or the preset author's, so keep them to yourself.
 
@@ -150,6 +150,9 @@ each part by itself, turning quiet sounds up as well as loud ones down, with a l
 The lower the threshold, the less it lifts and the more it cuts.
 
 The delay has a **Split** switch, which gives the right side its own time or division.
+
+The distortion has a filter of its own, placed before or after the shaping, that slides from
+low-pass through band-pass to high-pass.
 
 ```powershell
 cargo run -q -- set fx.reverb.on=1 fx.reverb.decay=4
