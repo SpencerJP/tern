@@ -30,8 +30,8 @@ use nice_plug_core::{
 use serde::Deserialize;
 use windows::{
     Win32::{
-        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
-        Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH},
+        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+        Graphics::Gdi::CreateSolidBrush,
         System::DataExchange::COPYDATASTRUCT,
         System::LibraryLoader::{
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -305,7 +305,8 @@ fn register_class() -> Result<HINSTANCE, WindowError> {
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance,
-                hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+                // The page's background. Never deleted: the class lives as long as the DLL.
+                hbrBackground: CreateSolidBrush(COLORREF(0x001B_1614)),
                 lpszClassName: PCWSTR(name.as_ptr()),
                 ..Default::default()
             };
@@ -410,6 +411,10 @@ impl State {
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_initialization_script(format!("window.__TERN__ = {page};"))
             .with_background_color((20, 22, 27, 255))
+            // Starting the browser takes a second or two, and the library's own window for it is
+            // never painted meanwhile: a host shows that as white. So it stays hidden until the
+            // browser is there, leaving ours to be seen.
+            .with_visible(false)
             .with_focused(false)
             .with_hotkeys_zoom(false)
             .with_devtools(product::DEV)
@@ -430,6 +435,7 @@ impl State {
             builder.with_url("tern://localhost/index.html")
         };
         let webview = builder.build_as_child(&parent)?;
+        webview.set_visible(true)?;
         Ok(View {
             webview,
             _context: context,
