@@ -30,9 +30,13 @@ fn no_table(_: &str) -> Result<Vec<f32>, String> {
     Err("none".into())
 }
 
+fn no_sample(_: &str) -> Result<Recording, String> {
+    Err("none".into())
+}
+
 fn run(chunk: &[u8], knobs: &Knobs) -> Imported {
     let preset = Preset::parse(&fxp(chunk)).unwrap();
-    import("Test", &preset, knobs, &no_table).unwrap()
+    import("Test", &preset, knobs, &no_table, &no_sample).unwrap()
 }
 
 /// The patch as Tern will read it, which must be without complaint.
@@ -184,7 +188,7 @@ fn a_wavetable_stored_in_the_preset_is_used() {
     let cycle: Vec<f32> = (0..2048).map(|i| (i as f32 / 2048.0) - 0.5).collect();
     let file = fxp_with_tables(empty(), &cycle, &[]);
     let preset = Preset::parse(&file).unwrap();
-    let imported = import("Test", &preset, &knobs(&[]), &no_table).unwrap();
+    let imported = import("Test", &preset, &knobs(&[]), &no_table, &no_sample).unwrap();
     let (tables, _) = imported.patch.tables();
     assert_eq!((tables.len(), tables[0].0), (1, 0));
     assert_eq!(tables[0].1.name, "Test");
@@ -203,7 +207,7 @@ fn a_named_wavetable_is_embedded_or_reported() {
         assert_eq!(name, "Analog/Mine.wav");
         Ok((0..4096).map(|i| (i % 2048) as f32 / 2048.0).collect())
     };
-    let imported = import("Test", &preset, &knobs, &ramp).unwrap();
+    let imported = import("Test", &preset, &knobs, &ramp, &no_sample).unwrap();
     let (tables, _) = imported.patch.tables();
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].1.name, "Mine");
@@ -428,4 +432,46 @@ fn a_modulated_semitone_knob_moves_the_pitch_the_same_distance() {
     assert_eq!(routes[0].dst, "osc1.pitch");
     // Half of Serum's 24 semitones, out of the 96 of Tern's pitch.
     assert!(close(routes[0].amount, 0.125), "{}", routes[0].amount);
+}
+
+#[test]
+fn a_noise_sample_is_embedded_and_played_as_serum_plays_it() {
+    let mut chunk = empty();
+    put_name(&mut chunk, 2, "Attacks_Misc/snare.wav");
+    let preset = Preset::parse(&fxp(&chunk)).unwrap();
+    let recording = |name: &str| {
+        assert_eq!(name, "Attacks_Misc/snare.wav");
+        let left: Vec<f32> = (0..100).map(|i| i as f32 / 100.0).collect();
+        Ok((44_100, left.clone(), left))
+    };
+    let play = |pitch: f32, shown: &str| {
+        let knobs = knobs(&[
+            ("Osc N On", 1.0, "on"),
+            ("Noise Pitch", pitch, shown),
+            ("Noise RandPhase", 0.0, "0"),
+        ]);
+        import("Test", &preset, &knobs, &no_table, &recording).unwrap()
+    };
+    let imported = play(0.617_187_5, "15.00");
+    assert_eq!(imported.patch.sample().0.unwrap().name, "snare");
+    assert_eq!(value(&imported.patch, "noise.type"), 4.0);
+    assert_eq!(value(&imported.patch, "noise.random"), 0.0);
+    assert_eq!(value(&imported.patch, "noise.oneshot"), 1.0);
+    // Shown in semitones, it follows the keys, from an octave above Tern's own middle.
+    assert_eq!(value(&imported.patch, "noise.track"), 1.0);
+    assert!(close(value(&imported.patch, "noise.tune"), 3.0));
+    // Shown as a percentage it does not, and the two halves of the knob differ.
+    let up = play(0.75, "75");
+    assert_eq!(value(&up.patch, "noise.track"), 0.0);
+    assert!(close(value(&up.patch, "noise.tune"), 24.0));
+    assert!(close(value(&play(0.4, "40").patch, "noise.tune"), -38.4));
+}
+
+#[test]
+fn a_noise_sample_that_cannot_be_read_is_reported() {
+    let mut chunk = empty();
+    put_name(&mut chunk, 2, "Organics/gone.wav");
+    let imported = run(&chunk, &knobs(&[("Osc N On", 1.0, "on")]));
+    assert!(imported.left_out.join("\n").contains("Organics/gone.wav"));
+    assert!(imported.patch.sample().0.is_none());
 }

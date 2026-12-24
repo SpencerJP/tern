@@ -720,3 +720,52 @@ fn how_much_velocity_turns_a_note_down_can_be_set() {
     assert!((level(50.0, 0.5) / full - 0.75).abs() < 0.01);
     assert!((level(0.0, 0.25) / full - 1.0).abs() < 0.01);
 }
+
+/// Plays note `note` with the noise alone, playing a ramp recorded at 48 kHz.
+fn sampled(note: u8, settings: &[(&str, f32)]) -> Vec<f32> {
+    let mut all = vec![
+        ("osc1.on", 0.0),
+        ("noise.on", 1.0),
+        ("noise.type", 4.0),
+        ("noise.phase", 0.0),
+        ("noise.random", 0.0),
+        ("env1.attack", 0.0),
+    ];
+    all.extend_from_slice(settings);
+    let mut synth = engine(48_000.0, &all);
+    let cycle: Vec<f32> = (0..480)
+        .map(|i| (std::f32::consts::TAU * i as f32 / 48.0).sin())
+        .collect();
+    let recording = UserSample::from_channels("tone", 48_000, &cycle, &cycle).unwrap();
+    assert!(
+        synth
+            .swap_sample(Some(recording.build().unwrap()))
+            .is_none()
+    );
+    render_with(&mut synth, 4800, 512, &[note_on(0, note)]).0
+}
+
+#[test]
+fn the_noise_can_play_a_loaded_sample() {
+    let recorded = sampled(60, &[]);
+    assert!((pitch(&recorded, 48_000.0) - 1000.0).abs() < 20.0);
+    // Its own speed whatever the note, unless it follows the keys.
+    assert!((pitch(&sampled(72, &[]), 48_000.0) - 1000.0).abs() < 20.0);
+    let tracked = sampled(72, &[("noise.track", 1.0)]);
+    assert!((pitch(&tracked, 48_000.0) - 2000.0).abs() < 40.0);
+    let tuned = sampled(60, &[("noise.tune", -12.0)]);
+    let half = pitch(&tuned, 48_000.0);
+    // A tenth of a second counts in steps of 10 Hz.
+    assert!((half - 500.0).abs() < 15.0, "{half}");
+    // Ten milliseconds long: played once it ends, looped it goes on.
+    assert!(recorded[4000..].iter().any(|s| s.abs() > 0.05));
+    let once = sampled(60, &[("noise.oneshot", 1.0)]);
+    assert!(once[..400].iter().any(|s| s.abs() > 0.05));
+    assert!(once[600..].iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn the_sample_noise_is_silent_with_nothing_loaded() {
+    let settings = [("osc1.on", 0.0), ("noise.on", 1.0), ("noise.type", 4.0)];
+    assert!(held(&settings).0.iter().all(|s| *s == 0.0));
+}

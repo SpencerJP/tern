@@ -16,6 +16,7 @@ const DEFAULT_NAME: &str = "Init";
 const NAME_KEY: &str = "patch_name";
 /// Likewise for imported wavetables.
 const TABLES_KEY: &str = "wavetables";
+const SAMPLE_KEY: &str = "sample";
 const MODS_KEY: &str = "mod";
 const LFOS_KEY: &str = "lfos";
 const FX_ORDER_KEY: &str = "fx_order";
@@ -209,10 +210,11 @@ unsafe impl Params for ShellParams {
     }
 
     fn serialize_fields(&self) -> BTreeMap<String, String> {
-        let [tables, mods, lfos, fx_order] = self.extras.to_json();
+        let [tables, mods, lfos, fx_order, sample] = self.extras.to_json();
         BTreeMap::from([
             (NAME_KEY.to_owned(), self.patch_name()),
             (TABLES_KEY.to_owned(), tables),
+            (SAMPLE_KEY.to_owned(), sample),
             (MODS_KEY.to_owned(), mods),
             (LFOS_KEY.to_owned(), lfos),
             (FX_ORDER_KEY.to_owned(), fx_order),
@@ -232,6 +234,7 @@ unsafe impl Params for ShellParams {
             saved(MODS_KEY),
             saved(LFOS_KEY),
             saved(FX_ORDER_KEY),
+            saved(SAMPLE_KEY),
         ]);
     }
 }

@@ -102,7 +102,7 @@ mod tests {
             let (order, more) = patch.fx_order();
             warnings.extend(more);
             let (extras, mut audio) = extras();
-            warnings.extend(extras.replace(Default::default(), routes, lfos, order));
+            warnings.extend(extras.replace(Default::default(), None, routes, lfos, order));
             assert!(warnings.is_empty(), "{name}: {warnings:?}");
 
             let mut engine = Engine::default();

@@ -64,6 +64,18 @@ mod windows {
         Ok(wav::decode(&bytes)?.left)
     }
 
+    /// Noise samples sit in a folder beside the tables.
+    fn read_noise(folder: Option<&Path>, name: &str) -> Result<tern_serum::Recording, String> {
+        let inside = Path::new(name)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)));
+        let folder = folder.filter(|_| inside).ok_or("no such sample")?;
+        let folder = folder.with_file_name("Noises");
+        let bytes = fs::read(folder.join(name)).map_err(|e| e.to_string())?;
+        let audio = wav::decode(&bytes)?;
+        Ok((audio.rate, audio.left, audio.right))
+    }
+
     fn convert(
         serum: &host::Serum,
         path: &Path,
@@ -76,7 +88,8 @@ mod windows {
         let name = name.trim().to_owned();
         let folder = tables.map(PathBuf::from).or_else(|| default_tables(path));
         let read = |table: &str| read_table(folder.as_deref(), table);
-        let mut imported = tern_serum::import(&name, &preset, &knobs, &read)?;
+        let noise = |sample: &str| read_noise(folder.as_deref(), sample);
+        let mut imported = tern_serum::import(&name, &preset, &knobs, &read, &noise)?;
         // Serum's folders are kinds of sound, such as "Bass".
         let kind = path.parent().and_then(Path::file_name);
         if let Some(kind) = kind.and_then(|k| k.to_str()).filter(|k| *k != "Presets") {

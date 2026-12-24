@@ -3,6 +3,7 @@
 use tern_dsp::{LinearSmoother, Random, Wavetable};
 
 use crate::{
+    Sample,
     modulation::{self, LfoShape, ModTable},
     module::{
         BlockCtx, CHUNK, LEVEL, ModSource, Modulator, ON, Oscillator, PAN, PHASE, ParamBlock,
@@ -43,6 +44,7 @@ pub struct Chunk<'a> {
     pub end: &'a [f32],
     pub sample_rate: f32,
     pub imported: &'a [Option<Box<Wavetable>>],
+    pub sample: Option<&'a Sample>,
     pub mods: &'a ModTable,
     pub shapes: &'a [Option<Box<LfoShape>>],
     pub tempo: f32,
@@ -442,6 +444,7 @@ impl Voice {
                 modulator: &modulator[..len],
                 // Numbered slots come first in the list, so this is the slot's number.
                 imported: chunk.imported.get(index).and_then(Option::as_deref),
+                sample: chunk.sample,
             };
             let [from_left, from_right] = &mut samples;
             osc.unit

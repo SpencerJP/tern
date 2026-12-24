@@ -11,6 +11,7 @@ pub mod patch;
 mod rack;
 pub mod registry;
 mod setup;
+mod user_sample;
 mod user_table;
 mod voice;
 
@@ -22,6 +23,7 @@ pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::{Patch, parse_json};
 pub use rack::{FxOrder, MAX_EFFECTS};
 pub use setup::Setup;
+pub use user_sample::{MAX_SAMPLES, Sample, UserSample};
 pub use user_table::{FrameEdit, UserTable, harmonics};
 
 pub use tern_dsp::Wavetable as Table;
@@ -96,6 +98,8 @@ pub struct Engine {
     random: Random,
     /// The user's wavetable for each oscillator.
     imported: [Option<Box<Wavetable>>; modules::osc::SLOTS],
+    /// The user's recording, for whichever source plays one.
+    sample: Option<Box<Sample>>,
     /// Samples processed since the last reset. Chunk boundaries follow this, not the host's
     /// buffers, so the buffer size does not change the sound.
     clock: u64,
@@ -140,6 +144,7 @@ impl Engine {
             end: defaults,
             random: Random::new(config.seed),
             imported: Default::default(),
+            sample: None,
             clock: 0,
             notes_started: 0,
             mods: Box::default(),
@@ -214,6 +219,11 @@ impl Engine {
             Some(slot) => std::mem::replace(slot, table),
             None => table,
         }
+    }
+
+    /// Loads a recording for the noise, or takes it away. As `swap_table`.
+    pub fn swap_sample(&mut self, sample: Option<Box<Sample>>) -> Option<Box<Sample>> {
+        std::mem::replace(&mut self.sample, sample)
     }
 
     /// Changes the order of the effects. Real-time safe.
@@ -411,6 +421,7 @@ impl Engine {
             end: &self.end,
             sample_rate: self.sample_rate,
             imported: &self.imported,
+            sample: self.sample.as_deref(),
             mods: &self.mods,
             shapes: &self.shapes,
             tempo: self.tempo,

@@ -2,13 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Engine, FxOrder, LfoShape, ModTable, Point, Route, UserTable, patch::lfo_source};
+use crate::{
+    Engine, FxOrder, LfoShape, ModTable, Point, Route, UserSample, UserTable, patch::lfo_source,
+};
 
 pub struct Setup<'a> {
     /// One per parameter, in `layout()` order.
     pub values: &'a [f32],
     /// Imported wavetables, by oscillator from 0.
     pub tables: Vec<(usize, &'a UserTable)>,
+    pub sample: Option<&'a UserSample>,
     pub routes: &'a [Route],
     pub lfos: &'a BTreeMap<String, Vec<Point>>,
     /// Effect names, first to last. Empty means the usual order.
@@ -32,6 +35,11 @@ impl Engine {
                 Ok(built) => drop(self.swap_table(*osc, Some(built))),
                 Err(e) => warnings.push(e),
             }
+        }
+        match setup.sample.map(UserSample::build) {
+            Some(Ok(built)) => drop(self.swap_sample(Some(built))),
+            Some(Err(e)) => warnings.push(e),
+            None => {}
         }
         let (mods, refused) = ModTable::build(setup.routes);
         warnings.extend(refused);

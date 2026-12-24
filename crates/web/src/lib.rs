@@ -53,6 +53,7 @@ pub extern "C" fn load(sample_rate: f32) -> bool {
         };
         let (values, _) = patch.values();
         let (tables, _) = patch.tables();
+        let (sample, _) = patch.sample();
         let (routes, _) = patch.routes();
         let (lfos, _) = patch.lfos();
         let (fx_order, _) = patch.fx_order();
@@ -61,6 +62,7 @@ pub extern "C" fn load(sample_rate: f32) -> bool {
             &Setup {
                 values: &values,
                 tables: tables.iter().map(|(osc, table)| (*osc, table)).collect(),
+                sample: sample.as_ref(),
                 routes: &routes,
                 lfos: &lfos,
                 fx_order: &fx_order,
