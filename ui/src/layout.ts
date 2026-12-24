@@ -59,7 +59,7 @@ const PLANS: Record<string, Plan[]> = {
   ],
   master: [
     OUTPUT,
-    { title: "Voices", icon: "unison", ids: ["glide", "mode"], names: { mode: "" } },
+    { title: "Voices", icon: "unison", ids: ["glide", "mode", "velocity"], names: { mode: "" } },
     { title: "Filter routing", icon: "filter", ids: ["routing"], names: { routing: "" } },
     { title: "Pitch bend", icon: "tuning", ids: ["bend_up", "bend_down"], names: { bend_up: "Up", bend_down: "Down" } },
   ],

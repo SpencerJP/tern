@@ -332,8 +332,9 @@ impl Voice {
         let mut volume = [0.0; CHUNK];
         let volume = &mut volume[..len];
         self.modulate(volume, chunk);
+        let sensitivity = self.end[master::VELOCITY] / 100.0;
         for value in volume.iter_mut() {
-            *value *= self.velocity.next_value();
+            *value *= 1.0 - sensitivity * (1.0 - self.velocity.next_value());
         }
         self.glide(len, chunk.sample_rate);
 

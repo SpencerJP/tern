@@ -340,6 +340,8 @@ impl Builder<'_> {
         let shown = k.shown("MasterVol");
         let db = shown.split_once('(').map_or(0.0, |(_, rest)| leading(rest));
         self.set("master.gain", db + MASTER_OFFSET_DB);
+        // Serum leaves a note's level alone unless the matrix routes velocity to it.
+        self.set("master.velocity", 0.0);
         let porta = k.value("PortTime");
         if porta > 0.0 {
             self.set("master.glide", seconds(porta));
@@ -776,7 +778,8 @@ fn destination(serum: &str) -> Option<(String, f32)> {
         let (part, scale) = match part {
             "Vol" => ("level", 1.0),
             "Pan" => ("pan", 1.0),
-            "Semi" => ("semi", 1.0),
+            // Tern's semitone knob cannot be modulated; its pitch can, over 96 semitones to 24.
+            "Semi" => ("pitch", 24.0 / 96.0),
             "Fine" => ("fine", 1.0),
             "WTPos" => ("wt.position", 1.0),
             "Warp" => ("warp.amount", 1.0),

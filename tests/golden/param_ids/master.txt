@@ -4,3 +4,4 @@ master.glide
 master.routing = Parallel|Series
 master.bend_up
 master.bend_down
+master.velocity

@@ -402,3 +402,30 @@ fn a_delay_time_longer_than_the_delay_has_is_reported() {
     assert!(lost.contains("delay time 8 bar"), "{lost}");
     assert!(!lost.contains("importer bug"), "{lost}");
 }
+
+#[test]
+fn a_note_is_as_loud_however_hard_it_is_played_as_in_serum() {
+    let patch = run(&empty(), &knobs(&[])).patch;
+    assert_eq!(value(&patch, "master.velocity"), 0.0);
+}
+
+#[test]
+fn a_modulated_semitone_knob_moves_the_pitch_the_same_distance() {
+    let knobs = knobs(&[("A Semi", 0.5, "0")]);
+    let mut chunk = empty();
+    let slot = Slot {
+        amount: 0.5,
+        out: 1.0,
+        source: 5,
+        via: 0,
+        dest: place(&knobs, "A Semi"),
+        option: 0,
+        bipolar: false,
+    };
+    put_slot(&mut chunk, 1, slot);
+    put_lfo(&mut chunk, 0, &[[0.0, 1.0, 0.5], [1.0, 0.0, 0.5]]);
+    let (routes, _) = run(&chunk, &knobs).patch.routes();
+    assert_eq!(routes[0].dst, "osc1.pitch");
+    // Half of Serum's 24 semitones, out of the 96 of Tern's pitch.
+    assert!(close(routes[0].amount, 0.125), "{}", routes[0].amount);
+}

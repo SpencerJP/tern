@@ -702,3 +702,21 @@ fn oscillators_modulating_each_other_stay_bounded() {
     assert!(out.iter().all(|s| s.is_finite() && s.abs() < 4.0));
     assert!(loudness(&out) > 0.01);
 }
+
+#[test]
+fn how_much_velocity_turns_a_note_down_can_be_set() {
+    let level = |sensitivity: f32, velocity: f32| {
+        let mut synth = engine(48_000.0, &[SINE, ("master.velocity", sensitivity)]);
+        let on = Event::NoteOn { note: 69, velocity };
+        let events = [TimedEvent {
+            offset: 0,
+            event: on,
+        }];
+        let (out, _) = render_with(&mut synth, 9600, 512, &events);
+        loudness(&out[4800..])
+    };
+    let full = level(100.0, 1.0);
+    assert!((level(100.0, 0.25) / full - 0.25).abs() < 0.01);
+    assert!((level(50.0, 0.5) / full - 0.75).abs() < 0.01);
+    assert!((level(0.0, 0.25) / full - 1.0).abs() < 0.01);
+}

@@ -1,5 +1,5 @@
 use crate::{
-    module::stepped,
+    module::{percent, stepped},
     params::{ParamDesc, Range, Unit},
     registry::{Factory, ModuleDesc, ModuleKind},
 };
@@ -10,6 +10,7 @@ pub const GLIDE: usize = 2;
 pub const ROUTING: usize = 3;
 pub const BEND_UP: usize = 4;
 pub const BEND_DOWN: usize = 5;
+pub const VELOCITY: usize = 6;
 
 /// Only add at the end.
 pub const MODES: &[&str] = &["Poly", "Mono", "Legato"];
@@ -55,6 +56,8 @@ pub static DESC: ModuleDesc = ModuleDesc {
         stepped("routing", "Filter Routing", Range::Choice(ROUTINGS), 0.0),
         stepped("bend_up", "Bend Up", RANGE, 2.0),
         stepped("bend_down", "Bend Down", RANGE, -2.0),
+        // How far a soft note is turned down.
+        percent("velocity", "Velocity", 100.0),
     ],
     first_slot_defaults: &[],
     factory: Factory::None,
