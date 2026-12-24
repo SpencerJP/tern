@@ -12,6 +12,8 @@ class Tern extends AudioWorkletProcessor {
     this.wasm = new WebAssembly.Instance(module, {}).exports;
     this.wasm.app_start(sampleRate);
     this.blocks = 0;
+    // Views of the synth's two output buffers, made again only when its memory has moved.
+    this.left = this.right = new Float32Array(0);
     const { presets, sound } = processorOptions;
     for (const [name, text] of presets) {
       const both = new Uint8Array(name.length + text.length);
@@ -49,9 +51,15 @@ class Tern extends AudioWorkletProcessor {
 
   process(_, [output]) {
     this.wasm.app_render();
-    const block = (at) => new Float32Array(this.wasm.memory.buffer, at, output[0].length);
-    output[0].set(block(this.wasm.app_left()));
-    output[1]?.set(block(this.wasm.app_right()));
+    // New objects in every block would be garbage to collect on this thread, and a collection can
+    // take longer than the block.
+    const { buffer } = this.wasm.memory;
+    if (this.left.buffer !== buffer || this.left.length !== output[0].length) {
+      this.left = new Float32Array(buffer, this.wasm.app_left(), output[0].length);
+      this.right = new Float32Array(buffer, this.wasm.app_right(), output[0].length);
+    }
+    output[0].set(this.left);
+    output[1]?.set(this.right);
     this.blocks += 1;
     if (this.blocks % LOOK_EVERY === 0) {
       this.tell(this.wasm.app_changes(), "messages");

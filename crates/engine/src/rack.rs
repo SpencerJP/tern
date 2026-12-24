@@ -10,6 +10,11 @@ use crate::{
 pub const MAX_EFFECTS: usize = 16;
 /// How long the dip around a change of order takes, each way.
 const FADE_SECONDS: f32 = 0.004;
+/// Below this, -120 dB, the effects' output counts as silence.
+const SILENT: f32 = 1e-6;
+/// How long there must be silence, in and out, before the effects stop running. Longer than the
+/// longest wait between a delay's echoes.
+const SLEEP_AFTER_SECONDS: f32 = 5.0;
 
 struct Info {
     /// Such as `distortion`.
@@ -117,6 +122,8 @@ pub(crate) struct Rack {
     /// What modulation adds, in real units. Kept when the last voice ends, for the tails.
     offsets: Vec<f32>,
     fresh: bool,
+    /// Samples since anything went in or came out.
+    quiet: usize,
 }
 
 impl Rack {
@@ -141,6 +148,7 @@ impl Rack {
             end: defaults.clone(),
             offsets: vec![0.0; defaults.len()],
             fresh: true,
+            quiet: 0,
         }
     }
 
@@ -161,6 +169,12 @@ impl Rack {
         self.fade = 1.0;
         self.offsets.fill(0.0);
         self.fresh = true;
+        self.quiet = 0;
+    }
+
+    /// Whether the effects have nothing left to say, so silence in is silence out.
+    pub fn asleep(&self) -> bool {
+        self.quiet as f32 >= SLEEP_AFTER_SECONDS * self.sample_rate
     }
 
     pub fn forget_modulation(&mut self) {
@@ -214,6 +228,13 @@ impl Rack {
         }
         self.fresh = false;
 
+        // Running effects on silence is not free: in a browser, where tiny numbers cannot be
+        // flushed to zero, it can cost more than playing.
+        let silent_in = left.iter().chain(right.iter()).all(|s| *s == 0.0);
+        if silent_in && self.asleep() && self.next.is_none() {
+            return;
+        }
+
         let cx = FxCtx {
             sample_rate: self.sample_rate,
             tempo,
@@ -253,6 +274,12 @@ impl Rack {
             }
         }
 
+        let silent_out = left.iter().chain(right.iter()).all(|s| s.abs() < SILENT);
+        self.quiet = match silent_in && silent_out {
+            true => self.quiet.saturating_add(len),
+            false => 0,
+        };
+
         if self.next.is_none() && self.fade >= 1.0 {
             return;
         }
@@ -269,5 +296,52 @@ impl Rack {
         if self.fade <= 0.0 {
             self.order = self.next.take().unwrap_or(self.order);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: f32 = 48_000.0;
+
+    /// Runs `seconds` of input, silent but for a click at the start if `click`, and returns the
+    /// loudest sample of the last tenth of a second.
+    fn run(rack: &mut Rack, values: &[f32], seconds: f32, click: bool) -> f32 {
+        let total = (seconds * RATE) as usize;
+        let mut peak = 0.0f32;
+        for start in (0..total).step_by(CHUNK) {
+            let (mut left, mut right) = ([0.0; CHUNK], [0.0; CHUNK]);
+            if click && start == 0 {
+                (left[0], right[0]) = (1.0, 1.0);
+            }
+            rack.process(&mut left, &mut right, values, 120.0);
+            if start + 4800 >= total {
+                peak = left.iter().fold(peak, |p, s| p.max(s.abs()));
+            }
+        }
+        peak
+    }
+
+    #[test]
+    fn sleeps_only_once_the_tails_are_over() {
+        let mut values = layout().defaults();
+        let mut set = |id: &str, value: f32| values[layout().index_of(id).unwrap()] = value;
+        set("fx.delay.on", 1.0);
+        set("fx.delay.sync", 0.0);
+        set("fx.delay.time", 2.0);
+        set("fx.delay.feedback", 50.0);
+        let mut rack = Rack::new();
+        rack.prepare(RATE);
+
+        // The second echo of a long delay comes after seconds of silence.
+        assert!(
+            run(&mut rack, &values, 4.05, true) > 0.01,
+            "an echo was cut"
+        );
+        assert!(!rack.asleep());
+        run(&mut rack, &values, 60.0, false);
+        assert!(rack.asleep());
+        assert!(run(&mut rack, &values, 4.05, true) > 0.01, "did not wake");
     }
 }
