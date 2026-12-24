@@ -1,6 +1,6 @@
 //! The two voice filters. The designs are in `tern_dsp`.
 
-use tern_dsp::{Filter, FilterKind, FilterSettings, soft_clip};
+use tern_dsp::{Filter, FilterKind, FilterSettings, db_to_gain, soft_clip};
 
 use crate::{
     module::{CHUNK, ParamBlock, VoiceFilter, both_ways, number, percent, stepped},
@@ -161,8 +161,11 @@ impl VoiceFilter for VoiceFilters {
             let mut dry = [0.0; CHUNK];
             dry[..len].copy_from_slice(audio);
             if drive > 0.0 {
-                let gain = 1.0 + 15.0 * drive;
+                // Serum's drive, measured: up to 24 dB, a little faster at first. The clipped
+                // sound is faded in over the first quarter, so the gain allows for that.
+                let boost = db_to_gain(33.0 * drive - 9.0 * drive * drive);
                 let amount = (drive * 4.0).min(1.0);
+                let gain = 1.0 + (boost - 1.0) / amount;
                 for sample in audio.iter_mut() {
                     *sample += (soft_clip(*sample * gain) - *sample) * amount;
                 }

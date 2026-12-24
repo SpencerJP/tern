@@ -785,3 +785,27 @@ fn a_source_can_go_round_the_effects() {
     // With no effects on, it is as loud as the other way round the filters.
     assert_eq!(out(4.0, 0.0), out(3.0, 0.0));
 }
+
+#[test]
+fn filter_drive_rises_as_serums_does() {
+    let level = |drive: f32| {
+        let settings = [
+            ("filter1.on", 1.0),
+            ("filter1.drive", drive),
+            ("osc1.level", 0.5),
+        ];
+        let out = held(&settings).0;
+        out.iter().map(|s| s * s).sum::<f32>().sqrt()
+    };
+    // Measured in Serum on a signal too quiet to clip.
+    for (drive, db) in [
+        (10.0, 3.4),
+        (23.0, 7.2),
+        (40.0, 11.7),
+        (60.0, 16.4),
+        (100.0, 24.1),
+    ] {
+        let found = 20.0 * (level(drive) / level(0.0)).log10();
+        assert!((found - db).abs() < 0.6, "{found} dB at {drive}, not {db}");
+    }
+}
