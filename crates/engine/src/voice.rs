@@ -91,7 +91,7 @@ fn block<'a>(slot: &Slot, start: &'a [f32], end: &'a [f32]) -> ParamBlock<'a> {
 }
 
 /// A stereo bus for one chunk.
-type Bus = [[f32; CHUNK]; 2];
+pub type Bus = [[f32; CHUNK]; 2];
 
 impl Voice {
     pub fn new(layout: &'static Layout) -> Self {
@@ -328,8 +328,9 @@ impl Voice {
         self.pitch = to + (self.glide_from - to) * (1.0 - self.glide_done);
     }
 
-    /// Adds this voice to the buffers, which hold at most `CHUNK` samples.
-    pub fn render(&mut self, left: &mut [f32], right: &mut [f32], chunk: &Chunk) {
+    /// Adds this voice to the buffers, which hold at most `CHUNK` samples. `dry` is for what
+    /// goes round the effects.
+    pub fn render(&mut self, left: &mut [f32], right: &mut [f32], dry: &mut Bus, chunk: &Chunk) {
         let len = left.len();
         let mut volume = [0.0; CHUNK];
         let volume = &mut volume[..len];
@@ -343,7 +344,8 @@ impl Voice {
         // What goes into each filter, and what goes past them.
         let mut into: [Bus; 2] = [[[0.0; CHUNK]; 2]; 2];
         let mut direct: Bus = [[0.0; CHUNK]; 2];
-        self.sound(len, chunk, &mut into, &mut direct);
+        let mut past: Bus = [[0.0; CHUNK]; 2];
+        self.sound(len, chunk, &mut into, &mut direct, &mut past);
 
         let series = self.end[master::ROUTING] >= 0.5;
         for (number, filter) in self.filters.iter_mut().enumerate().take(into.len()) {
@@ -369,6 +371,8 @@ impl Voice {
         for i in 0..len {
             left[i] += direct[0][i] * volume[i];
             right[i] += direct[1][i] * volume[i];
+            dry[0][i] += past[0][i] * volume[i];
+            dry[1][i] += past[1][i] * volume[i];
         }
 
         let amp = self.sources.iter().find_map(|s| s.unit.as_ref());
@@ -400,7 +404,14 @@ impl Voice {
     }
 
     /// Runs the oscillators, sub and noise into the buses their routes name.
-    fn sound(&mut self, len: usize, chunk: &Chunk, into: &mut [Bus; 2], direct: &mut Bus) {
+    fn sound(
+        &mut self,
+        len: usize,
+        chunk: &Chunk,
+        into: &mut [Bus; 2],
+        direct: &mut Bus,
+        past: &mut Bus,
+    ) {
         let mut samples = [[0.0; CHUNK]; 2];
         // Each one after whatever modulates it, and otherwise last to first. Where they modulate
         // each other, one of them hears the other's previous chunk.
@@ -483,7 +494,8 @@ impl Voice {
                     send(first, 0.5);
                     send(second, 0.5);
                 }
-                _ => send(direct, 1.0),
+                3 => send(direct, 1.0),
+                _ => send(past, 1.0),
             }
         }
     }

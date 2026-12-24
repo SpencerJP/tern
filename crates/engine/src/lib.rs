@@ -432,9 +432,10 @@ impl Engine {
         };
         // Settings of the whole synth follow the newest voice's modulation.
         let gain_param = modules::master::GAIN;
+        let mut dry: voice::Bus = [[0.0; CHUNK]; 2];
         let mut newest = (0, self.end[gain_param]);
         for voice in self.voices.iter_mut().filter(|v| v.is_active()) {
-            voice.render(left, right, &chunk);
+            voice.render(left, right, &mut dry, &chunk);
             if voice.age() >= newest.0 {
                 newest = (voice.age(), voice.param(gain_param));
                 self.rack.follow(|i| voice.param(i) - self.end[i]);
@@ -444,6 +445,11 @@ impl Engine {
             *sample *= VOICE_GAIN;
         }
         self.rack.process(left, right, &self.end, self.tempo);
+        for (out, past) in [&mut *left, &mut *right].into_iter().zip(&dry) {
+            for (sample, past) in out.iter_mut().zip(past) {
+                *sample += past * VOICE_GAIN;
+            }
+        }
         // The master module is first in the registry, so its parameters start at 0.
         let db = newest.1;
         let from = db_to_gain(self.gain.unwrap_or(db));

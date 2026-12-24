@@ -136,7 +136,8 @@ wavetable folder.
 
 Expect a starting point, not a copy. Tern has fewer modules than Serum,
 and some filter slopes are swapped for the nearest one. A preset's noise sample is stored in the
-patch and played by the noise source (**Type: Sample**). Imported presets ignore how hard a note is played
+patch and played by the noise source (**Type: Sample**). Noise that Serum sends straight out skips Tern's
+effects too (**Route: No Effects**). Imported presets ignore how hard a note is played
 unless the preset routes velocity, as in Serum (**Velocity** on the Master page). Imported presets embed their
 wavetables and noise samples, which are Xfer's or the preset author's, so keep them to yourself.
 

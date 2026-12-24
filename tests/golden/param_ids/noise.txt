@@ -6,5 +6,5 @@ noise.random
 noise.type = White|Pink|Brown|Crackle|Sample
 noise.track = Off|On
 noise.oneshot = Off|On
-noise.route = Filter 1|Filter 2|Both|Direct
+noise.route = Filter 1|Filter 2|Both|Direct|No Effects
 noise.tune

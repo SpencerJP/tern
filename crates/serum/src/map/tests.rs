@@ -475,3 +475,19 @@ fn a_noise_sample_that_cannot_be_read_is_reported() {
     assert!(imported.left_out.join("\n").contains("Organics/gone.wav"));
     assert!(imported.patch.sample().0.is_none());
 }
+
+#[test]
+fn noise_sent_straight_out_skips_the_effects() {
+    let knobs = knobs(&[("Osc N On", 1.0, "on")]);
+    // Old presets and newer ones keep the switch in different places.
+    for (at, bytes) in [(15_050, &[1u8][..]), (19_532, &1.0f32.to_le_bytes()[..])] {
+        let mut chunk = empty();
+        chunk[at..at + bytes.len()].copy_from_slice(bytes);
+        assert_eq!(
+            value(&run(&chunk, &knobs).patch, "noise.route"),
+            4.0,
+            "{at}"
+        );
+    }
+    assert_eq!(value(&run(&empty(), &knobs).patch, "noise.route"), 3.0);
+}

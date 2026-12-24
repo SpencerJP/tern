@@ -15,6 +15,8 @@ const TABLE_SIZES: usize = 18_792;
 
 const SLOTS: usize = 16;
 const SLOT_BYTES: usize = 40;
+const NOISE_DIRECT: usize = 19_532;
+const NOISE_DIRECT_OLD: usize = 15_050;
 const TABLE_NAMES: usize = 15_368;
 const NAME_BYTES: usize = 512;
 /// The settings come in two sizes; the larger keeps its LFOs elsewhere.
@@ -148,6 +150,13 @@ impl Preset {
             })
             .filter(|(_, slot)| slot.source != 0 && slot.amount != 0.0)
             .collect()
+    }
+
+    /// Whether the noise goes straight to the output, past the effects. Serum does not list
+    /// this as a parameter; the places were found by changing bytes and listening to Serum.
+    pub fn noise_direct(&self) -> bool {
+        let newer = self.chunk.get(NOISE_DIRECT..NOISE_DIRECT + 4);
+        newer == Some(&1.0f32.to_le_bytes()[..]) || self.chunk.get(NOISE_DIRECT_OLD) == Some(&1)
     }
 
     /// The wavetable of oscillator A (0), B (1) or the noise sample (2), relative to Serum's

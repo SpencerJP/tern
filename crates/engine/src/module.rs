@@ -76,7 +76,7 @@ pub enum Modulator {
 }
 
 /// Where a sound source goes. Only add at the end.
-pub const ROUTES: &[&str] = &["Filter 1", "Filter 2", "Both", "Direct"];
+pub const ROUTES: &[&str] = &["Filter 1", "Filter 2", "Both", "Direct", "No Effects"];
 
 /// Every sound source ends its first set of parameters with this one.
 pub const fn route_param() -> ParamDesc {

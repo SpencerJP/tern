@@ -769,3 +769,19 @@ fn the_sample_noise_is_silent_with_nothing_loaded() {
     let settings = [("osc1.on", 0.0), ("noise.on", 1.0), ("noise.type", 4.0)];
     assert!(held(&settings).0.iter().all(|s| *s == 0.0));
 }
+
+#[test]
+fn a_source_can_go_round_the_effects() {
+    let out = |route: f32, distortion: f32| {
+        let settings = [
+            ("osc1.route", route),
+            ("fx.distortion.on", distortion),
+            ("fx.distortion.drive", 30.0),
+        ];
+        held(&settings).0
+    };
+    assert_eq!(out(4.0, 1.0), out(4.0, 0.0));
+    assert_ne!(out(3.0, 1.0), out(3.0, 0.0));
+    // With no effects on, it is as loud as the other way round the filters.
+    assert_eq!(out(4.0, 0.0), out(3.0, 0.0));
+}

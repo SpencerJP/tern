@@ -925,6 +925,9 @@ pub fn import(
         builder.oscillator(osc + 1, letter, state);
     }
     builder.sub_and_noise();
+    if preset.noise_direct() && knobs.on("Osc N On") {
+        builder.choose("noise.route", "No Effects");
+    }
     let mut sample = None;
     if knobs.on("Osc N On") {
         let file = preset.table_name(2);
