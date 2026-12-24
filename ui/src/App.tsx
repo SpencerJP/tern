@@ -11,6 +11,7 @@ import { Presets } from "./Presets";
 import { Sources } from "./Sources";
 import { WaveView } from "./WaveView";
 import { Matrix } from "./Matrix";
+import { MidiButton } from "./MidiButton";
 import { Piano } from "./Piano";
 import { Rack } from "./Rack";
 import { type Param, plugin, redo, store, tellWindow, undo } from "./connection";
@@ -115,6 +116,7 @@ export function App() {
             <span>{plugin.product}</span>
           </h1>
           <Presets presets={presets} patch={patch} connected={connected} />
+          <MidiButton />
           <div className="history">
             <button
               type="button"

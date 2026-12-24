@@ -43,6 +43,10 @@ pub trait Target: Send + Sync + 'static {
     fn note(&self, _note: u8, _velocity: Option<f32>) -> Result<(), String> {
         Err("this instance takes no notes; play it from its host, or run `tern serve`".into())
     }
+    /// A keyboard's wheels and aftertouch, refused as notes are.
+    fn control(&self, _event: tern_engine::Event) -> Result<(), String> {
+        Err("this instance takes no notes; play it from its host, or run `tern serve`".into())
+    }
 }
 
 /// One synth as its clients see it: what they ask of it, and what they are told. The host brings
@@ -641,6 +645,21 @@ fn perform(
             .map(|_| ServerMessage::Ok { seq, note: None }),
         Command::NoteOff { note } => target
             .note(note, None)
+            .map(|_| ServerMessage::Ok { seq, note: None }),
+        Command::Bend { value } if !(-1.0..=1.0).contains(&value) => {
+            Err("the pitch wheel goes from -1 to 1".into())
+        }
+        Command::Wheel { value } | Command::Pressure { value } if !(0.0..=1.0).contains(&value) => {
+            Err("a wheel or aftertouch goes from 0 to 1".into())
+        }
+        Command::Bend { value } => target
+            .control(tern_engine::Event::PitchBend { value })
+            .map(|_| ServerMessage::Ok { seq, note: None }),
+        Command::Wheel { value } => target
+            .control(tern_engine::Event::ModWheel { value })
+            .map(|_| ServerMessage::Ok { seq, note: None }),
+        Command::Pressure { value } => target
+            .control(tern_engine::Event::Aftertouch { value })
             .map(|_| ServerMessage::Ok { seq, note: None }),
         Command::LoadWavetable { osc, name, data } => match table_slot(&osc) {
             Some(slot) => {

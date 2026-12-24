@@ -1995,3 +1995,12 @@ footer button {
   margin-left: var(--space-3);
   color: var(--quiet);
 }
+
+.midi {
+  flex: none;
+  font-size: 0.75rem;
+}
+
+.midi.on {
+  color: var(--accent);
+}

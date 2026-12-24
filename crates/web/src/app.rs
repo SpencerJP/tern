@@ -90,6 +90,9 @@ fn edits(command: &Command) -> bool {
             | GestureEnd { .. }
             | NoteOn { .. }
             | NoteOff { .. }
+            | Bend { .. }
+            | Wheel { .. }
+            | Pressure { .. }
             | ListPresets
             | DeletePreset { .. }
             | ViewFrame { .. }
@@ -278,6 +281,21 @@ mod tests {
         assert_eq!(app_changes(), 0);
         ask(r#"{"seq":4,"type":"note.on","note":60,"velocity":0.8}"#);
         assert!(loudest() > 0.01);
+    }
+
+    #[test]
+    fn a_keyboards_wheels_reach_the_synth() {
+        app_start(48_000.0);
+        for (seq, kind) in ["note.bend", "note.wheel", "note.pressure"]
+            .iter()
+            .enumerate()
+        {
+            let taken = ask(&format!(r#"{{"seq":{seq},"type":"{kind}","value":0.5}}"#));
+            assert!(taken.contains(r#""type":"ok""#), "{kind}: {taken}");
+            let refused = ask(&format!(r#"{{"seq":{seq},"type":"{kind}","value":2.0}}"#));
+            assert!(refused.contains(r#""type":"error""#), "{kind}: {refused}");
+        }
+        assert_eq!(app_flush(), 0, "playing is not an edit");
     }
 
     fn put(text: &str) {

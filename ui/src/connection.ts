@@ -92,7 +92,7 @@ type Socket = Pick<WebSocket, "readyState" | "close"> & {
 };
 
 /** The web build has its synth inside the page; the others reach one over a WebSocket. */
-const inPage = import.meta.env.MODE === "web";
+export const inPage = import.meta.env.MODE === "web";
 let socket: Socket | undefined;
 
 // Kept apart from the rest, because it changes many times a second.
@@ -217,6 +217,11 @@ export function noteOn(note: number, velocity: number) {
 
 export function noteOff(note: number) {
   send({ type: "note.off", note });
+}
+
+/** A keyboard's wheels and aftertouch: the bend is -1 to 1, the others 0 to 1. */
+export function control(type: "note.bend" | "note.wheel" | "note.pressure", value: number) {
+  send({ type, value });
 }
 
 export function setRoutes(routes: Route[]) {

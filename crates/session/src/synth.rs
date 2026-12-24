@@ -156,6 +156,11 @@ impl Target for Synth {
         });
         Ok(())
     }
+
+    fn control(&self, event: Event) -> Result<(), String> {
+        self.play(event);
+        Ok(())
+    }
 }
 
 impl Audio {
@@ -241,6 +246,20 @@ mod tests {
         audio.fill(&mut out, 2);
         audio.fill(&mut out, 2);
         assert_eq!(peak(&out), 0.0);
+    }
+
+    #[test]
+    fn the_pitch_wheel_bends_a_held_note() {
+        let play = |bend: f32| {
+            let (store, mut audio) = new();
+            audio.prepare(48_000.0);
+            store.note(60, Some(1.0)).unwrap();
+            store.control(Event::PitchBend { value: bend }).unwrap();
+            let mut out = vec![0.0f32; 6000];
+            audio.fill(&mut out, 2);
+            out
+        };
+        assert_ne!(play(0.0), play(1.0));
     }
 
     #[test]

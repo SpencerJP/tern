@@ -107,6 +107,15 @@ pub enum Command {
     NoteOn { note: u8, velocity: f32 },
     #[serde(rename = "note.off")]
     NoteOff { note: u8 },
+    /// A keyboard's pitch wheel, -1 to 1, with 0 in the middle.
+    #[serde(rename = "note.bend")]
+    Bend { value: f32 },
+    /// Its modulation wheel, 0 to 1.
+    #[serde(rename = "note.wheel")]
+    Wheel { value: f32 },
+    /// Channel aftertouch, 0 to 1.
+    #[serde(rename = "note.pressure")]
+    Pressure { value: f32 },
     /// Gives an oscillator (`osc1`, `osc2`, ...) an imported wavetable, or with no data takes
     /// it away. `data` is in the form patches embed.
     #[serde(rename = "wavetable.load")]

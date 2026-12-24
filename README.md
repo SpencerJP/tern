@@ -258,6 +258,10 @@ host, which a phone needs. Saved presets and the current sound are kept in the b
 storage, so they stay on that device, and clearing the site's data removes them. Editing a wavetable with
 many frames drops out, because the table is rebuilt on the audio thread.
 
+To play it from a MIDI keyboard, press **MIDI** in the header and allow access. Keys, velocity, the
+pitch and modulation wheels, aftertouch and the sustain pedal work, and a keyboard plugged in later is
+picked up without reloading. It needs a browser with Web MIDI, which Safari lacks.
+
 Pushing to `main` publishes it to GitHub Pages (`.github/workflows/pages.yml`):
 <https://spencerjp.github.io/tern/>
 
