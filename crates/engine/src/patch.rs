@@ -9,6 +9,7 @@ use crate::{
     modulation::{self, Point, Route},
     params::{Param, Range, layout},
     rack::FxOrder,
+    user_sample::UserSample,
     user_table::UserTable,
 };
 
@@ -31,6 +32,7 @@ pub struct Patch {
 
 /// The key of the imported wavetables in a patch.
 const TABLES: &str = "wavetables";
+const SAMPLE: &str = "sample";
 
 /// The keys of the modulation matrix and the drawn LFO shapes in a patch.
 const MODS: &str = "mod";
@@ -194,6 +196,26 @@ impl Patch {
         if let (Some(map), Ok(value)) = (entry.as_object_mut(), serde_json::to_value(table)) {
             map.insert(format!("osc{}", osc + 1), value);
         }
+    }
+
+    /// The imported recording, with a warning if there is one that cannot be read.
+    pub fn sample(&self) -> (Option<UserSample>, Vec<String>) {
+        match self
+            .rest
+            .get(SAMPLE)
+            .map(|v| serde_json::from_value(v.clone()))
+        {
+            Some(Ok(found)) => (Some(found), Vec::new()),
+            Some(Err(_)) => (None, vec!["sample ignored".into()]),
+            None => (None, Vec::new()),
+        }
+    }
+
+    pub fn set_sample(&mut self, sample: Option<&UserSample>) {
+        match sample.map(serde_json::to_value) {
+            Some(Ok(value)) => self.rest.insert(SAMPLE.to_owned(), value),
+            _ => self.rest.remove(SAMPLE),
+        };
     }
 
     /// The modulation matrix, with a warning for each row that cannot be read.

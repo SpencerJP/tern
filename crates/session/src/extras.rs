@@ -12,7 +12,7 @@ use std::{
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use tern_engine::{
-    Engine, FxOrder, LfoShape, ModTable, Point, Route, Table, UserTable,
+    Engine, FxOrder, LfoShape, ModTable, Point, Route, Sample, Table, UserSample, UserTable,
     modulation::MAX_ROUTES,
     patch::{lfo_source, table_slot},
 };
@@ -27,6 +27,7 @@ enum Change {
     Mods(Box<ModTable>),
     Shape(usize, Option<Box<LfoShape>>),
     Order(FxOrder),
+    Sample(Option<Box<Sample>>),
 }
 
 /// What the audio thread no longer needs. Only ever dropped, away from that thread.
@@ -35,11 +36,13 @@ enum Used {
     Table(Box<Table>),
     Mods(Box<ModTable>),
     Shape(Box<LfoShape>),
+    Sample(Box<Sample>),
 }
 
 struct State {
     /// By oscillator, from 0.
     tables: BTreeMap<usize, UserTable>,
+    sample: Option<UserSample>,
     routes: Vec<Route>,
     lfos: Lfos,
     /// Empty means the usual order.
@@ -72,6 +75,7 @@ pub fn extras() -> (Extras, ExtrasReceiver) {
     let (outgoing, used) = RingBuffer::new(QUEUE);
     let state = State {
         tables: BTreeMap::new(),
+        sample: None,
         routes: Vec::new(),
         lfos: Lfos::new(),
         fx_order: Vec::new(),
@@ -107,6 +111,13 @@ impl State {
             Some(table) => self.tables.insert(osc, table),
             None => self.tables.remove(&osc),
         };
+        Ok(())
+    }
+
+    fn send_sample(&mut self, sample: Option<UserSample>) -> Result<(), String> {
+        let built = sample.as_ref().map(UserSample::build).transpose()?;
+        self.send(Change::Sample(built))?;
+        self.sample = sample;
         Ok(())
     }
 
@@ -175,6 +186,17 @@ impl Extras {
         self.state().tables.clone()
     }
 
+    /// Gives the noise a recording, or takes it away.
+    pub fn load_sample(&self, sample: Option<UserSample>) -> Result<(), String> {
+        self.state().send_sample(sample)?;
+        self.changed();
+        Ok(())
+    }
+
+    pub fn sample(&self) -> Option<UserSample> {
+        self.state().sample.clone()
+    }
+
     pub fn routes(&self) -> Vec<Route> {
         self.state().routes.clone()
     }
@@ -221,11 +243,13 @@ impl Extras {
     pub fn replace(
         &self,
         mut tables: BTreeMap<usize, UserTable>,
+        sample: Option<UserSample>,
         routes: Vec<Route>,
         lfos: Lfos,
         fx_order: Vec<String>,
     ) -> Vec<String> {
         let mut warnings = self.replace_tables(&mut tables);
+        warnings.extend(self.replace_sample(sample));
         warnings.extend(self.replace_routes(routes));
         warnings.extend(self.replace_lfos(lfos));
         warnings.extend(self.replace_order(fx_order));
@@ -245,6 +269,16 @@ impl Extras {
                 self.changed();
             }
         }
+        warnings
+    }
+
+    fn replace_sample(&self, sample: Option<UserSample>) -> Vec<String> {
+        let mut state = self.state();
+        if state.sample == sample {
+            return Vec::new();
+        }
+        let warnings = state.send_sample(sample).err().into_iter().collect();
+        self.changed();
         warnings
     }
 
@@ -291,6 +325,8 @@ impl Extras {
         for (osc, table) in state.tables.clone() {
             let _ = state.send_table(osc, Some(table));
         }
+        let sample = state.sample.clone();
+        let _ = state.send_sample(sample);
         let routes = state.routes.clone();
         let _ = state.send_routes(routes);
         for (name, points) in state.lfos.clone() {
@@ -300,20 +336,21 @@ impl Extras {
         let _ = state.send_order(order);
     }
 
-    /// The tables, routes, shapes and effect order, each as text for storing in a Live set.
-    pub fn to_json(&self) -> [String; 4] {
+    /// The tables, routes, shapes, effect order and sample, each as text for storing in a Live set.
+    pub fn to_json(&self) -> [String; 5] {
         let state = self.state();
         [
             serde_json::to_string(&state.tables),
             serde_json::to_string(&state.routes),
             serde_json::to_string(&state.lfos),
             serde_json::to_string(&state.fx_order),
+            serde_json::to_string(&state.sample),
         ]
         .map(Result::unwrap_or_default)
     }
 
     /// The reverse of `to_json`. Anything missing or unreadable means none.
-    pub fn restore(&self, [tables, routes, lfos, fx_order]: [&str; 4]) -> Vec<String> {
+    pub fn restore(&self, [tables, routes, lfos, fx_order, sample]: [&str; 5]) -> Vec<String> {
         let tables: BTreeMap<String, UserTable> =
             serde_json::from_str(tables).unwrap_or_else(|_| BTreeMap::new());
         // Saved by slot number; older sets used the same form.
@@ -326,6 +363,7 @@ impl Extras {
             .collect();
         self.replace(
             tables,
+            serde_json::from_str(sample).unwrap_or_default(),
             serde_json::from_str(routes).unwrap_or_default(),
             serde_json::from_str(lfos).unwrap_or_default(),
             serde_json::from_str(fx_order).unwrap_or_default(),
@@ -360,6 +398,7 @@ impl ExtrasReceiver {
                 Change::Table(osc, table) => engine.swap_table(osc, table).map(Used::Table),
                 Change::Mods(mods) => Some(Used::Mods(engine.swap_mods(mods))),
                 Change::Shape(source, shape) => engine.swap_shape(source, shape).map(Used::Shape),
+                Change::Sample(sample) => engine.swap_sample(sample).map(Used::Sample),
                 Change::Order(order) => {
                     engine.set_fx_order(order);
                     None
@@ -394,6 +433,8 @@ mod tests {
         let (saved, _audio) = extras();
         let table = UserTable::from_samples("mine", &[0.0, 1.0, 0.0, -1.0]).unwrap();
         saved.load_table(2, Some(table)).unwrap();
+        let hit = UserSample::from_channels("hit", 44_100, &[0.5, -0.5], &[0.5, -0.5]).unwrap();
+        saved.load_sample(Some(hit)).unwrap();
         saved.set_routes(vec![route("lfo1")]).unwrap();
         let shape = vec![[0.0, 0.0, 0.0], [1.0, 1.0, 0.5]];
         saved.set_lfo("lfo1", Some(shape)).unwrap();
@@ -402,10 +443,11 @@ mod tests {
         let text = saved.to_json();
 
         let (again, _audio) = extras();
-        let [a, b, c, d] = &text;
-        assert!(again.restore([a, b, c, d]).is_empty());
+        let [a, b, c, d, f] = &text;
+        assert!(again.restore([a, b, c, d, f]).is_empty());
         assert_eq!(again.to_json(), text);
-        assert!(again.restore(["", "", "", ""]).is_empty());
+        assert!(again.restore(["", "", "", "", ""]).is_empty());
+        assert!(again.sample().is_none());
         assert!(again.fx_order().is_empty());
         assert!(again.tables().is_empty() && again.routes().is_empty() && again.lfos().is_empty());
     }

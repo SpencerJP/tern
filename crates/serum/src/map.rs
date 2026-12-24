@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tern_engine::{Patch, Route, UserTable, layout};
+use tern_engine::{Patch, Route, UserSample, UserTable, layout};
 
 use crate::{Preset, file};
 
@@ -17,6 +17,9 @@ pub struct Knob {
 
 /// Every parameter, in Serum's order (the modulation matrix refers to them by place).
 pub struct Knobs(pub Vec<Knob>);
+
+/// A sound file's rate and its left and right channels.
+pub type Recording = (u32, Vec<f32>, Vec<f32>);
 
 pub struct Imported {
     pub patch: Patch,
@@ -230,7 +233,7 @@ impl Builder<'_> {
         self.set(&format!("osc{n}.warp.amount"), 100.0 * amount);
     }
 
-    fn sub_and_noise(&mut self, noise: &str) {
+    fn sub_and_noise(&mut self) {
         let k = self.knobs;
         if k.on("Osc S On") {
             self.set("sub.on", 1.0);
@@ -257,20 +260,56 @@ impl Builder<'_> {
             self.set("noise.on", 1.0);
             self.set("noise.level", level(k.value("Noise Level")));
             self.set("noise.pan", 2.0 * k.number("Noise Pan"));
-            let lower = noise.to_lowercase();
-            let colour = [("pink", "Pink"), ("brown", "Brown"), ("crackle", "Crackle")]
-                .into_iter()
-                .find_map(|(word, colour)| lower.contains(word).then_some(colour));
-            self.choose("noise.type", colour.unwrap_or("White"));
-            if !lower.contains("white") {
-                let name = if noise.is_empty() { "(default)" } else { noise };
-                self.lose(format!(
-                    "noise sample \"{name}\"; Tern's {} noise plays instead",
-                    colour.unwrap_or("White").to_lowercase()
-                ));
-            }
+            self.set("noise.phase", 100.0 * k.value("Noise Phase"));
+            self.set("noise.random", 100.0 * k.value("Noise RandPhase"));
+            self.noise_pitch();
             let routed = k.on("OscN>Fil");
             self.choose("noise.route", if routed { "Filter 1" } else { "Direct" });
+        }
+    }
+
+    /// Serum shows the pitch in semitones when the noise follows the keys, and as a percentage
+    /// when it does not.
+    fn noise_pitch(&mut self) {
+        let Some(knob) = self.knobs.knob("Noise Pitch") else {
+            return;
+        };
+        let turned = knob.value - 0.5;
+        let tracked = knob.shown.contains('.');
+        let semitones = if tracked {
+            // It plays at its own speed an octave above Tern's middle C.
+            128.0 * turned - 12.0
+        } else if turned >= 0.0 {
+            96.0 * turned
+        } else {
+            384.0 * turned
+        };
+        self.set("noise.track", f32::from(u8::from(tracked)));
+        self.set("noise.tune", semitones.clamp(-96.0, 60.0));
+    }
+
+    /// What the noise plays: the preset's recording, or else the nearest built-in noise.
+    fn noise_source(&mut self, name: &str, found: Option<&UserSample>) {
+        if found.is_some() {
+            self.choose("noise.type", "Sample");
+            // Serum keeps this switch where it cannot be read. Its attacks are hits.
+            if name.starts_with("Attacks") {
+                self.set("noise.oneshot", 1.0);
+            }
+            return;
+        }
+        let lower = name.to_lowercase();
+        let colour = [("pink", "Pink"), ("brown", "Brown"), ("crackle", "Crackle")]
+            .into_iter()
+            .find_map(|(word, colour)| lower.contains(word).then_some(colour))
+            .unwrap_or("White");
+        self.choose("noise.type", colour);
+        if !lower.contains("white") {
+            let name = if name.is_empty() { "(default)" } else { name };
+            self.lose(format!(
+                "noise sample \"{name}\"; Tern's {} noise plays instead",
+                colour.to_lowercase()
+            ));
         }
     }
 
@@ -839,12 +878,14 @@ fn is_triangle(shape: &[file::Point]) -> bool {
         })
 }
 
-/// `table` reads a wavetable named relative to Serum's Tables folder.
+/// `table` reads a wavetable named relative to Serum's Tables folder, and `recording` a noise
+/// sample from its Noises folder.
 pub fn import(
     name: &str,
     preset: &Preset,
     knobs: &Knobs,
     table: &dyn Fn(&str) -> Result<Vec<f32>, String>,
+    recording: &dyn Fn(&str) -> Result<Recording, String>,
 ) -> Result<Imported, String> {
     if knobs.knob("Osc A On").is_none() {
         return Err("these do not look like Serum's parameters".into());
@@ -883,7 +924,22 @@ pub fn import(
             };
         builder.oscillator(osc + 1, letter, state);
     }
-    builder.sub_and_noise(&preset.table_name(2));
+    builder.sub_and_noise();
+    let mut sample = None;
+    if knobs.on("Osc N On") {
+        let file = preset.table_name(2);
+        let stem = file.rsplit(['/', '\\']).next().unwrap_or(&file);
+        let stem = stem.strip_suffix(".wav").unwrap_or(stem);
+        // Plain white noise is the same from Tern's own.
+        if !file.is_empty() && !file.to_lowercase().contains("white") {
+            sample = recording(&file)
+                .and_then(|(rate, left, right)| {
+                    UserSample::from_channels(stem, rate, &left, &right)
+                })
+                .ok();
+        }
+        builder.noise_source(&file, sample.as_ref());
+    }
     builder.envelopes();
     if knobs.on("Filter On") {
         let serum = Filter {
@@ -908,6 +964,7 @@ pub fn import(
     for (osc, found) in &loaded {
         patch.set_table(*osc, found);
     }
+    patch.set_sample(sample.as_ref());
     patch.set_routes(&routes);
     patch.set_lfos(&drawn);
     let order = [

@@ -239,6 +239,7 @@ pub fn capture(target: &dyn Target, name: &str) -> Patch {
         for (osc, table) in extras.tables() {
             patch.set_table(osc, &table);
         }
+        patch.set_sample(extras.sample().as_ref());
         patch.set_routes(&extras.routes());
         patch.set_lfos(&extras.lfos());
         patch.set_fx_order(&extras.fx_order());
@@ -359,6 +360,8 @@ fn load_preset(session: &Session, name: &str) -> Result<Loaded, String> {
     problems.extend(more);
     let (tables, more) = patch.tables();
     problems.extend(more);
+    let (sample, more) = patch.sample();
+    problems.extend(more);
     let (routes, more) = patch.routes();
     problems.extend(more);
     let (lfos, more) = patch.lfos();
@@ -367,7 +370,7 @@ fn load_preset(session: &Session, name: &str) -> Result<Loaded, String> {
     problems.extend(more);
     let target = &session.target;
     if let Some(extras) = target.extras() {
-        problems.extend(extras.replace(tables.into_iter().collect(), routes, lfos, order));
+        problems.extend(extras.replace(tables.into_iter().collect(), sample, routes, lfos, order));
     }
     let mut wanted = Vec::new();
     for (param, value) in layout().params.iter().zip(values) {

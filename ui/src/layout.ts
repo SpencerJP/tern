@@ -53,7 +53,7 @@ const PLANS: Record<string, Plan[]> = {
   ],
   sub: [{ title: "Wave", icon: "wave", ids: ["shape"], names: { shape: "" } }, TUNING, PHASE, OUTPUT],
   noise: [
-    { title: "Wave", icon: "wave", ids: ["type", "track", "oneshot"], names: { type: "" } },
+    { title: "Wave", icon: "wave", ids: ["type", "tune", "track", "oneshot"], names: { type: "" } },
     PHASE,
     OUTPUT,
   ],

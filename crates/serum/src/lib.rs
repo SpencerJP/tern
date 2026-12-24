@@ -10,4 +10,4 @@ pub mod host;
 pub mod map;
 
 pub use file::Preset;
-pub use map::{Imported, Knobs, import};
+pub use map::{Imported, Knobs, Recording, import};

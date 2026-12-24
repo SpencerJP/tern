@@ -9,7 +9,7 @@ const JOIN: Duration = Duration::from_millis(600);
 const DEPTH: usize = 200;
 
 /// The wavetables, routes, LFO shapes and effect order, as `Extras::to_json` gives them.
-pub type ExtrasText = [String; 4];
+pub type ExtrasText = [String; 5];
 
 /// What one edit changed, each as (before, after).
 #[derive(Debug, Clone, Default, PartialEq)]

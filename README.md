@@ -134,10 +134,11 @@ never overwritten. One file prints everything that was left out or approximated;
 tally. Options: `-o` for another file or folder, `--serum` for Serum's DLL, `--tables` for its
 wavetable folder.
 
-Expect a starting point, not a copy. Tern has fewer modules than Serum: there is no noise sample,
-and some filter slopes are swapped for the nearest one. Imported presets ignore how hard a note is played
+Expect a starting point, not a copy. Tern has fewer modules than Serum,
+and some filter slopes are swapped for the nearest one. A preset's noise sample is stored in the
+patch and played by the noise source (**Type: Sample**). Imported presets ignore how hard a note is played
 unless the preset routes velocity, as in Serum (**Velocity** on the Master page). Imported presets embed their
-wavetables, which are Xfer's or the preset author's, so keep them to yourself.
+wavetables and noise samples, which are Xfer's or the preset author's, so keep them to yourself.
 
 ## Effects
 

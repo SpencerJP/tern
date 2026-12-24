@@ -91,6 +91,8 @@ impl Synth {
         self.rename(&patch.name);
         let (found, more) = patch.tables();
         warnings.extend(more);
+        let (sample, more) = patch.sample();
+        warnings.extend(more);
         let (routes, more) = patch.routes();
         warnings.extend(more);
         let (lfos, more) = patch.lfos();
@@ -98,7 +100,7 @@ impl Synth {
         let tables = found.into_iter().collect();
         let (order, more) = patch.fx_order();
         warnings.extend(more);
-        warnings.extend(self.extras.replace(tables, routes, lfos, order));
+        warnings.extend(self.extras.replace(tables, sample, routes, lfos, order));
         // The patch and the extras warn about the same things.
         warnings.dedup();
         Ok(warnings)

@@ -263,6 +263,8 @@ fn render_file(options: &Options) -> Result<(), Failure> {
     let (found, warnings) = patch.tables();
     warnings.iter().for_each(|w| eprintln!("warning: {w}"));
     let mut tables: BTreeMap<usize, UserTable> = found.into_iter().collect();
+    let (sample, warnings) = patch.sample();
+    warnings.iter().for_each(|w| eprintln!("warning: {w}"));
     for entry in &options.tables {
         let bad = || Failure::Usage(format!("expected osc1=file.wav, got `{entry}`"));
         let (osc, file) = entry.split_once('=').ok_or_else(bad)?;
@@ -312,6 +314,7 @@ fn render_file(options: &Options) -> Result<(), Failure> {
         }
     }
     let settings = render::Settings {
+        sample,
         values,
         tables,
         routes,

@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use tern_engine::{
-    Engine, EngineConfig, Event, Point, Route, Setup, TimedEvent, Transport, UserTable, layout,
+    Engine, EngineConfig, Event, Point, Route, Setup, TimedEvent, Transport, UserSample, UserTable,
+    layout,
 };
 
 use crate::wav::Audio;
@@ -82,6 +83,7 @@ pub struct Settings {
     pub values: Vec<f32>,
     /// Imported wavetables by oscillator, from 0.
     pub tables: BTreeMap<usize, UserTable>,
+    pub sample: Option<UserSample>,
     pub routes: Vec<Route>,
     pub lfos: BTreeMap<String, Vec<Point>>,
     /// Effect names, first to last. Empty means the usual order.
@@ -118,6 +120,7 @@ pub fn render(settings: &Settings) -> Audio {
         &Setup {
             values: &settings.values,
             tables: settings.tables.iter().map(|(o, t)| (*o, t)).collect(),
+            sample: settings.sample.as_ref(),
             routes: &settings.routes,
             lfos: &settings.lfos,
             fx_order: &settings.fx_order,
@@ -166,6 +169,7 @@ mod tests {
         Settings {
             values,
             tables: BTreeMap::new(),
+            sample: None,
             routes: Vec::new(),
             lfos: BTreeMap::new(),
             fx_order: Vec::new(),
