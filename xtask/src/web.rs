@@ -27,22 +27,16 @@ pub fn pack() -> Result {
     ] {
         std::fs::copy(root().join(from), out.join(to)).map_err(|e| format!("{from}: {e}"))?;
     }
-    notices(&out)?;
+    notices("tern-web", &out)?;
     println!("{}", out.display());
     Ok(())
 }
 
 /// Writes `licences.txt`: the notices of everything built into the page, which their licences ask
-/// to travel with it.
-fn notices(out: &std::path::Path) -> Result {
+/// to travel with it. `package` is the crate that holds the rest.
+pub(crate) fn notices(package: &str, out: &std::path::Path) -> Result {
     let mut command = cargo();
-    command.args([
-        "tree",
-        "-p",
-        "tern-web",
-        "--target",
-        "wasm32-unknown-unknown",
-    ]);
+    command.args(["tree", "-p", package, "--target", "wasm32-unknown-unknown"]);
     command.args(["-e", "normal", "--prefix", "none", "--format", "{p}"]);
     let tree = read_output(command)?;
     let mut command = cargo();

@@ -83,9 +83,10 @@ pub(crate) fn folder(from: &std::path::Path) -> Result<HashMap<String, File>> {
                 _ => "application/octet-stream",
             };
             let bytes = std::fs::read(&path).map_err(fail)?;
-            let address = match address.as_str() {
-                "/index.html" => "/".into(),
-                _ => address,
+            // A folder's address gives its page.
+            let address = match address.strip_suffix("/index.html") {
+                Some(folder) => format!("{folder}/"),
+                None => address,
             };
             into.insert(address, File { kind, bytes });
         }
@@ -146,8 +147,14 @@ fn hide_folders() -> String {
 }
 
 pub(crate) fn build() -> Result {
+    build_wasm(&["build", "-p", "tern-web"])
+}
+
+/// Runs cargo for the browser's kind of machine, with a release build.
+pub(crate) fn build_wasm(args: &[&str]) -> Result {
     let status = cargo()
-        .args(["build", "--release", "-p", "tern-web"])
+        .args(args)
+        .arg("--release")
         .args(["--target", "wasm32-unknown-unknown"])
         .args(["--config", &hide_folders()])
         .status()
