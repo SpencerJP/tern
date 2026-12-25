@@ -1,0 +1,271 @@
+# Tern Studio: a piano roll and arrangement view
+
+Plan, 2026-12-26. "Studio" is a working name. It adds to PLAN.md and does not replace it: the rules in CLAUDE.md, and PLAN.md's B3 (threads) and B11 (tests), apply here too.
+
+- **Part 1** is for you: what gets built, and the decisions that would be expensive to change later.
+- **Part 2** is the engineering spec.
+- **Part 3** is the milestones, S0 to S8. S2 is the proof of concept, and ends in a decision to go on or stop.
+
+---
+
+# Part 1: Decisions
+
+## 1.1 Summary
+
+| Question | Decision | Why |
+|---|---|---|
+| Where does it run? | Its own web page, at `studio/` under the synth's address | You choose by which page you open |
+| Can Tern run on the web without it? | Always. The synth keeps its page and address, and downloads nothing of the studio's. This is permanent, not a stage | It is useful alone, starts faster, and proves the synth does not depend on the studio |
+| What does Ableton load? | Only the synth. `cargo xtask check` fails if the plugin could load more | See 2.2 |
+| Which way may code depend? | The studio uses Tern. Tern never knows the studio exists | Delete the studio's folders and Tern must still build (2.2) |
+| Where is the code? | Two new crates, `song` and `studio`, and one UI folder, `ui/src/studio/` | The document and the sound have different jobs, and run on different threads |
+| What is an instrument? | The existing synth, unchanged, one per track | Every preset and every later synth feature works at once |
+| Where are notes timed? | In Rust, on the audio thread | JavaScript timers drift and stall |
+| Where are songs edited? | In Rust, off the audio thread. The audio thread gets a finished list of notes | A big song must not be able to interrupt the sound |
+| How is musical time stored? | Whole ticks, 960 to a quarter note | Whole numbers cannot drift; 960 divides into triplets and 128th notes |
+| One track or many? | The format and the player hold a list from the first day. The proof of concept shows one | Adding tracks to a one-track design is the most expensive change on the list |
+
+## 1.2 Can a browser carry it?
+
+Measured on this PC (i7-12700KF) on 2026-12-26: the current web build run in Node, which has Chrome's JavaScript engine, at 48 kHz. One thread does all the work. 100% is the point where sound breaks up; real use needs a wide margin below it.
+
+| Case | Share of real time |
+|---|---|
+| One built-in preset, silent | 0.1% to 0.8% |
+| One built-in preset, 4 notes held | 0.3% to 6.5%, median about 1.7% |
+| 8 instruments, 4 notes each | 15% |
+| 16 instruments, 4 notes each | 32% |
+
+| Memory | |
+|---|---|
+| First synth | 18 MB, mostly the built-in wavetables |
+| Each further synth, if they share one WebAssembly memory | 3.7 MB |
+| Each further synth, if each has its own | 20 MB |
+
+So a PC like this one has room for a 16-track song of ordinary presets, and all the instruments should live in one WebAssembly instance. Not measured: a phone, a slow laptop, or a real audio callback, which also has to survive its worst block. Heavy imported presets will cost more than the built-in ones.
+
+## 1.3 Left out on purpose
+
+Audio clips, recording a microphone, other companies' plugins, video, working together online, and Live set import. The format leaves room for audio clips and other instruments (2.3). The rest is not planned for.
+
+---
+
+# Part 2: Engineering spec
+
+## 2.1 Shape
+
+```text
+ page (main thread)                              audio thread (one worklet)
+ +--------------------------------+              +------------------------------------+
+ | ui/src/studio  React + canvas  |              | studio.wasm  (crates/studio)       |
+ |      | edits       ^ news      |              |                                    |
+ |      v             |           | track notes  |  Player: playhead, loop, cursors   |
+ | song.wasm  (crates/song)       | -----------> |     | notes on and off             |
+ |   document, undo, compile      | play, seek   |     v                              |
+ |                                | -----------> |  Track 1: Session + Synth -> strip |
+ |                                | playhead,    |  Track 2: Session + Synth -> strip |
+ |                                | <-- meters   |     v                              |
+ | ui/src  synth editor           | synth        |  Mix -> output                     |
+ |   for the selected track       | <- messages->|                                    |
+ +--------------------------------+              +------------------------------------+
+```
+
+```text
+ dsp <- engine <- session <- { shell, web, cli }     Tern, complete by itself
+                     ^
+                     '------ studio -> song          added on top; nothing above points here
+```
+
+- **`crates/song`**: the document, edits, undo, saving, and turning the document into lists of notes. Plain data in, plain data out. It knows nothing of the engine, so it builds to a small WebAssembly file of its own and can move into a worker later without changing its interface.
+- **`crates/studio`**: the player, tracks and mixer. Native code can use it as well as the browser, so songs are tested with `cargo test` and rendered by a small program of its own, `tern-studio`. The `tern` CLI does not gain a song command, because that would tie it to the studio. Rendering without a browser matters because Claude cannot hear.
+
+## 2.2 Tern without the studio
+
+There are three ways to start Tern, and only one includes the studio:
+
+| Start | Gets | Loads |
+|---|---|---|
+| The plugin in Ableton | Synth | `tern-shell` and `ui/dist` |
+| The web page, `/tern/` | Synth | `tern.wasm` and the synth's UI, as today |
+| The studio page, `/tern/studio/` | Synth, piano roll and arrangement | `studio.wasm`, `song.wasm`, and the synth's UI as a part |
+
+The two web pages are separate builds in separate folders. They share saved presets, so a sound made in one can be used in the other. Each keeps its own current work, so opening the studio never changes the sound you left in the synth. The studio reads and writes presets in the synth's storage format; the synth knows nothing of songs.
+
+**The proof: `cargo xtask alone`.** It copies the repository without `crates/song`, `crates/studio` and `ui/src/studio`, then builds the plugin, the CLI and the synth's web page from the copy and runs their tests. If Tern has come to need the studio in any way, this fails. It is slow, so it runs at the end of each milestone and before publishing.
+
+Quicker checks, in every `cargo xtask check`:
+
+1. `dependency_rules` in `xtask/src/checks.rs` refuses `tern-song` or `tern-studio` as a dependency of any other crate.
+2. Nothing in `ui/src` outside `ui/src/studio/` may import from it.
+3. Shared code has no "is this the studio?" switch. Where the studio needs something different, it passes it in, as with the socket in 2.6.
+
+**Publishing.** `cargo xtask studio` serves the studio to this computer. `cargo xtask web --pack` builds only the synth, so pushing to `main` does not publish the studio. When you decide to publish it, it is added in its own folder and the synth's address and files stay the same. A plain link between the two pages can come then.
+
+## 2.3 The song document
+
+```json
+{
+  "format": 1,
+  "next_id": 7,
+  "tempo": [{ "at": 0, "bpm": 120.0 }],
+  "meter": [{ "at": 0, "beats": 4, "unit": 4 }],
+  "loop": { "start": 0, "end": 15360, "on": true },
+  "tracks": [{
+    "id": 1, "name": "Bass", "gain_db": 0.0, "pan": 0.0, "mute": false, "solo": false,
+    "instrument": { "kind": "tern", "patch": "<key of a stored patch>" },
+    "clips": [{
+      "id": 2, "at": 0, "length": 15360,
+      "content": { "kind": "notes", "loop": 3840, "offset": 0,
+        "notes": [{ "id": 3, "at": 0, "length": 480, "note": 36, "velocity": 0.8 }] }
+    }]
+  }]
+}
+```
+
+Rules that later work depends on:
+
+- **Everything has an ID that is never used again.** Edits, selection and undo name things by ID, never by position in a list.
+- **Tempo and meter are lists**, though the first version allows one entry in each.
+- **`kind` marks the places that will grow.** An unknown instrument or clip kind is kept when the song is saved, is silent, and gives a warning. Automation will be another list on the track.
+- **Two notes of one pitch in one clip never overlap.** The engine ends notes by pitch, so an overlap would cut off the wrong one. An edit that would cause one shortens the earlier note.
+- **A clip owns its notes**, as in Live. Copies are independent. Linked copies can be added later as a new content kind.
+- **Patches are stored beside the song, not inside it.** Imported patches run to megabytes, and moving one note must not write them all again. An exported file bundles them.
+- Values from a file are checked and limited on loading. A bad file gives an error, never a crash.
+
+**Edits** are small operations (`notes.add`, `notes.move`, `clip.split`, and so on), each of which returns its exact opposite. Undo is a list of those, so its cost depends on the edit and not on the size of the song. A drag is drawn by the page alone and sent as one edit when it ends.
+
+The synth keeps the undo it has. At first, Undo acts on whichever view you are working in; one shared history is a decision for S5.
+
+## 2.4 From document to audio thread
+
+`song` compiles each track to a flat, sorted list, with clips cut, looped and laid end to end:
+
+```rust
+#[repr(C)]
+struct Note { at: u32, end: u32, note: u8, velocity: u8, _spare: u16 }
+```
+
+- Only changed tracks are compiled and sent.
+- The bytes are copied into a spare buffer and swapped in between blocks. No JSON is read on the audio thread for this. Natively, the swap uses a ring and a trash ring, as wavetables do now.
+- The list never lives in the UI's state, and the UI never sees the player's.
+
+## 2.5 The player
+
+- The playhead is a sample count. The sample for a tick is always worked out from the tempo map, never by adding up, so an hour in is as exact as the first bar.
+- For each track it renders up to the next note, applies it, and goes on, as the plugin does in `crates/shell/src/lib.rs`. Nothing is queued, so nothing can overflow.
+- At one tick, note-offs come before note-ons. The loop point can fall anywhere inside a block.
+- **It remembers which notes it has started, per track.** Stop, seek, loop, mute and a swapped list each end exactly those that should no longer sound. Keys you are holding yourself are left alone.
+- Playing from the middle of a held note does not start that note, at first.
+- Tracks render into buffers of their own and share nothing they can change. That is what lets S8 skip, freeze or spread them over threads.
+
+## 2.6 Changes to existing code
+
+All small, all landing on `main` by themselves before the studio needs them, and none changing how the plugin or the synth page sounds.
+
+| Where | Change | Why |
+|---|---|---|
+| `session/src/synth.rs` | Split `Audio::fill_with` into begin, render and end steps, with notes and a `Transport` allowed between them | It passes no note times and no tempo today |
+| `session/src/synth.rs` | `synth::new` takes a random seed | Two tracks with one patch would otherwise have identical random phases |
+| `engine` `Transport` | An optional song position. Free-running LFOs use it when it is there | They follow a clock that starts at reset, so bar 9 would sound different depending on where you pressed play. The plugin leaves it out, so Live sets do not change |
+| `engine` | `Engine::asleep()` | Lets silent tracks be skipped |
+| `web/src/kept.rs`, `edits()` in `app.rs` | Move to `session` | Both pages need them |
+| `ui/src/connection.ts` | The page's entry point supplies the socket | It connects as soon as it is imported, which would start a second synth |
+
+**The synth editor needs no rewrite.** Its messages do not change; the studio wraps each with a track ID. Choosing a track reconnects the editor to that track's session, which already replies with everything to draw. A MIDI keyboard plays the chosen track by the same path. Only the chosen track is asked for changes.
+
+## 2.7 The page
+
+- The roll and the arrangement are drawn on canvas in three layers: grid, notes, playhead. Moving the playhead redraws only its own layer.
+- Only what is on screen is drawn, found by binary search in lists sorted by time.
+- The audio thread reports its position about every 16 ms. The page estimates between reports, allowing for the output delay, so what you see matches what you hear.
+- React draws the toolbars and panels, and does not re-render for the playhead or during a drag.
+- Both views share one module for zoom, scroll, snap and selection. Mouse, touch and keyboard all go through it from the start.
+- Every action also works from the keyboard, and the selected note is described in text, since a canvas says nothing to a screen reader.
+
+## 2.8 Known limits, accepted for now
+
+| Limit | Plan |
+|---|---|
+| All instruments share one thread | S8. Threads in a browser need two HTTP headers that GitHub Pages cannot send, so it would mean another host or a workaround |
+| Loading a preset happens on the audio thread, and can click while a song plays | Exists today. S4 measures it; S8 moves the work off if it is bad |
+| Saving a patch happens there too: about 1 ms for a small one, of the 2.7 ms in a block | While playing, wait until the song stops |
+| A phone will run out of room early | S8 |
+
+## 2.9 Tests
+
+| Test | Checks |
+|---|---|
+| **Exact start** | A note at tick T sounds at the sample the tempo map gives, at 44.1, 48 and 96 kHz |
+| **Block size** | One song rendered in blocks of 1, 17, 128 and 2048 matches |
+| **No drift** | The last note of a one-hour song is on its exact sample |
+| **No stuck notes** | Random edits, seeks, loops, mutes and stops during playback, then stop: every voice is released |
+| **Same from anywhere** | After a seek, the note events match those of playing through |
+| **No allocation** | Play, seek, loop and swap neither allocate nor free, tested natively |
+| **Undo** | Any random series of edits, all undone, gives back the same document; redone, the same result |
+| **Files** | Round trip; unknown kinds kept; damaged files refused without a crash |
+| **Tern alone** | `cargo xtask alone`, and the checks in 2.2 |
+
+**Budgets**, on this PC: player and mixer under 1% with 16 tracks and 10,000 notes; an edit in a 10,000-note song compiled and sent within 5 ms; the roll scrolls at 60 frames a second with 2,000 notes in view. These are targets, to be adjusted with evidence.
+
+---
+
+# Part 3: Milestones
+
+One at a time. Each ends in something you can run, with `check`, `test` and `alone` passing. Work happens in a `feat/studio` worktree, except the changes in 2.6.
+
+### S0. Groundwork
+The changes in 2.6, the two empty crates, the checks in 2.2 and `cargo xtask alone`.
+
+**Done when:** every existing test still passes, rendered presets are identical to before, `alone` passes, and making the plugin or the synth page use the studio on purpose makes the checks fail.
+
+### S1. A song without a screen
+The document, notes and clips, compile, the player, and `tern-studio render song.json -o out.wav`.
+
+**Done when:** the tests in 2.9 for timing, stuck notes, allocation and files pass, and you have listened to a rendered loop.
+
+### S2. Proof of concept
+`cargo xtask studio` opens a page with play, stop, tempo, a four-bar loop and a plain piano roll: add, move, resize and delete notes with mouse or touch, while it plays. One track, with any preset. Undo. It remembers the song on reload.
+
+**Decision gate, needs the user.** Use it on your PC and your phone, then decide whether to go on, change course or stop:
+1. Does it stay in time, with no clicks, while you edit?
+2. Is the delay between editing a note and hearing it acceptable?
+3. Does drawing notes by touch feel workable, or should phones only play and tweak?
+4. Is it fun enough to be worth S3 to S8?
+
+### S3. A real piano roll
+Box selection, copy and paste, velocity, snap and triplets, quantise, zoom, and keyboard shortcuts. Recording from the on-screen or MIDI keyboard with a metronome and count-in, corrected for output delay.
+
+**Done when:** you can write a bassline without missing something you would use in Live.
+
+### S4. Several tracks
+Add, remove, reorder and name tracks; the synth editor for the chosen one; volume, pan, mute, solo and level meters.
+
+**Done when:** eight tracks play together within budget, and changing track never interrupts the sound. Measure preset loading during playback here.
+
+### S5. Arrangement view
+Clips on a timeline: move, resize, split, duplicate and loop. Opening one shows it in the roll. Decide on shared undo.
+
+**Done when:** a full song with an intro, a drop and an outro can be built with the mouse only.
+
+### S6. Songs as files
+A song list, a song file with its patches, WAV export (faster than real time, on another thread, with the same player), and MIDI file import and export.
+
+**Done when:** an exported WAV matches `tern-studio render`, and an exported MIDI file opens in Live with the notes in place.
+
+Imported Serum presets carry other people's wavetables and samples. A song file using them carries those too, so the export says so.
+
+### S7. Automation
+Lanes for any synth parameter, by its permanent ID, and for volume and pan. Automation is applied in steps of at most 32 samples and smoothed. Turning a knob that is automated takes over until you press play again or choose to go back, as in Live. Tempo changes come here too.
+
+**Done when:** a filter sweep over eight bars is smooth, and sounds the same from any starting point.
+
+### S8. Slow machines
+Measure on a phone and a slow laptop first, then do what the numbers favour, cheapest first:
+1. Skip silent tracks.
+2. Fewer voices and lower quality while playing, full quality for export.
+3. Freeze a track: render it to audio once and play that.
+4. Load presets off the audio thread.
+5. Spread tracks over threads.
+
+### Then: publish, or not
+Decide whether the studio goes on the web beside the synth, and whether the pages link to each other. Tern by itself stays available on the web and in Ableton in every case.
