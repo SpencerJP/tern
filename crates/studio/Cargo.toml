@@ -12,5 +12,8 @@ workspace = true
 [dependencies]
 tern-dsp.workspace = true
 tern-engine.workspace = true
+tern-protocol.workspace = true
 tern-session.workspace = true
 tern-song = { path = "../song" }
+# The messages between a track's synth and its editor.
+serde_json.workspace = true

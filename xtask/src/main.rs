@@ -22,6 +22,7 @@ cargo xtask <command>
   speed --pack        write that page to target/speed-page, for a web host
   web                 the synth wholly in a browser, served to this computer
   web --pack          write it to target/web, for a web host
+  studio              the synth and the studio in a browser, served to this computer
   ui                  start the UI dev server (for Tern Dev, or a browser)
   gen                 rewrite the UI's types from the Rust protocol
   check               formatting, lints, TypeScript types, dependency rules
@@ -56,6 +57,7 @@ fn main() -> ExitCode {
         ["speed", "--pack"] => speed::pack(),
         ["web"] => web::serve(),
         ["web", "--pack"] => web::pack(),
+        ["studio"] => studio::serve(),
         ["gen"] => build::gen_types(),
         ["check"] => checks::check(),
         ["test"] => checks::test(),

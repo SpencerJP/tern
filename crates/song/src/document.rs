@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 /// Ticks in a quarter note. It divides evenly into triplets and 128th notes.
 pub const TICKS: u32 = 960;
@@ -141,7 +142,7 @@ pub struct Pattern {
     pub notes: Vec<Note>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 pub struct Note {
     pub id: Id,
     /// From the pattern's start.
@@ -183,6 +184,45 @@ impl File {
 }
 
 impl Song {
+    /// A new song: one track with an empty clip of four bars, which repeats.
+    pub fn start() -> Self {
+        let length = 4 * 4 * TICKS;
+        let clip = Clip {
+            id: 2,
+            at: 0,
+            length,
+            content: Content::Notes(Pattern {
+                cycle: length,
+                offset: 0,
+                notes: Vec::new(),
+            }),
+        };
+        let track = Track {
+            id: 1,
+            name: "Track 1".into(),
+            gain_db: 0.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            instrument: Instrument::Tern {
+                patch: "factory/Rubber Band".into(),
+            },
+            clips: vec![clip],
+        };
+        Self {
+            format: FORMAT,
+            next_id: 3,
+            tempo: vec![Tempo { at: 0, bpm: 120.0 }],
+            meter: four_four(),
+            cycle: Some(Cycle {
+                start: 0,
+                end: length,
+                on: true,
+            }),
+            tracks: vec![track],
+        }
+    }
+
     /// Puts right what can be, and refuses the rest.
     pub fn settle(&mut self) -> Result<Vec<String>, String> {
         if self.format == 0 {

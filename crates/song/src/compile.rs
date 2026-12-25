@@ -7,17 +7,40 @@ use crate::document::{Content, Track};
 /// cannot use up the memory.
 pub const MOST_NOTES: usize = 1 << 20;
 
-/// A note as played, in ticks from the start of the song. Its layout is fixed, because lists of
-/// these cross from one WebAssembly memory to another.
-#[repr(C)]
+/// A note as played, in ticks from the start of the song.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Played {
     pub at: u32,
     /// Always after `at`.
     pub end: u32,
     pub velocity: f32,
-    /// A `u32` so that there are no gaps between fields. Always below 128.
+    /// Always below 128.
     pub note: u32,
+}
+
+impl Played {
+    /// Lists of these cross from one WebAssembly memory to another as bytes.
+    pub fn to_bytes(self) -> [u8; 16] {
+        let words = [self.at, self.end, self.velocity.to_bits(), self.note];
+        let mut bytes = [0; 16];
+        for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *to = word.to_le_bytes();
+        }
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Vec<Self> {
+        let (notes, _) = bytes.as_chunks::<16>();
+        let read =
+            |b: &[u8; 16], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let note = |b| Self {
+            at: read(b, 0),
+            end: read(b, 4),
+            velocity: f32::from_bits(read(b, 8)),
+            note: read(b, 12),
+        };
+        notes.iter().map(note).collect()
+    }
 }
 
 /// The notes in the order they start. No two of one pitch overlap. `track` must be settled, as it

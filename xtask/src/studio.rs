@@ -7,13 +7,65 @@ use std::{
     process::Command,
 };
 
-use crate::util::{Result, cargo, root, run};
+use crate::{
+    speed,
+    util::{Result, cargo, pnpm, root, run},
+    web,
+};
 
 /// Everything that is the studio's alone, except its lines in this tool.
 const FOLDERS: [&str; 3] = ["crates/song", "crates/studio", "ui/src/studio"];
 const CRATES: [&str; 2] = ["tern-song", "tern-studio"];
+const PORT: u16 = 5182;
 /// Folders that builds make.
 const MADE: [&str; 3] = ["target", "node_modules", "dist"];
+
+/// Writes the page's types from the song crate's.
+pub fn gen_types() -> Result {
+    if !root().join("crates/song").exists() {
+        return Ok(());
+    }
+    let mut command = cargo();
+    command.env("TERN_WRITE_TYPES", "1");
+    let args = ["test", "--quiet", "--package", "tern-song"];
+    run(command, args.into_iter().chain(["generated_types"]))
+}
+
+/// Writes `target/web`, the synth's page as ever, and `target/web/studio` beside it.
+fn pack() -> Result<PathBuf> {
+    web::pack()?;
+    // Only here are these made into libraries for a page; elsewhere they are plain crates.
+    for args in [
+        &["rustc", "-p", "tern-song", "--features", "page"][..],
+        &["rustc", "-p", "tern-studio"],
+    ] {
+        let library = ["--lib", "--crate-type", "cdylib"];
+        speed::build_wasm(&[args, &library].concat())?;
+    }
+    let web = root().join("target/web");
+    let build = ["exec", "vite", "build", "src/studio", "--mode", "web"];
+    // Addresses are from the page's own folder.
+    let to = ["--base", "./", "--config", "vite.config.ts"];
+    let into = ["--outDir", "../../../target/web/studio", "--emptyOutDir"];
+    run(pnpm(), build.into_iter().chain(to).chain(into))?;
+    let out = web.join("studio");
+    let wasm = "target/wasm32-unknown-unknown/release";
+    for (from, to) in [
+        ("ui/src/studio/worklet.js".into(), "worklet.js"),
+        (format!("{wasm}/tern_song.wasm"), "song.wasm"),
+        (format!("{wasm}/tern_studio.wasm"), "studio.wasm"),
+    ] {
+        fs::copy(root().join(&from), out.join(to)).map_err(|e| format!("{from}: {e}"))?;
+    }
+    web::notices("tern-studio", &out)?;
+    Ok(web)
+}
+
+pub fn serve() -> Result {
+    let folder = pack()?;
+    println!("The studio is at http://127.0.0.1:{PORT}/studio/, and the synth at /");
+    speed::serve(speed::folder(&folder)?, PORT, false)
+}
 
 fn output(mut command: Command) -> Result<Vec<u8>> {
     let output = command.output().map_err(|e| e.to_string())?;

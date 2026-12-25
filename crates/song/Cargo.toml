@@ -7,8 +7,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The functions a web page calls. Not for crates that use this one, or they would export them too.
+page = []
+
 # No engine: a song is edited and saved without making a sound.
 [dependencies]
+# The page's types, written from the Rust ones as the protocol's are.
+ts-rs = "=12.0.1"
 serde.workspace = true
 # Keeps what a song has that this version does not know.
 serde_json.workspace = true

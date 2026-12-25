@@ -2435,14 +2435,17 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
 name = "tern-studio"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tern-dsp",
  "tern-engine",
+ "tern-protocol",
  "tern-session",
  "tern-song",
 ]

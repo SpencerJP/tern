@@ -1,0 +1,328 @@
+//! The song for a web page, off the audio thread. JavaScript writes into `song_input`, calls one of
+//! these, and reads what it has to say from `song_output`. Each returns the length of that.
+//!
+//! Notes go out as plain numbers and not JSON, because a song can have thousands of them and they
+//! are read after every edit.
+
+use std::cell::RefCell;
+
+use serde::Serialize;
+use ts_rs::TS;
+
+use crate::{
+    Content, Done, Edit, Editor, File, Id, Instrument, Song, compile,
+    document::{Cycle, Note},
+};
+
+/// Longest input: a song file.
+const LONGEST: usize = 1 << 26;
+
+#[derive(Default)]
+struct Page {
+    editor: Option<Editor>,
+    input: Vec<u8>,
+    output: Vec<u8>,
+}
+
+thread_local! {
+    static PAGE: RefCell<Page> = RefCell::default();
+}
+
+/// The answer to an edit, an undo or a question.
+#[derive(Debug, Serialize, TS)]
+pub struct SongReply {
+    /// Why nothing was done.
+    error: Option<String>,
+    /// The notes an edit made.
+    ids: Vec<Id>,
+    /// The tracks whose notes have changed, and have to be sent to the player again.
+    tracks: Vec<Id>,
+    song: Option<SongInfo>,
+}
+
+/// A song without its notes.
+#[derive(Debug, Serialize, TS)]
+pub struct SongInfo {
+    bpm: f64,
+    /// Beats in a bar, and which note is one.
+    beats: u32,
+    unit: u32,
+    #[serde(rename = "loop")]
+    cycle: Option<LoopInfo>,
+    tracks: Vec<TrackInfo>,
+    undo: bool,
+    redo: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct LoopInfo {
+    start: u32,
+    end: u32,
+    on: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct TrackInfo {
+    id: Id,
+    name: String,
+    /// The key of its patch, if its instrument is one this version has.
+    patch: Option<String>,
+    clips: Vec<ClipInfo>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct ClipInfo {
+    id: Id,
+    at: u32,
+    length: u32,
+    /// The length of the notes that repeat in it, or 0 if it has none that this version can read.
+    #[serde(rename = "loop")]
+    cycle: u32,
+}
+
+/// The types above for the page, written by `cargo xtask gen`.
+pub fn typescript() -> String {
+    let config = ts_rs::Config::default();
+    let types = [
+        crate::NewNote::decl(&config),
+        Note::decl(&config),
+        Edit::decl(&config),
+        LoopInfo::decl(&config),
+        ClipInfo::decl(&config),
+        TrackInfo::decl(&config),
+        SongInfo::decl(&config),
+        SongReply::decl(&config),
+    ];
+    let mut out = "// Generated from crates/song by `cargo xtask gen`. Do not edit.\n".to_owned();
+    for declaration in types {
+        out += &format!("\nexport {declaration}\n");
+    }
+    out
+}
+
+fn info(editor: &Editor) -> SongInfo {
+    let song = editor.song();
+    let (tempo, meter) = (song.tempo.first(), song.meter.first());
+    let tracks = song.tracks.iter().map(|track| TrackInfo {
+        id: track.id,
+        name: track.name.clone(),
+        patch: match &track.instrument {
+            Instrument::Tern { patch } => Some(patch.clone()),
+            Instrument::Unknown(_) => None,
+        },
+        clips: track
+            .clips
+            .iter()
+            .map(|clip| ClipInfo {
+                id: clip.id,
+                at: clip.at,
+                length: clip.length,
+                cycle: match &clip.content {
+                    Content::Notes(pattern) => pattern.cycle,
+                    Content::Unknown(_) => 0,
+                },
+            })
+            .collect(),
+    });
+    SongInfo {
+        bpm: tempo.map_or(120.0, |t| t.bpm),
+        beats: meter.map_or(4, |m| m.beats),
+        unit: meter.map_or(4, |m| m.unit),
+        cycle: song
+            .cycle
+            .map(|Cycle { start, end, on }| LoopInfo { start, end, on }),
+        tracks: tracks.collect(),
+        undo: editor.can_undo(),
+        redo: editor.can_redo(),
+    }
+}
+
+impl Page {
+    fn say(&mut self, bytes: Vec<u8>) -> usize {
+        self.output = bytes;
+        self.output.len()
+    }
+
+    fn reply(&mut self, done: Result<Done, String>) -> usize {
+        let (done, error) = match done {
+            Ok(done) => (done, None),
+            Err(error) => (Done::default(), Some(error)),
+        };
+        let reply = SongReply {
+            error,
+            ids: done.ids,
+            tracks: done.tracks,
+            song: self.editor.as_ref().map(info),
+        };
+        self.say(serde_json::to_vec(&reply).unwrap_or_default())
+    }
+
+    fn act(&mut self, act: impl FnOnce(&mut Editor) -> Result<Done, String>) -> usize {
+        let done = match &mut self.editor {
+            Some(editor) => act(editor),
+            None => Err("there is no song".into()),
+        };
+        self.reply(done)
+    }
+}
+
+fn with<T>(act: impl FnOnce(&mut Page) -> T) -> T {
+    PAGE.with_borrow_mut(act)
+}
+
+/// Makes room for `len` bytes and says where to write them.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_input(len: usize) -> *mut u8 {
+    with(|page| {
+        page.input.clear();
+        page.input.resize(len.min(LONGEST), 0);
+        page.input.as_mut_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn song_output() -> *const u8 {
+    with(|page| page.output.as_ptr())
+}
+
+/// Starts a new song. Says a `SongReply`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_new() -> usize {
+    with(|page| {
+        page.editor = Some(Editor::new(Song::start()));
+        page.reply(Ok(Done::default()))
+    })
+}
+
+/// Opens the song file in the input. If it cannot be read, the song that was open stays. Says a
+/// `SongReply`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_open() -> usize {
+    with(|page| {
+        let read = File::parse(&String::from_utf8_lossy(&page.input));
+        let done = read.map(|(file, _)| page.editor = Some(Editor::new(file.song)));
+        page.reply(done.map(|()| Done::default()))
+    })
+}
+
+/// Does the `Edit` in the input. Says a `SongReply`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_edit() -> usize {
+    with(|page| {
+        let edit = serde_json::from_slice(&page.input);
+        page.act(|editor| editor.edit(edit.map_err(|e| e.to_string())?))
+    })
+}
+
+/// Says a `SongReply`, as does `song_redo`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_undo() -> usize {
+    with(|page| page.act(|editor| Ok(editor.undo())))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn song_redo() -> usize {
+    with(|page| page.act(|editor| Ok(editor.redo())))
+}
+
+/// Says the song as a file, without its patches.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_file() -> usize {
+    with(|page| {
+        let song = page.editor.as_ref().map(|e| e.song().clone());
+        let file = song.map(|song| File {
+            song,
+            patches: Default::default(),
+        });
+        page.say(file.map_or_else(Vec::new, |f| f.to_json().into_bytes()))
+    })
+}
+
+/// Says a clip's notes by time, each as five 32-bit numbers: ID, start, length, note, and velocity
+/// as a float.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_notes(clip: Id) -> usize {
+    with(|page| {
+        let clip = page.editor.as_ref().and_then(|e| e.clip(clip));
+        let mut out = Vec::new();
+        if let Some(Content::Notes(pattern)) = clip.map(|c| &c.content) {
+            for n in &pattern.notes {
+                for word in [n.id, n.at, n.length, n.note.into(), n.velocity.to_bits()] {
+                    out.extend_from_slice(&word.to_le_bytes());
+                }
+            }
+        }
+        page.say(out)
+    })
+}
+
+/// Says what a track plays, for `studio_notes`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_played(track: Id) -> usize {
+    with(|page| {
+        let mut tracks = page.editor.iter().flat_map(|e| &e.song().tracks);
+        let track = tracks.find(|t| t.id == track);
+        let played = track.map(compile).unwrap_or_default();
+        page.say(played.iter().flat_map(|n| n.to_bytes()).collect())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Played;
+
+    fn give(text: &str) {
+        song_input(text.len());
+        with(|page| page.input.copy_from_slice(text.as_bytes()));
+    }
+
+    fn said(len: usize) -> String {
+        with(|page| String::from_utf8_lossy(&page.output[..len]).into_owned())
+    }
+
+    #[test]
+    fn a_page_edits_undoes_and_reopens_a_song() {
+        assert!(said(song_undo()).contains("there is no song"));
+        song_new();
+        give(
+            r#"{"type":"notes.add","clip":2,"notes":[{"at":480,"length":240,"note":60,"velocity":0.5}]}"#,
+        );
+        let reply = said(song_edit());
+        assert!(reply.contains(r#""ids":[3],"tracks":[1]"#), "{reply}");
+        assert!(reply.contains(r#""undo":true"#), "{reply}");
+
+        assert_eq!(song_notes(2), 20);
+        let len = song_played(1);
+        let played = with(|page| Played::from_bytes(&page.output[..len]));
+        assert_eq!((played.len(), played[0].at, played[0].end), (1, 480, 720));
+
+        let file = said(song_file());
+        assert!(said(song_undo()).contains(r#""tracks":[1]"#));
+        assert_eq!(song_notes(2), 0);
+        give(&file);
+        assert!(said(song_open()).contains(r#""error":null"#));
+        assert_eq!(song_notes(2), 20);
+        give("nonsense");
+        assert!(said(song_open()).contains("not a song file"));
+        assert_eq!(song_notes(2), 20, "what was open stays");
+    }
+
+    #[test]
+    fn generated_types_are_current() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ui/src/studio/generated/song.ts"
+        );
+        let now = typescript();
+        if std::env::var_os("TERN_WRITE_TYPES").is_some() {
+            std::fs::create_dir_all(std::path::Path::new(file).parent().unwrap()).unwrap();
+            std::fs::write(file, &now).unwrap();
+        }
+        let saved = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(
+            saved.replace('\r', "") == now,
+            "stale: run `cargo xtask gen`"
+        );
+    }
+}

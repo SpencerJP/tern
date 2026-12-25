@@ -180,5 +180,6 @@ pub fn gen_types() -> Result {
         "tern-protocol",
         "generated_types",
     ];
-    run(command, args)
+    run(command, args)?;
+    crate::studio::gen_types()
 }

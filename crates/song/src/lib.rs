@@ -3,8 +3,12 @@
 
 mod compile;
 mod document;
+mod edit;
+#[cfg(any(feature = "page", test))]
+pub mod page;
 mod tempo;
 
 pub use compile::{MOST_NOTES, Played, compile};
 pub use document::*;
+pub use edit::{Done, Edit, Editor, NewNote};
 pub use tempo::{Moment, TempoMap};

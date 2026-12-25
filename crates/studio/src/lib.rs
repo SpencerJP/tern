@@ -2,6 +2,7 @@
 //! PLAN-STUDIO.md.
 
 mod load;
+pub mod page;
 mod player;
 mod track;
 
