@@ -361,6 +361,7 @@ told about it, and the command says so.
 | `cargo xtask gen` | Rewrites the UI's types from the Rust protocol |
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
+| `cargo xtask studio` | The synth and the studio in a browser, served to this computer |
 | `cargo xtask alone` | Builds and tests Tern from a copy without the studio's code, proving it does not need it. Slow |
 | `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
 | `cargo xtask soak [minutes]` | Random settings, notes and swaps at the engine, with allocation forbidden (default 10 minutes) |
@@ -390,7 +391,10 @@ It edits that CSS file for a moment and puts it back.
 ## Songs
 
 The studio, a piano roll and arrangement view built on top of Tern, is being made in steps
-([PLAN-STUDIO.md](PLAN-STUDIO.md)). So far it can play a song file into a WAV:
+([PLAN-STUDIO.md](PLAN-STUDIO.md)). `cargo xtask studio` builds a page with a
+piano roll, which edits one track while it plays, and serves it to this computer at
+<http://127.0.0.1:5182/studio/>. The published page does not have it. It can also play a song file
+into a WAV:
 
 ```powershell
 cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o demo.wav

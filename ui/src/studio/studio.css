@@ -1,0 +1,138 @@
+/* The studio's own page. Tokens, buttons and the preset picker come from ../style.css. */
+
+.studio {
+  /* The roll scrolls, and the page around it does not. */
+  height: 100dvh;
+  min-height: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.studio > header {
+  padding: var(--space-2) 0;
+}
+
+.studio .presets {
+  margin-left: auto;
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.play {
+  width: 48px;
+  border-radius: var(--round);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.play svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.tempo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.tempo input {
+  width: 52px;
+  min-height: var(--target);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--text);
+  font: var(--type-group);
+  text-align: center;
+}
+
+.desk {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.roll {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius);
+  background: var(--ground);
+  scrollbar-width: thin;
+  scrollbar-color: var(--lifted) transparent;
+  touch-action: pan-x pan-y;
+  -webkit-touch-callout: none;
+}
+
+/* Stays in view while the roll scrolls beneath it, and is drawn again for the new place. */
+.sheets {
+  position: sticky;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+.sheets canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.hint {
+  position: absolute;
+  top: 25%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 80%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--raised);
+  text-align: center;
+  pointer-events: none;
+}
+
+.studio > footer {
+  min-height: var(--target);
+  margin: 0;
+  font: var(--type-label);
+}
+
+.studio > footer button {
+  min-height: var(--target);
+}
+
+/* Any smaller and a phone zooms in on the field. */
+@media (pointer: coarse) {
+  .tempo input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 719px) {
+  .studio > header {
+    flex-wrap: wrap;
+  }
+
+  .studio h1 {
+    display: none;
+  }
+
+  /* A row of its own, above the presets. */
+  .transport {
+    flex: 1 0 100%;
+  }
+
+  .studio .presets {
+    flex: 1 1 0;
+    margin: 0;
+  }
+}

@@ -1,0 +1,159 @@
+// The song as the page has it. The document itself is in song.wasm (crates/song), on this thread
+// and not the audio one. What changes in it goes to whoever listens: the player and the disk.
+
+import type { Edit, SongInfo, SongReply } from "./generated/song";
+
+/** As `crates/song`: ticks in a quarter note. */
+export const TICKS = 960;
+
+type Wasm = {
+  memory: WebAssembly.Memory;
+  song_input(length: number): number;
+  song_output(): number;
+  song_new(): number;
+  song_open(): number;
+  song_edit(): number;
+  song_undo(): number;
+  song_redo(): number;
+  song_file(): number;
+  song_notes(clip: number): number;
+  song_played(track: number): number;
+};
+
+/** A clip's notes by time, as numbers side by side: thousands are read after every edit. */
+export class Notes {
+  readonly count: number;
+  /** The longest note, so that a search can start early enough to find one that reaches in. */
+  readonly longest: number;
+  #words: Uint32Array;
+  #floats: Float32Array;
+
+  constructor(buffer: ArrayBuffer) {
+    this.#words = new Uint32Array(buffer);
+    this.#floats = new Float32Array(buffer);
+    this.count = this.#words.length / 5;
+    let longest = 0;
+    for (let i = 0; i < this.count; i++) longest = Math.max(longest, this.length(i));
+    this.longest = longest;
+  }
+
+  id = (i: number) => this.#words[i * 5]!;
+  at = (i: number) => this.#words[i * 5 + 1]!;
+  length = (i: number) => this.#words[i * 5 + 2]!;
+  note = (i: number) => this.#words[i * 5 + 3]!;
+  velocity = (i: number) => this.#floats[i * 5 + 4]!;
+
+  whole = (i: number) => ({
+    id: this.id(i),
+    at: this.at(i),
+    length: this.length(i),
+    note: this.note(i),
+    velocity: this.velocity(i),
+  });
+
+  /** Where a note is in the list, or -1. */
+  find(id: number) {
+    for (let i = 0; i < this.count; i++) if (this.id(i) === id) return i;
+    return -1;
+  }
+
+  /** The first note that starts at or after a tick. */
+  from(tick: number) {
+    let [low, high] = [0, this.count];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.at(middle) < tick) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+}
+
+export type SongState = { info: SongInfo; notes: Notes };
+
+type Change = { tracks: number[]; info: SongInfo };
+
+let wasm: Wasm | undefined;
+let state: SongState | undefined;
+const listeners = new Set<() => void>();
+const followers = new Set<(change: Change) => void>();
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export const song = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  },
+  get: () => state,
+};
+
+/** Hears of each change once, with the tracks whose notes it changed. */
+export function follow(follower: (change: Change) => void) {
+  followers.add(follower);
+  return () => void followers.delete(follower);
+}
+
+function loaded(): Wasm {
+  if (!wasm) throw new Error("the song is not loaded");
+  return wasm;
+}
+
+function give(text: string) {
+  const bytes = encoder.encode(text);
+  const at = loaded().song_input(bytes.length);
+  new Uint8Array(loaded().memory.buffer, at, bytes.length).set(bytes);
+}
+
+/** A copy, because the memory is written again by the next call. */
+const said = (length: number) =>
+  loaded().memory.buffer.slice(loaded().song_output(), loaded().song_output() + length);
+
+const text = (length: number) => decoder.decode(said(length));
+
+/** Takes in the answer to a change. Throws if there was none. */
+function take(length: number): SongReply {
+  const reply = JSON.parse(text(length)) as SongReply;
+  if (reply.error !== null) throw new Error(reply.error);
+  const info = reply.song;
+  if (info) {
+    const clip = info.tracks[0]?.clips[0];
+    const same = state && reply.tracks.length === 0;
+    const notes = same ? state!.notes : new Notes(said(clip ? loaded().song_notes(clip.id) : 0));
+    state = { info, notes };
+    for (const follower of followers) follower({ tracks: reply.tracks, info });
+    for (const listener of listeners) listener();
+  }
+  return reply;
+}
+
+/** Loads the song code and opens a saved song. Throws if it cannot be read, with a new one open. */
+export async function loadSong(saved: string | undefined) {
+  const response = await fetch("./song.wasm");
+  if (!response.ok) throw new Error(`part of the page is missing (${response.status})`);
+  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
+  wasm = instance.exports as Wasm;
+  if (saved === undefined) return void take(wasm.song_new());
+  give(saved);
+  try {
+    take(wasm.song_open());
+  } catch (error) {
+    take(wasm.song_new());
+    throw error;
+  }
+}
+
+/** Returns the IDs of any notes it made. */
+export function edit(change: Edit): number[] {
+  give(JSON.stringify(change));
+  return take(loaded().song_edit()).ids;
+}
+
+export const undo = () => void take(loaded().song_undo());
+export const redo = () => void take(loaded().song_redo());
+
+/** The song as a file, without its patches. */
+export const songFile = () => text(loaded().song_file());
+
+/** What a track plays, for the player. */
+export const played = (track: number) => new Uint8Array(said(loaded().song_played(track)));

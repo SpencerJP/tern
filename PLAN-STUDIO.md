@@ -225,7 +225,7 @@ The document, notes and clips, compile, the player, and `tern-studio render song
 
 **Done when:** the tests in 2.9 for timing, stuck notes, allocation and files pass, and you have listened to a rendered loop.
 
-**Status:** built 2026-12-26 in `feat/studio`; the listening is yours to do. Player and mixer take 0.08% of real time with 16 tracks of 10,000 notes. Edits and undo of the document come with S2, which is where something first uses them.
+**Status:** built 2026-12-26 in `feat/studio`; you listened, and it sounded fine. Player and mixer take 0.08% of real time with 16 tracks of 10,000 notes.
 
 ### S2. Proof of concept
 `cargo xtask studio` opens a page with play, stop, tempo, a four-bar loop and a plain piano roll: add, move, resize and delete notes with mouse or touch, while it plays. One track, with any preset. Undo. It remembers the song on reload.
@@ -235,6 +235,8 @@ The document, notes and clips, compile, the player, and `tern-studio render song
 2. Is the delay between editing a note and hearing it acceptable?
 3. Does drawing notes by touch feel workable, or should phones only play and tweak?
 4. Is it fun enough to be worth S3 to S8?
+
+**Status:** built 2026-12-26 in `feat/studio`; the decision is yours to make. Measured in the page on the PC: over 21 seconds of playing while notes were moved, added, resized and undone, every note began on its beat to the millisecond. That is the sound as made; a dropout on its way to the speakers would not show, so listen for clicks. An edit in a song of 10,000 notes takes 1 ms (3.5 at worst). The browser reports 42 ms between making sound and hearing it. Not measured: a real phone, and real fingers.
 
 ### S3. A real piano roll
 Box selection, copy and paste, velocity, snap and triplets, quantise, zoom, and keyboard shortcuts. Recording from the on-screen or MIDI keyboard with a metronome and count-in, corrected for output delay.

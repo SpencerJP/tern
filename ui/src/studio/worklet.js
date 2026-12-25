@@ -1,0 +1,100 @@
+// The studio on the audio thread (crates/studio/src/page.rs). This thread has no TextDecoder, so
+// text travels as bytes, and the page turns it into messages.
+
+/** Blocks between looks for news: about 16 ms. */
+const LOOK_EVERY = 6;
+
+class Studio extends AudioWorkletProcessor {
+  constructor({ processorOptions }) {
+    super();
+    const { bytes, presets, song, tracks } = processorOptions;
+    // The bytes, not a compiled module: not every browser can send one to this thread.
+    const module = new WebAssembly.Module(bytes);
+    this.wasm = new WebAssembly.Instance(module, {}).exports;
+    this.wasm.studio_start(sampleRate);
+    this.blocks = 0;
+    // Views of the two output buffers, made again only when the memory has moved.
+    this.left = this.right = new Float32Array(0);
+    this.moved = true;
+    this.tracks = tracks;
+    this.chosen = tracks[0];
+    for (const [name, text] of presets) {
+      const both = new Uint8Array(name.length + text.length);
+      both.set(name);
+      both.set(text, name.length);
+      this.give(both);
+      this.wasm.studio_keep(name.length);
+    }
+    this.give(song);
+    this.tell(this.wasm.studio_open(), "warnings");
+    this.port.onmessage = ({ data }) => this.act(data);
+  }
+
+  act({ to, track, bytes, start, end, bpm, tick }) {
+    const { wasm } = this;
+    if (to === "synth") {
+      this.give(bytes);
+      this.tell(wasm.studio_receive(this.chosen, currentTime * 1000), "messages");
+      this.tell(wasm.studio_changes(this.chosen), "messages");
+      this.tell(wasm.studio_saves(), "presets");
+    } else if (to === "notes") {
+      this.give(bytes);
+      wasm.studio_notes(track);
+    } else if (to === "tempo") wasm.studio_tempo(bpm);
+    else if (to === "loop") wasm.studio_loop(start, end);
+    else if (to === "play") wasm.studio_play();
+    else if (to === "stop") wasm.studio_stop();
+    else if (to === "seek") wasm.studio_seek(tick);
+    // The page is being left.
+    else if (to === "flush") this.save((track) => wasm.studio_flush(track));
+    this.moved = true;
+  }
+
+  save(sound) {
+    for (const track of this.tracks) this.tell(sound(track), "sound", track);
+  }
+
+  /** Writes into the studio's input. */
+  give(bytes) {
+    const at = this.wasm.studio_input(bytes.length);
+    new Uint8Array(this.wasm.memory.buffer, at, bytes.length).set(bytes);
+  }
+
+  tell(length, kind, track) {
+    if (!length) return;
+    // A copy, made afresh each time: the memory can move.
+    const from = this.wasm.studio_output();
+    const out = new Uint8Array(this.wasm.memory.buffer, from, length).slice();
+    this.port.postMessage({ kind, track, bytes: out }, [out.buffer]);
+  }
+
+  process(_, [output]) {
+    const { wasm } = this;
+    const look = this.blocks % LOOK_EVERY === 0;
+    this.blocks += 1;
+    const playing = wasm.studio_playing() !== 0;
+    // Where the song is as this block starts, so the page can tell when it will be heard.
+    if (this.moved || (look && playing)) {
+      this.moved = false;
+      const beat = wasm.studio_beat();
+      this.port.postMessage({ kind: "place", beat, playing, time: currentTime });
+    }
+    wasm.studio_render();
+    // New objects in every block would be garbage to collect on this thread, and a collection can
+    // take longer than the block.
+    const { buffer } = wasm.memory;
+    if (this.left.buffer !== buffer || this.left.length !== output[0].length) {
+      this.left = new Float32Array(buffer, wasm.studio_left(), output[0].length);
+      this.right = new Float32Array(buffer, wasm.studio_right(), output[0].length);
+    }
+    output[0].set(this.left);
+    output[1]?.set(this.right);
+    if (look) {
+      this.tell(wasm.studio_changes(this.chosen), "messages");
+      this.save((track) => wasm.studio_autosave(track, currentTime * 1000));
+    }
+    return true;
+  }
+}
+
+registerProcessor("tern-studio", Studio);
