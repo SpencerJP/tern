@@ -67,11 +67,28 @@ pub struct TimedEvent {
     pub event: Event,
 }
 
-/// The host's song position.
+/// What the host says of its song.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Transport {
     pub tempo: f32,
     pub playing: bool,
+    /// Where the song is at the start of the block. With it, a free LFO sounds the same wherever
+    /// playback began.
+    pub position: Option<Position>,
+}
+
+/// A place in a song, from its start. Both are given, as the tempo may have changed on the way.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Position {
+    /// Quarter notes.
+    pub beats: f64,
+    pub seconds: f64,
+}
+
+impl Position {
+    fn is_finite(&self) -> bool {
+        self.beats.is_finite() && self.seconds.is_finite()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -112,6 +129,7 @@ pub struct Engine {
     bend: f32,
     aftertouch: f32,
     tempo: f32,
+    position: Option<Position>,
     /// Keys that are down, newest last, for mono and legato. Never grows past its capacity.
     held: Vec<(u8, f32)>,
     /// The last note played, to glide from.
@@ -153,6 +171,7 @@ impl Engine {
             bend: 0.0,
             aftertouch: 0.0,
             tempo: 120.0,
+            position: None,
             held: Vec::with_capacity(128),
             last_note: None,
             gain: None,
@@ -235,6 +254,11 @@ impl Engine {
     pub fn tail_seconds(&self) -> f32 {
         let values: Vec<f32> = self.smoothers.iter().map(LinearSmoother::target).collect();
         self.rack.tail_seconds(&values)
+    }
+
+    /// Whether it is silent and will stay so until a note starts.
+    pub fn asleep(&self) -> bool {
+        !self.voices.iter().any(Voice::is_active) && self.rack.asleep()
     }
 
     /// Silences everything and applies pending parameter changes at once.
@@ -398,6 +422,15 @@ impl Engine {
             if let Some(next) = events.peek() {
                 end = end.min(next.offset);
             }
+            let known = transport.position.filter(Position::is_finite);
+            self.position = known.map(|start| {
+                let tempo = if self.tempo > 0.0 { self.tempo } else { 120.0 };
+                let seconds = pos as f64 / f64::from(self.sample_rate);
+                Position {
+                    beats: start.beats + seconds * f64::from(tempo) / 60.0,
+                    seconds: start.seconds + seconds,
+                }
+            });
             self.render(&mut left[pos..end], &mut right[pos..end]);
             pos = end;
         }
@@ -426,6 +459,7 @@ impl Engine {
             shapes: &self.shapes,
             tempo: self.tempo,
             clock: self.clock,
+            position: self.position,
             modwheel: self.modwheel,
             bend: self.bend,
             aftertouch: self.aftertouch,

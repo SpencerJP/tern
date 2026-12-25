@@ -90,6 +90,7 @@ pub extern "C" fn render() {
         let transport = Transport {
             tempo: 120.0,
             playing: false,
+            position: None,
         };
         synth.engine.process(out, &[], &transport);
     });

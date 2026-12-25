@@ -3,7 +3,7 @@
 use tern_dsp::{LinearSmoother, Random, Wavetable};
 
 use crate::{
-    Sample,
+    Position, Sample,
     modulation::{self, LfoShape, ModTable},
     module::{
         BlockCtx, CHUNK, LEVEL, ModSource, Modulator, ON, Oscillator, PAN, PHASE, ParamBlock,
@@ -49,6 +49,7 @@ pub struct Chunk<'a> {
     pub shapes: &'a [Option<Box<LfoShape>>],
     pub tempo: f32,
     pub clock: u64,
+    pub position: Option<Position>,
     pub modwheel: f32,
     /// The pitch wheel, -1 to 1.
     pub bend: f32,
@@ -294,6 +295,7 @@ impl Voice {
             let cx = SourceCtx {
                 tempo: chunk.tempo,
                 clock: chunk.clock,
+                position: chunk.position,
                 shape: chunk.shapes.get(index).and_then(Option::as_deref),
             };
             unit.process(out, block(source.slot, &self.start, &self.end), &cx);

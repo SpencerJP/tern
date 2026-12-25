@@ -102,8 +102,13 @@ fn speed(params: &ParamBlock, tempo: f32) -> f32 {
         return params.get(RATE);
     }
     let tempo = if tempo > 0.0 { tempo } else { 120.0 };
+    tempo / 60.0 / beats(params)
+}
+
+/// The length of a synced cycle, in quarter notes.
+fn beats(params: &ParamBlock) -> f32 {
     let beats = BEATS.get(params.get(DIVISION) as usize).copied();
-    tempo / 60.0 / beats.unwrap_or(1.0)
+    beats.unwrap_or(1.0)
 }
 
 fn time_constant(knob: f32) -> f32 {
@@ -154,12 +159,14 @@ impl ModSource for Lfo {
             self.started = true;
             // Smoothing rises from nothing on each new note.
             self.held = 0.0;
-            // A free LFO is wherever it would be had it run since playback began.
-            self.cycles = if mode == 1 {
-                (cx.clock as f64 * speed / rate).fract()
-            } else {
-                0.0
+            // A free LFO is wherever it would be had it run since the song began, or since
+            // playback did if there is no song.
+            let ran = match cx.position {
+                Some(at) if params.get(SYNC) >= 0.5 => at.beats / f64::from(beats(&params)),
+                Some(at) => at.seconds * speed,
+                None => cx.clock as f64 * speed / rate,
             };
+            self.cycles = if mode == 1 { ran.rem_euclid(1.0) } else { 0.0 };
         }
         self.cycles += out.len() as f64 * speed / rate;
         let offset = f64::from(params.get(PHASE) / 100.0);

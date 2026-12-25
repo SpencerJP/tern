@@ -450,6 +450,53 @@ fn switching_a_filter_does_not_click() {
 }
 
 #[test]
+fn a_free_lfo_sounds_the_same_wherever_the_song_is_joined() {
+    // Where the LFO has moved the level, just after a note `after` samples past `position`.
+    let level = |sync: f32, position: Position, after: usize| {
+        let settings = [("lfo1.mode", 1.0), ("lfo1.sync", sync), ("lfo1.rate", 0.7)];
+        let mut synth = engine(48_000.0, &settings);
+        modulate(&mut synth, &[route("lfo1", "osc1.level", -0.5)]);
+        let (mut left, mut right) = (vec![0.0; after + 32], vec![0.0; after + 32]);
+        let transport = Transport {
+            tempo: 90.0,
+            playing: true,
+            position: Some(position),
+        };
+        synth.process([&mut left, &mut right], &[note_on(after, 60)], &transport);
+        let mut found = f32::NAN;
+        synth.modulated(|i, value| {
+            if i == index("osc1.level") {
+                found = value;
+            }
+        });
+        found
+    };
+    let at = |seconds: f64| Position {
+        beats: seconds * 1.5,
+        seconds,
+    };
+    for sync in [0.0, 1.0] {
+        let played = level(sync, at(0.0), 48_000 * 3 + 7);
+        let joined = level(sync, at(3.0 + 7.0 / 48_000.0), 0);
+        assert!((played - joined).abs() < 1e-3, "{played} {joined}");
+        let elsewhere = level(sync, at(3.1), 0);
+        assert!((elsewhere - joined).abs() > 1e-2, "{elsewhere} {joined}");
+    }
+}
+
+#[test]
+fn it_is_asleep_only_when_nothing_is_left_to_hear() {
+    let mut synth = engine(48_000.0, &[("env1.release", 0.01)]);
+    // The effects wait five seconds, longer than any echo.
+    render_with(&mut synth, 48_000 * 6, 512, &[]);
+    assert!(synth.asleep());
+    render_with(&mut synth, 512, 512, &[note_on(0, 60)]);
+    assert!(!synth.asleep());
+    render_with(&mut synth, 48_000 * 6, 512, &[note_off(0, 60)]);
+    assert!(synth.asleep());
+}
+
+#[test]
 fn modulated_sound_does_not_depend_on_the_block_size() {
     let settings = [
         ("filter1.on", 1.0),

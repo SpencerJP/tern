@@ -8,8 +8,8 @@ use std::{
 };
 
 use tern_engine::{
-    Engine, EngineConfig, Event, FxOrder, LfoShape, ModTable, Route, TimedEvent, Transport,
-    UserTable, layout, modulation,
+    Engine, EngineConfig, Event, FxOrder, LfoShape, ModTable, Position, Route, TimedEvent,
+    Transport, UserTable, layout, modulation,
 };
 
 thread_local! {
@@ -253,6 +253,17 @@ fn storm(seed: u64, rounds: u64) -> f64 {
             let transport = Transport {
                 tempo: [0.0, 20.0, 120.0, 999.0, f32::NAN][dice.below(5)],
                 playing: dice.unit() < 0.5,
+                position: [
+                    None,
+                    Some(Position {
+                        beats: f64::from(dice.unit()) * 1e6,
+                        seconds: -1.0,
+                    }),
+                    Some(Position {
+                        beats: f64::NAN,
+                        seconds: f64::INFINITY,
+                    }),
+                ][dice.below(3)],
             };
 
             FORBIDDEN.with(|f| f.set(true));

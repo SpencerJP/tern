@@ -3,7 +3,7 @@
 use tern_dsp::{Random, Wavetable};
 
 use crate::{
-    Sample,
+    Position, Sample,
     modulation::LfoShape,
     params::{ParamDesc, Range, Unit},
 };
@@ -141,6 +141,8 @@ pub struct SourceCtx<'a> {
     pub tempo: f32,
     /// Samples since playback began, at the start of the chunk.
     pub clock: u64,
+    /// Where the song is then, if the host says.
+    pub position: Option<Position>,
     /// The shape drawn for this slot, if any.
     pub shape: Option<&'a LfoShape>,
 }

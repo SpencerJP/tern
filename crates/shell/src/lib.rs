@@ -113,6 +113,8 @@ impl Plugin for Tern {
         let transport = Transport {
             tempo: host.tempo.unwrap_or(120.0) as f32,
             playing: host.playing,
+            // Left out, so free LFOs in saved Live sets sound as they always have.
+            position: None,
         };
 
         let [left, right] = buffer.as_slice() else {
