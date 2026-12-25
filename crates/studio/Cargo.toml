@@ -10,3 +10,7 @@ workspace = true
 # Built on top of Tern. Nothing else may depend on this crate or on tern-song, so neither is among
 # the workspace's shared dependencies. `cargo xtask check` makes sure.
 [dependencies]
+tern-dsp.workspace = true
+tern-engine.workspace = true
+tern-session.workspace = true
+tern-song = { path = "../song" }

@@ -1,0 +1,301 @@
+{
+ "song": {
+  "format": 1,
+  "next_id": 110,
+  "tempo": [
+   {
+    "at": 0,
+    "bpm": 122.0
+   }
+  ],
+  "meter": [
+   {
+    "at": 0,
+    "beats": 4,
+    "unit": 4
+   }
+  ],
+  "loop": {
+   "start": 15360,
+   "end": 30720,
+   "on": true
+  },
+  "tracks": [
+   {
+    "id": 18,
+    "name": "Chords",
+    "gain_db": -11,
+    "pan": 0,
+    "mute": false,
+    "solo": false,
+    "instrument": {
+     "kind": "tern",
+     "patch": "factory/Warm Room"
+    },
+    "clips": [
+     {
+      "id": 1,
+      "at": 0,
+      "length": 61440,
+      "content": {
+       "kind": "notes",
+       "loop": 15360,
+       "offset": 0,
+       "notes": [
+        { "id": 2, "at": 0, "length": 3780, "note": 50, "velocity": 0.55 },
+        { "id": 3, "at": 0, "length": 3780, "note": 57, "velocity": 0.55 },
+        { "id": 4, "at": 0, "length": 3780, "note": 64, "velocity": 0.55 },
+        { "id": 5, "at": 0, "length": 3780, "note": 65, "velocity": 0.55 },
+        { "id": 6, "at": 3840, "length": 3780, "note": 46, "velocity": 0.55 },
+        { "id": 7, "at": 3840, "length": 3780, "note": 58, "velocity": 0.55 },
+        { "id": 8, "at": 3840, "length": 3780, "note": 62, "velocity": 0.55 },
+        { "id": 9, "at": 3840, "length": 3780, "note": 69, "velocity": 0.55 },
+        { "id": 10, "at": 7680, "length": 3780, "note": 53, "velocity": 0.55 },
+        { "id": 11, "at": 7680, "length": 3780, "note": 57, "velocity": 0.55 },
+        { "id": 12, "at": 7680, "length": 3780, "note": 60, "velocity": 0.55 },
+        { "id": 13, "at": 7680, "length": 3780, "note": 67, "velocity": 0.55 },
+        { "id": 14, "at": 11520, "length": 3780, "note": 48, "velocity": 0.55 },
+        { "id": 15, "at": 11520, "length": 3780, "note": 55, "velocity": 0.55 },
+        { "id": 16, "at": 11520, "length": 3780, "note": 62, "velocity": 0.55 },
+        { "id": 17, "at": 11520, "length": 3780, "note": 64, "velocity": 0.55 }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": 44,
+    "name": "Bass",
+    "gain_db": -6,
+    "pan": 0,
+    "mute": false,
+    "solo": false,
+    "instrument": {
+     "kind": "tern",
+     "patch": "factory/Rubber Band"
+    },
+    "clips": [
+     {
+      "id": 19,
+      "at": 15360,
+      "length": 46080,
+      "content": {
+       "kind": "notes",
+       "loop": 15360,
+       "offset": 0,
+       "notes": [
+        { "id": 20, "at": 0, "length": 700, "note": 38, "velocity": 0.9 },
+        { "id": 21, "at": 720, "length": 460, "note": 38, "velocity": 0.7 },
+        { "id": 22, "at": 1440, "length": 460, "note": 50, "velocity": 0.75 },
+        { "id": 23, "at": 1920, "length": 460, "note": 38, "velocity": 0.85 },
+        { "id": 24, "at": 2640, "length": 460, "note": 38, "velocity": 0.7 },
+        { "id": 25, "at": 3360, "length": 460, "note": 45, "velocity": 0.75 },
+        { "id": 26, "at": 3840, "length": 700, "note": 34, "velocity": 0.9 },
+        { "id": 27, "at": 4560, "length": 460, "note": 34, "velocity": 0.7 },
+        { "id": 28, "at": 5280, "length": 460, "note": 46, "velocity": 0.75 },
+        { "id": 29, "at": 5760, "length": 460, "note": 34, "velocity": 0.85 },
+        { "id": 30, "at": 6480, "length": 460, "note": 34, "velocity": 0.7 },
+        { "id": 31, "at": 7200, "length": 460, "note": 41, "velocity": 0.75 },
+        { "id": 32, "at": 7680, "length": 700, "note": 41, "velocity": 0.9 },
+        { "id": 33, "at": 8400, "length": 460, "note": 41, "velocity": 0.7 },
+        { "id": 34, "at": 9120, "length": 460, "note": 53, "velocity": 0.75 },
+        { "id": 35, "at": 9600, "length": 460, "note": 41, "velocity": 0.85 },
+        { "id": 36, "at": 10320, "length": 460, "note": 41, "velocity": 0.7 },
+        { "id": 37, "at": 11040, "length": 460, "note": 48, "velocity": 0.75 },
+        { "id": 38, "at": 11520, "length": 700, "note": 36, "velocity": 0.9 },
+        { "id": 39, "at": 12240, "length": 460, "note": 36, "velocity": 0.7 },
+        { "id": 40, "at": 12960, "length": 460, "note": 48, "velocity": 0.75 },
+        { "id": 41, "at": 13440, "length": 460, "note": 36, "velocity": 0.85 },
+        { "id": 42, "at": 14160, "length": 460, "note": 36, "velocity": 0.7 },
+        { "id": 43, "at": 14880, "length": 460, "note": 43, "velocity": 0.75 }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": 83,
+    "name": "Lead",
+    "gain_db": -11,
+    "pan": 0.25,
+    "mute": false,
+    "solo": false,
+    "instrument": {
+     "kind": "tern",
+     "patch": "factory/Kalimba Box"
+    },
+    "clips": [
+     {
+      "id": 45,
+      "at": 15360,
+      "length": 15360,
+      "content": {
+       "kind": "notes",
+       "loop": 15360,
+       "offset": 0,
+       "notes": [
+        { "id": 46, "at": 0, "length": 480, "note": 77, "velocity": 0.7 },
+        { "id": 47, "at": 720, "length": 480, "note": 76, "velocity": 0.6 },
+        { "id": 48, "at": 1440, "length": 720, "note": 72, "velocity": 0.7 },
+        { "id": 49, "at": 2400, "length": 480, "note": 69, "velocity": 0.55 },
+        { "id": 50, "at": 2880, "length": 960, "note": 72, "velocity": 0.7 },
+        { "id": 51, "at": 3840, "length": 480, "note": 74, "velocity": 0.7 },
+        { "id": 52, "at": 4560, "length": 480, "note": 72, "velocity": 0.6 },
+        { "id": 53, "at": 5280, "length": 720, "note": 69, "velocity": 0.7 },
+        { "id": 54, "at": 6240, "length": 1440, "note": 65, "velocity": 0.6 },
+        { "id": 55, "at": 7680, "length": 480, "note": 72, "velocity": 0.7 },
+        { "id": 56, "at": 8400, "length": 480, "note": 74, "velocity": 0.6 },
+        { "id": 57, "at": 9120, "length": 720, "note": 76, "velocity": 0.7 },
+        { "id": 58, "at": 10080, "length": 480, "note": 77, "velocity": 0.6 },
+        { "id": 59, "at": 10560, "length": 960, "note": 79, "velocity": 0.75 },
+        { "id": 60, "at": 11520, "length": 720, "note": 76, "velocity": 0.7 },
+        { "id": 61, "at": 12480, "length": 480, "note": 74, "velocity": 0.6 },
+        { "id": 62, "at": 12960, "length": 480, "note": 72, "velocity": 0.6 },
+        { "id": 63, "at": 13440, "length": 1440, "note": 67, "velocity": 0.6 }
+       ]
+      }
+     },
+     {
+      "id": 64,
+      "at": 46080,
+      "length": 15360,
+      "content": {
+       "kind": "notes",
+       "loop": 15360,
+       "offset": 0,
+       "notes": [
+        { "id": 65, "at": 0, "length": 480, "note": 77, "velocity": 0.7 },
+        { "id": 66, "at": 720, "length": 480, "note": 76, "velocity": 0.6 },
+        { "id": 67, "at": 1440, "length": 720, "note": 72, "velocity": 0.7 },
+        { "id": 68, "at": 2400, "length": 480, "note": 69, "velocity": 0.55 },
+        { "id": 69, "at": 2880, "length": 960, "note": 72, "velocity": 0.7 },
+        { "id": 70, "at": 3840, "length": 480, "note": 74, "velocity": 0.7 },
+        { "id": 71, "at": 4560, "length": 480, "note": 72, "velocity": 0.6 },
+        { "id": 72, "at": 5280, "length": 720, "note": 69, "velocity": 0.7 },
+        { "id": 73, "at": 6240, "length": 1440, "note": 65, "velocity": 0.6 },
+        { "id": 74, "at": 7680, "length": 480, "note": 72, "velocity": 0.7 },
+        { "id": 75, "at": 8400, "length": 480, "note": 74, "velocity": 0.6 },
+        { "id": 76, "at": 9120, "length": 720, "note": 76, "velocity": 0.7 },
+        { "id": 77, "at": 10080, "length": 480, "note": 77, "velocity": 0.6 },
+        { "id": 78, "at": 10560, "length": 960, "note": 79, "velocity": 0.75 },
+        { "id": 79, "at": 11520, "length": 720, "note": 76, "velocity": 0.7 },
+        { "id": 80, "at": 12480, "length": 480, "note": 74, "velocity": 0.6 },
+        { "id": 81, "at": 12960, "length": 480, "note": 72, "velocity": 0.6 },
+        { "id": 82, "at": 13440, "length": 1440, "note": 67, "velocity": 0.6 }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": 94,
+    "name": "Kick",
+    "gain_db": -8,
+    "pan": 0,
+    "mute": false,
+    "solo": false,
+    "instrument": {
+     "kind": "tern",
+     "patch": "factory/Kick Round"
+    },
+    "clips": [
+     {
+      "id": 84,
+      "at": 15360,
+      "length": 26880,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "offset": 0,
+       "notes": [
+        { "id": 85, "at": 0, "length": 240, "note": 36, "velocity": 1.0 },
+        { "id": 86, "at": 960, "length": 240, "note": 36, "velocity": 1.0 },
+        { "id": 87, "at": 1920, "length": 240, "note": 36, "velocity": 1.0 },
+        { "id": 88, "at": 2880, "length": 240, "note": 36, "velocity": 1.0 }
+       ]
+      }
+     },
+     {
+      "id": 89,
+      "at": 46080,
+      "length": 15360,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "offset": 0,
+       "notes": [
+        { "id": 90, "at": 0, "length": 240, "note": 36, "velocity": 1.0 },
+        { "id": 91, "at": 960, "length": 240, "note": 36, "velocity": 1.0 },
+        { "id": 92, "at": 1920, "length": 240, "note": 36, "velocity": 1.0 },
+        { "id": 93, "at": 2880, "length": 240, "note": 36, "velocity": 1.0 }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": 98,
+    "name": "Snare",
+    "gain_db": -9,
+    "pan": -0.1,
+    "mute": false,
+    "solo": false,
+    "instrument": {
+     "kind": "tern",
+     "patch": "factory/Snare Paper"
+    },
+    "clips": [
+     {
+      "id": 95,
+      "at": 30720,
+      "length": 30720,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "offset": 0,
+       "notes": [
+        { "id": 96, "at": 960, "length": 240, "note": 50, "velocity": 0.8 },
+        { "id": 97, "at": 2880, "length": 240, "note": 50, "velocity": 0.85 }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": 109,
+    "name": "Hat",
+    "gain_db": -11,
+    "pan": 0.3,
+    "mute": false,
+    "solo": false,
+    "instrument": {
+     "kind": "tern",
+     "patch": "factory/Hat Tick"
+    },
+    "clips": [
+     {
+      "id": 99,
+      "at": 23040,
+      "length": 38400,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "offset": 0,
+       "notes": [
+        { "id": 100, "at": 0, "length": 120, "note": 72, "velocity": 0.4 },
+        { "id": 101, "at": 480, "length": 120, "note": 72, "velocity": 0.75 },
+        { "id": 102, "at": 960, "length": 120, "note": 72, "velocity": 0.4 },
+        { "id": 103, "at": 1440, "length": 120, "note": 72, "velocity": 0.75 },
+        { "id": 104, "at": 1920, "length": 120, "note": 72, "velocity": 0.4 },
+        { "id": 105, "at": 2400, "length": 120, "note": 72, "velocity": 0.75 },
+        { "id": 106, "at": 2880, "length": 120, "note": 72, "velocity": 0.4 },
+        { "id": 107, "at": 3360, "length": 120, "note": 72, "velocity": 0.75 },
+        { "id": 108, "at": 3600, "length": 120, "note": 72, "velocity": 0.35 }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

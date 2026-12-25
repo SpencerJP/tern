@@ -1,0 +1,88 @@
+//! Playing a song must never allocate or free on the audio thread. Any heap use there aborts the
+//! test.
+
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+
+use tern_song::{File, TempoMap, compile};
+use tern_studio::{Strip, load};
+
+thread_local! {
+    static FORBIDDEN: Cell<bool> = const { Cell::new(false) };
+}
+
+struct Guard;
+
+fn check() {
+    if FORBIDDEN.with(Cell::get) {
+        // Printing would allocate, so just stop.
+        std::process::abort();
+    }
+}
+
+// SAFETY: forwards to the system allocator unchanged.
+unsafe impl GlobalAlloc for Guard {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        check();
+        // SAFETY: the caller's obligations are passed on.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        check();
+        // SAFETY: as above.
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Guard = Guard;
+
+#[test]
+fn playing_seeking_looping_and_editing_never_touch_the_heap() {
+    let song = r#"{"song":{"format":1,"tempo":[{"at":0,"bpm":170}],"tracks":[
+        {"id":1,"instrument":{"kind":"tern","patch":"factory/Reese Wall"},
+         "clips":[{"id":2,"at":0,"length":7680,"content":{"kind":"notes","loop":480,"notes":[
+         {"id":3,"at":0,"length":400,"note":36,"velocity":1},
+         {"id":4,"at":240,"length":240,"note":48,"velocity":1}]}}]},
+        {"id":5,"instrument":{"kind":"sampler"}}]}}"#;
+    let (file, _) = File::parse(song).unwrap();
+    let mut player = load(&file, 48_000.0).player;
+    let notes = compile(&file.song.tracks[0]);
+    let mut fewer = notes.clone();
+    fewer.remove(0);
+    let slower = TempoMap::new(&[tern_song::Tempo { at: 0, bpm: 90.0 }]);
+    let strip = Strip {
+        gain_db: -6.0,
+        pan: 0.3,
+        mute: false,
+        solo: true,
+    };
+    let (mut left, mut right) = (vec![0.0f32; 3000], vec![0.0f32; 3000]);
+    let mut peak = 0.0f32;
+
+    FORBIDDEN.with(|f| f.set(true));
+    let mut play = |player: &mut tern_studio::Player| {
+        player.render(&mut left, &mut right);
+        peak = left.iter().fold(peak, |m, s| m.max(s.abs()));
+    };
+    player.play();
+    play(&mut player);
+    player.set_cycle(Some((0, 200)));
+    play(&mut player);
+    player.seek(100);
+    let old_notes = player.swap_notes(1, fewer);
+    play(&mut player);
+    let old_tempo = player.swap_tempo(slower);
+    player.set_strip(1, strip);
+    play(&mut player);
+    player.stop();
+    play(&mut player);
+    FORBIDDEN.with(|f| f.set(false));
+
+    assert!(peak > 0.01, "{peak}");
+    assert_eq!(old_notes, notes);
+    drop(old_tempo);
+}

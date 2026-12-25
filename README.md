@@ -387,6 +387,15 @@ cargo run -q -p tern-test-host -- target/devtest/debug/tern.dll --hmr ui/src/sty
 
 It edits that CSS file for a moment and puts it back.
 
+## Songs
+
+The studio, a piano roll and arrangement view built on top of Tern, is being made in steps
+([PLAN-STUDIO.md](PLAN-STUDIO.md)). So far it can play a song file into a WAV:
+
+```powershell
+cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o demo.wav
+```
+
 ## Layout
 
 ```text
@@ -396,8 +405,8 @@ crates/protocol   messages shared by the UI, CLI and plugin
 crates/control    WebSocket server and client, instance discovery
 crates/cli        the `tern` command
 crates/serum      reads Serum 1 presets for `tern import`
-crates/song       a song as a document (PLAN-STUDIO.md; empty so far)
-crates/studio     plays songs, on top of Tern; nothing may depend on it (empty so far)
+crates/song       a song as a document: tracks, clips and notes (PLAN-STUDIO.md)
+crates/studio     plays songs, on top of Tern; nothing may depend on it
 crates/shell      the VST3 plugin; the only crate using nice-plug or wry
 crates/test-host  loads the plugin without a DAW
 crates/host-dev   standalone audio and MIDI
