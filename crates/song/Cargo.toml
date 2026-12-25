@@ -9,3 +9,6 @@ workspace = true
 
 # No engine: a song is edited and saved without making a sound.
 [dependencies]
+serde.workspace = true
+# Keeps what a song has that this version does not know.
+serde_json.workspace = true
