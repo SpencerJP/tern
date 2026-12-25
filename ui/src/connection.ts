@@ -1,6 +1,5 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
-import { PageSocket } from "./page";
 import type { Command, LfoInfo, ParamInfo, RouteInfo, ServerMessage, TableEdit } from "./generated/protocol";
 
 export type Param = ParamInfo;
@@ -84,7 +83,7 @@ function complain(error: string) {
   clearTimeout(forgetError);
   forgetError = setTimeout(() => update({ error: "" }), 6000);
 }
-type Socket = Pick<WebSocket, "readyState" | "close"> & {
+export type Socket = Pick<WebSocket, "readyState" | "close"> & {
   send(text: string): void;
   onopen: (() => void) | null;
   onmessage: ((event: { data: unknown }) => void) | null;
@@ -94,6 +93,8 @@ type Socket = Pick<WebSocket, "readyState" | "close"> & {
 /** The web build has its synth inside the page; the others reach one over a WebSocket. */
 export const inPage = import.meta.env.MODE === "web";
 let socket: Socket | undefined;
+/** Set by `start`. */
+let open: () => Socket | undefined = () => undefined;
 
 // Kept apart from the rest, because it changes many times a second.
 let moving: ReadonlyMap<string, number> = new Map();
@@ -132,12 +133,11 @@ function send(command: Command) {
 }
 
 function connect() {
-  if (!inPage && !plugin.url) {
+  const current = open();
+  if (!current) {
     update({ error: "No synth address. Open this page from the plugin." });
     return;
   }
-  // A WebSocket's handlers also take the event, which nothing here uses.
-  const current = (inPage ? new PageSocket() : new WebSocket(plugin.url!)) as Socket;
   socket = current;
   current.onopen = () => {
     update({ connected: true, error: "" });
@@ -291,9 +291,18 @@ export function tellWindow(message: Record<string, unknown>) {
   window.ipc?.postMessage(JSON.stringify(message));
 }
 
-connect();
+/** Connects to a synth, and again whenever the link is lost. `how` opens the link, or gives nothing
+ * if there is no synth to reach. */
+export function start(how: () => Socket | undefined) {
+  open = how;
+  connect();
+}
+
+// A hot reload of this file does not run `start` again.
+if (import.meta.hot?.data.open) start(import.meta.hot.data.open as typeof open);
 // Without this, every hot reload of this file would leave another socket open.
-import.meta.hot?.dispose(() => {
+import.meta.hot?.dispose((data) => {
+  data.open = open;
   const old = socket;
   socket = undefined;
   old?.close();
