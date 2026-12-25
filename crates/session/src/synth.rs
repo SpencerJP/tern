@@ -7,7 +7,7 @@ use std::sync::{
 };
 
 use rtrb::{Consumer, Producer, RingBuffer};
-use tern_engine::{Engine, Event, Patch, Transport, layout};
+use tern_engine::{Engine, EngineConfig, Event, Patch, Transport, layout};
 use tern_protocol::ParamInfo;
 
 use crate::{Extras, ExtrasReceiver, Target, capture, extras, param_info};
@@ -38,6 +38,11 @@ pub struct Audio {
 }
 
 pub fn new() -> (Arc<Synth>, Audio) {
+    seeded(EngineConfig::default().seed)
+}
+
+/// Synths that play together need different seeds, or their random phases would match.
+pub fn seeded(seed: u64) -> (Arc<Synth>, Audio) {
     let (producer, consumer) = RingBuffer::new(QUEUE);
     let (extras, receiver) = extras();
     let store = Arc::new(Synth {
@@ -51,7 +56,7 @@ pub fn new() -> (Arc<Synth>, Audio) {
         notes: Mutex::new(producer),
     });
     let audio = Audio {
-        engine: Engine::default(),
+        engine: Engine::new(EngineConfig { seed }),
         store: store.clone(),
         notes: consumer,
         extras: receiver,
@@ -177,14 +182,40 @@ impl Audio {
         self.extras.apply(&mut self.engine);
     }
 
-    /// Fills an interleaved buffer, turning each sample into the output's kind with `to`.
-    /// Real-time safe.
-    pub fn fill_with<T: Copy>(&mut self, out: &mut [T], channels: usize, to: impl Fn(f32) -> T) {
+    /// Starts a block: takes in what has been changed and played since the last one. Then come
+    /// any number of `play` and `render`, and one `end`. Real-time safe, as they all are.
+    pub fn begin(&mut self) {
         self.send_params();
         self.extras.apply(&mut self.engine);
         while let Ok(event) = self.notes.pop() {
             self.engine.handle(event);
         }
+    }
+
+    /// Acts on a note or controller at the point rendered up to.
+    pub fn play(&mut self, event: Event) {
+        self.engine.handle(event);
+    }
+
+    /// The next part of the block, of any length.
+    pub fn render(&mut self, out: [&mut [f32]; 2], transport: &Transport) {
+        self.engine.process(out, &[], transport);
+    }
+
+    /// Ends a block: shows clients where modulation has everything.
+    pub fn end(&mut self) {
+        self.extras.publish(&self.engine);
+    }
+
+    /// Whether it is silent and will stay so until a note starts.
+    pub fn asleep(&self) -> bool {
+        self.engine.asleep()
+    }
+
+    /// A whole block with no song: fills an interleaved buffer, turning each sample into the
+    /// output's kind with `to`.
+    pub fn fill_with<T: Copy>(&mut self, out: &mut [T], channels: usize, to: impl Fn(f32) -> T) {
+        self.begin();
         let channels = channels.max(1);
         for part in out.chunks_mut(FRAMES * channels) {
             let frames = part.len() / channels;
@@ -203,7 +234,7 @@ impl Audio {
                 }
             }
         }
-        self.extras.publish(&self.engine);
+        self.end();
     }
 }
 
@@ -246,6 +277,39 @@ mod tests {
         audio.fill(&mut out, 2);
         audio.fill(&mut out, 2);
         assert_eq!(peak(&out), 0.0);
+    }
+
+    #[test]
+    fn a_note_inside_a_block_starts_on_its_sample() {
+        let (_store, mut audio) = new();
+        audio.prepare(48_000.0);
+        let (mut left, mut right) = ([0.0f32; 128], [0.0f32; 128]);
+        let transport = Transport::default();
+        audio.begin();
+        audio.render([&mut left[..45], &mut right[..45]], &transport);
+        audio.play(Event::NoteOn {
+            note: 69,
+            velocity: 1.0,
+        });
+        audio.render([&mut left[45..], &mut right[45..]], &transport);
+        audio.end();
+        assert!(left[..45].iter().all(|s| *s == 0.0));
+        assert!(left[45..50].iter().any(|s| *s != 0.0));
+    }
+
+    #[test]
+    fn synths_with_different_seeds_do_not_sound_alike() {
+        let play = |seed: u64| {
+            let (store, mut audio) = seeded(seed);
+            store.set("osc1.random", 100.0).unwrap();
+            audio.prepare(48_000.0);
+            store.note(60, Some(1.0)).unwrap();
+            let mut out = vec![0.0f32; 2000];
+            audio.fill(&mut out, 2);
+            out
+        };
+        assert_eq!(play(1), play(1));
+        assert_ne!(play(1), play(2));
     }
 
     #[test]
