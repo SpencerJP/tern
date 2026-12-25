@@ -32,7 +32,7 @@ pub fn gen_types() -> Result {
 }
 
 /// Writes `target/web`, the synth's page as ever, and `target/web/studio` beside it.
-fn pack() -> Result<PathBuf> {
+pub fn pack() -> Result {
     web::pack()?;
     // Only here are these made into libraries for a page; elsewhere they are plain crates.
     for args in [
@@ -42,13 +42,12 @@ fn pack() -> Result<PathBuf> {
         let library = ["--lib", "--crate-type", "cdylib"];
         speed::build_wasm(&[args, &library].concat())?;
     }
-    let web = root().join("target/web");
     let build = ["exec", "vite", "build", "src/studio", "--mode", "web"];
     // Addresses are from the page's own folder.
     let to = ["--base", "./", "--config", "vite.config.ts"];
     let into = ["--outDir", "../../../target/web/studio", "--emptyOutDir"];
     run(pnpm(), build.into_iter().chain(to).chain(into))?;
-    let out = web.join("studio");
+    let out = root().join("target/web/studio");
     let wasm = "target/wasm32-unknown-unknown/release";
     for (from, to) in [
         ("ui/src/studio/worklet.js".into(), "worklet.js"),
@@ -57,12 +56,12 @@ fn pack() -> Result<PathBuf> {
     ] {
         fs::copy(root().join(&from), out.join(to)).map_err(|e| format!("{from}: {e}"))?;
     }
-    web::notices("tern-studio", &out)?;
-    Ok(web)
+    web::notices("tern-studio", &out)
 }
 
 pub fn serve() -> Result {
-    let folder = pack()?;
+    pack()?;
+    let folder = root().join("target/web");
     println!("The studio is at http://127.0.0.1:{PORT}/studio/, and the synth at /");
     speed::serve(speed::folder(&folder)?, PORT, false)
 }

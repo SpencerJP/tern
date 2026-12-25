@@ -1,4 +1,4 @@
-# Builds the browser version and puts it on GitHub Pages. The repository's Pages source must be
+# Builds the browser version, with the studio in a folder of its own, and puts it on GitHub Pages. The repository's Pages source must be
 # set to "GitHub Actions" (Settings, Pages).
 name: Web version
 
@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: 24
       - run: cargo run -p xtask -- setup
-      - run: cargo run -p xtask -- web --pack
+      - run: cargo run -p xtask -- studio --pack
       - uses: actions/upload-pages-artifact@v5
         with:
           path: target/web

@@ -99,7 +99,7 @@ Quicker checks, in every `cargo xtask check`:
 2. Nothing in `ui/src` outside `ui/src/studio/` may import from it.
 3. Shared code has no "is this the studio?" switch. Where the studio needs something different, it passes it in, as with the socket in 2.6.
 
-**Publishing.** `cargo xtask studio` serves the studio to this computer. `cargo xtask web --pack` builds only the synth, so pushing to `main` does not publish the studio. When you decide to publish it, it is added in its own folder and the synth's address and files stay the same. A plain link between the two pages can come then.
+**Publishing.** `cargo xtask studio` serves the studio to this computer. `cargo xtask web --pack` builds only the synth, and `cargo xtask studio --pack` adds the studio in its own folder, which leaves the synth's address and files the same. Pushing to `main` publishes both, since 2026-12-26, so that S2 could be tried on a phone. A plain link between the two pages can come then.
 
 ## 2.3 The song document
 
