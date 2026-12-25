@@ -361,6 +361,7 @@ told about it, and the command says so.
 | `cargo xtask gen` | Rewrites the UI's types from the Rust protocol |
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
+| `cargo xtask alone` | Builds and tests Tern from a copy without the studio's code, proving it does not need it. Slow |
 | `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
 | `cargo xtask soak [minutes]` | Random settings, notes and swaps at the engine, with allocation forbidden (default 10 minutes) |
 | `cargo xtask bundle [--dev]` | Builds the plugin into `dist/vst3/` |
@@ -395,6 +396,8 @@ crates/protocol   messages shared by the UI, CLI and plugin
 crates/control    WebSocket server and client, instance discovery
 crates/cli        the `tern` command
 crates/serum      reads Serum 1 presets for `tern import`
+crates/song       a song as a document (PLAN-STUDIO.md; empty so far)
+crates/studio     plays songs, on top of Tern; nothing may depend on it (empty so far)
 crates/shell      the VST3 plugin; the only crate using nice-plug or wry
 crates/test-host  loads the plugin without a DAW
 crates/host-dev   standalone audio and MIDI

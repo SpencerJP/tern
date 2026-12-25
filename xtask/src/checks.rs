@@ -28,6 +28,7 @@ pub fn setup() -> Result {
 
 pub fn check() -> Result {
     dependency_rules()?;
+    crate::studio::check()?;
     run(cargo(), ["fmt", "--all", "--check"])?;
     // Fails if the UI's generated types no longer match the Rust protocol.
     let types = ["test", "--quiet", "-p", "tern-protocol", "generated_types"];
@@ -66,6 +67,7 @@ fn dependency_rules() -> Result {
         // No sockets or random tokens: it also runs in a web page.
         ("tern-session", IO),
         ("tern-web", IO),
+        ("tern-studio", IO),
         ("tern-control", PLUGIN),
         ("tern-cli", PLUGIN),
         ("tern-host-dev", PLUGIN),

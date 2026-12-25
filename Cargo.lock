@@ -2430,6 +2430,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-song"
+version = "0.1.0"
+
+[[package]]
+name = "tern-studio"
+version = "0.1.0"
+
+[[package]]
 name = "tern-test-host"
 version = "0.1.0"
 dependencies = [

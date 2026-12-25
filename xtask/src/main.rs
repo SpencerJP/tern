@@ -5,6 +5,7 @@ mod checks;
 mod dev;
 mod qr;
 mod speed;
+mod studio;
 mod util;
 mod web;
 
@@ -25,6 +26,7 @@ cargo xtask <command>
   gen                 rewrite the UI's types from the Rust protocol
   check               formatting, lints, TypeScript types, dependency rules
   test                unit tests, then the plugin loaded in a test host
+  alone               build and test Tern with the studio's code taken out (slow)
   bench               CPU cost against the budgets (release build)
   bundle [--dev]      build the plugin into dist/vst3/
   install [--dev]     bundle, then copy to the folder Live scans
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
         ["gen"] => build::gen_types(),
         ["check"] => checks::check(),
         ["test"] => checks::test(),
+        ["alone"] => studio::alone(),
         ["bench"] => checks::bench(),
         ["bundle"] => build::bundle(false).map(drop),
         ["bundle", "--dev"] => build::bundle(true).map(drop),

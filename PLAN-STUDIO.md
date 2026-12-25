@@ -218,6 +218,8 @@ The changes in 2.6, the two empty crates, the checks in 2.2 and `cargo xtask alo
 
 **Done when:** every existing test still passes, rendered presets are identical to before, `alone` passes, and making the plugin or the synth page use the studio on purpose makes the checks fail.
 
+**Status:** done 2026-12-26, all on `main`, because every part of it guards or changes existing code. `alone` takes about five minutes the first time.
+
 ### S1. A song without a screen
 The document, notes and clips, compile, the player, and `tern-studio render song.json -o out.wav`.
 
