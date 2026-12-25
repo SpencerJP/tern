@@ -11,13 +11,13 @@
 
 use std::{cell::RefCell, sync::Arc, time::Duration};
 
-use tern_protocol::{Command, InstanceInfo, Request, ServerMessage};
+use tern_protocol::{InstanceInfo, Request, ServerMessage};
 use tern_session::{
-    Connection, Session,
+    Connection, Kept, Session, edits,
     synth::{self, Audio, Synth},
 };
 
-use crate::{BLOCK, kept::Kept};
+use crate::BLOCK;
 
 /// How long after the last edit the sound is saved: writing it out costs time on the audio
 /// thread, so not in the middle of a drag.
@@ -77,28 +77,6 @@ fn new(sample_rate: f32) -> App {
 /// `None` before `app_start`.
 fn with<T>(act: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with_borrow_mut(|app| app.as_mut().map(act))
-}
-
-/// Whether a command can leave the sound different.
-fn edits(command: &Command) -> bool {
-    use Command::*;
-    !matches!(
-        command,
-        Describe
-            | Get { .. }
-            | GestureBegin { .. }
-            | GestureEnd { .. }
-            | NoteOn { .. }
-            | NoteOff { .. }
-            | Bend { .. }
-            | Wheel { .. }
-            | Pressure { .. }
-            | ListPresets
-            | DeletePreset { .. }
-            | ViewFrame { .. }
-            | ViewTable { .. }
-            | ViewFilter { .. }
-    )
 }
 
 impl App {

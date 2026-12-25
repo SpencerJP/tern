@@ -1,4 +1,4 @@
-//! Saved presets as this thread holds them. Only the page can reach the browser's storage, so it
+//! Saved presets as a web page's audio thread holds them. Only the page can reach the browser's storage, so it
 //! hands over what was saved before, and is told of each change to keep.
 
 use std::{
@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use tern_session::presets::Store;
+use crate::presets::Store;
 
 /// A preset's new text by name, or `None` if it was deleted.
 pub type Change = (String, Option<String>);

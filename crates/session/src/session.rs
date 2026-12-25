@@ -49,6 +49,28 @@ pub trait Target: Send + Sync + 'static {
     }
 }
 
+/// Whether a command can leave the sound different.
+pub fn edits(command: &Command) -> bool {
+    use Command::*;
+    !matches!(
+        command,
+        Describe
+            | Get { .. }
+            | GestureBegin { .. }
+            | GestureEnd { .. }
+            | NoteOn { .. }
+            | NoteOff { .. }
+            | Bend { .. }
+            | Wheel { .. }
+            | Pressure { .. }
+            | ListPresets
+            | DeletePreset { .. }
+            | ViewFrame { .. }
+            | ViewTable { .. }
+            | ViewFilter { .. }
+    )
+}
+
 /// One synth as its clients see it: what they ask of it, and what they are told. The host brings
 /// the connections, the clock and somewhere to keep presets.
 pub struct Session {

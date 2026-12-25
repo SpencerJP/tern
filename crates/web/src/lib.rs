@@ -2,7 +2,6 @@
 //! for `BLOCK` samples at a time with `render` and reads them from `left` and `right`.
 
 pub mod app;
-mod kept;
 
 use std::cell::RefCell;
 
