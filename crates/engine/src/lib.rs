@@ -335,6 +335,24 @@ impl Engine {
         }
     }
 
+    /// As `set_param`, but gets there in exactly this many samples, or at once for 0. For a host
+    /// that says where a parameter is to be at the end of each step. Whole numbers, choices and
+    /// switches change as they always do. Real-time safe.
+    pub fn glide_param(&mut self, index: usize, value: f32, samples: u32) {
+        let Some(param) = layout().params.get(index) else {
+            return;
+        };
+        if !value.is_finite() {
+            return;
+        }
+        if param.desc.range.is_stepped() && samples > 0 {
+            return self.set_param(index, value);
+        }
+        if let Some(smoother) = self.smoothers.get_mut(index) {
+            smoother.glide(param.desc.range.clamp(value), samples);
+        }
+    }
+
     /// Acts on a note or controller right now, at the current position.
     pub fn handle(&mut self, event: Event) {
         let unit = |v: f32| {

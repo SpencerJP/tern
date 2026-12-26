@@ -69,6 +69,16 @@ impl LinearSmoother {
         }
     }
 
+    /// Goes to `target` in this many samples, in place of its usual time. None is at once.
+    pub fn glide(&mut self, target: f32, samples: u32) {
+        if samples == 0 {
+            return self.snap(target);
+        }
+        self.target = target;
+        self.remaining = samples;
+        self.step = (target - self.current) / samples as f32;
+    }
+
     pub fn target(&self) -> f32 {
         self.target
     }
@@ -110,6 +120,21 @@ mod tests {
     fn a4_is_440() {
         assert!((note_to_hz(69.0) - 440.0).abs() < 1e-3);
         assert!((note_to_hz(57.0) - 220.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_glide_takes_the_time_it_is_given() {
+        let mut s = LinearSmoother::new(0.0);
+        s.prepare(1000.0, 100.0);
+        s.glide(1.0, 32);
+        assert_eq!(s.advance(16), 0.5);
+        s.glide(2.0, 32);
+        assert_eq!((s.advance(32), s.target()), (2.0, 2.0));
+        s.glide(3.0, 0);
+        assert_eq!(s.current(), 3.0);
+        // The usual time is as it was.
+        s.set_target(4.0);
+        assert_eq!(s.advance(50), 3.5);
     }
 
     #[test]

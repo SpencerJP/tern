@@ -35,6 +35,8 @@ pub struct Audio {
     extras: ExtrasReceiver,
     left: Vec<f32>,
     right: Vec<f32>,
+    /// By parameter: whether `automate` has it, and not the store.
+    automated: Vec<bool>,
 }
 
 pub fn new() -> (Arc<Synth>, Audio) {
@@ -62,6 +64,7 @@ pub fn seeded(seed: u64) -> (Arc<Synth>, Audio) {
         extras: receiver,
         left: vec![0.0; FRAMES],
         right: vec![0.0; FRAMES],
+        automated: vec![false; layout().params.len()],
     };
     (store, audio)
 }
@@ -170,8 +173,27 @@ impl Target for Synth {
 
 impl Audio {
     fn send_params(&mut self) {
-        for index in 0..self.store.values.len() {
-            self.engine.set_param(index, self.store.get(index));
+        for (index, automated) in self.automated.iter().enumerate() {
+            if !automated {
+                self.engine.set_param(index, self.store.get(index));
+            }
+        }
+    }
+
+    /// Takes a parameter from the store and moves it to a value, in real units, in exactly this
+    /// many samples, or at once for 0. What the store has for it waits until `release`. Real-time
+    /// safe, as is that.
+    pub fn automate(&mut self, index: usize, value: f32, samples: u32) {
+        if let Some(automated) = self.automated.get_mut(index) {
+            *automated = true;
+            self.engine.glide_param(index, value, samples);
+        }
+    }
+
+    /// Gives a parameter back to the store, from the next `begin`.
+    pub fn release(&mut self, index: usize) {
+        if let Some(automated) = self.automated.get_mut(index) {
+            *automated = false;
         }
     }
 
@@ -297,6 +319,29 @@ mod tests {
         audio.end();
         assert!(left[..45].iter().all(|s| *s == 0.0));
         assert!(left[45..50].iter().any(|s| *s != 0.0));
+    }
+
+    #[test]
+    fn an_automated_parameter_ignores_the_store_until_it_is_given_back() {
+        let (store, mut audio) = new();
+        audio.prepare(48_000.0);
+        store.note(69, Some(1.0)).unwrap();
+        let mut out = vec![0.0f32; 4096];
+        audio.fill(&mut out, 2);
+        let loud = peak(&out);
+        let gain = layout().index_of("master.gain").unwrap();
+        audio.automate(gain, -60.0, 32);
+        store.set("master.gain", 0.0).unwrap();
+        audio.fill(&mut out, 2);
+        audio.fill(&mut out, 2);
+        assert!(peak(&out) < loud / 100.0);
+        audio.release(gain);
+        audio.fill(&mut out, 2);
+        audio.fill(&mut out, 2);
+        assert!(peak(&out) > loud / 2.0);
+        // One that does not exist changes nothing.
+        audio.automate(usize::MAX, 1.0, 0);
+        audio.release(usize::MAX);
     }
 
     #[test]
