@@ -207,6 +207,17 @@ pub extern "C" fn studio_play() {
     with(|page| page.player.play());
 }
 
+/// Plays after this many bars of metronome.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_count_in(bars: u32) {
+    with(|page| page.player.count_in(bars.min(8)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_metronome(on: bool) {
+    with(|page| page.player.set_metronome(on));
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_stop() {
     with(|page| page.player.stop());
@@ -222,10 +233,10 @@ pub extern "C" fn studio_playing() -> bool {
     with(|page| page.player.playing())
 }
 
-/// Where the playhead is, in quarter notes.
+/// Where the playhead is, in quarter notes. While it counts in, this is below where it will start.
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_beat() -> f64 {
-    with(|page| page.player.moment().beats)
+    with(|page| page.player.beats())
 }
 
 /// Does what the message in the input asks of a track's synth. Returns the length of the reply.

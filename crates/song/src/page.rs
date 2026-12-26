@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
@@ -205,12 +205,29 @@ pub extern "C" fn song_open() -> usize {
     })
 }
 
-/// Does the `Edit` in the input. Says a `SongReply`.
+/// An edit as the page sends it.
+#[derive(Deserialize)]
+struct Sent {
+    /// Undone together with the edit before it.
+    #[serde(default)]
+    join: bool,
+    #[serde(flatten)]
+    edit: Edit,
+}
+
+/// Does the `Edit` in the input, which can also say `"join": true`. Says a `SongReply`.
 #[unsafe(no_mangle)]
 pub extern "C" fn song_edit() -> usize {
     with(|page| {
-        let edit = serde_json::from_slice(&page.input);
-        page.act(|editor| editor.edit(edit.map_err(|e| e.to_string())?))
+        let sent = serde_json::from_slice(&page.input);
+        page.act(|editor| {
+            let Sent { join, edit } = sent.map_err(|e| e.to_string())?;
+            if join {
+                editor.join(edit)
+            } else {
+                editor.edit(edit)
+            }
+        })
     })
 }
 

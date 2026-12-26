@@ -44,6 +44,9 @@ pub fn load(file: &File, rate: f32) -> Loaded {
     let mut player = Player::new(rate, TempoMap::new(&song.tempo));
     let cycle = song.cycle.filter(|c| c.on);
     player.set_cycle(cycle.map(|c| (c.start, c.end)));
+    if let Some(meter) = song.meter.first() {
+        player.set_meter(meter.beats, meter.unit);
+    }
     let (mut synths, mut warnings) = (Vec::new(), Vec::new());
     for track in &song.tracks {
         let strip = Strip {

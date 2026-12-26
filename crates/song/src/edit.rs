@@ -85,6 +85,12 @@ impl Change {
     }
 }
 
+/// A change, and whether undoing it also undoes the one before.
+struct Step {
+    change: Change,
+    joined: bool,
+}
+
 /// What the page needs to know after an edit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Done {
@@ -97,8 +103,8 @@ pub struct Done {
 /// A song being worked on. It always keeps the rules a song read from a file does.
 pub struct Editor {
     song: Song,
-    done: VecDeque<Change>,
-    undone: Vec<Change>,
+    done: VecDeque<Step>,
+    undone: Vec<Step>,
 }
 
 fn check(note: &Note, pattern: &Pattern) -> Result<(), String> {
@@ -147,6 +153,15 @@ impl Editor {
 
     /// Does it wholly or not at all.
     pub fn edit(&mut self, edit: Edit) -> Result<Done, String> {
+        self.step(edit, false)
+    }
+
+    /// As `edit`, but one step for undo with the edit before it.
+    pub fn join(&mut self, edit: Edit) -> Result<Done, String> {
+        self.step(edit, true)
+    }
+
+    fn step(&mut self, edit: Edit, joined: bool) -> Result<Done, String> {
         let mut ids = Vec::new();
         let change = match edit {
             Edit::AddNotes { clip, notes } => {
@@ -210,8 +225,13 @@ impl Editor {
             self.undone.clear();
             if self.done.len() == STEPS {
                 self.done.pop_front();
+                // Not the end of a step without its beginning.
+                while self.done.front().is_some_and(|s| s.joined) {
+                    self.done.pop_front();
+                }
             }
-            self.done.push_back(change);
+            let joined = joined && !self.done.is_empty();
+            self.done.push_back(Step { change, joined });
         }
         Ok(done)
     }
@@ -276,23 +296,33 @@ impl Editor {
 
     /// Does nothing if there is nothing to undo.
     pub fn undo(&mut self) -> Done {
-        let Some(change) = self.done.pop_back() else {
-            return Done::default();
-        };
-        let tracks = self.apply(&change.clone().reversed());
-        self.undone.push(change);
-        Done {
-            ids: Vec::new(),
-            tracks,
+        let mut tracks = Vec::new();
+        while let Some(step) = self.done.pop_back() {
+            tracks.extend(self.apply(&step.change.clone().reversed()));
+            let more = step.joined;
+            self.undone.push(step);
+            if !more {
+                break;
+            }
         }
+        Self::changed(tracks)
     }
 
     pub fn redo(&mut self) -> Done {
-        let Some(change) = self.undone.pop() else {
-            return Done::default();
-        };
-        let tracks = self.apply(&change);
-        self.done.push_back(change);
+        let mut tracks = Vec::new();
+        while let Some(step) = self.undone.pop() {
+            tracks.extend(self.apply(&step.change));
+            self.done.push_back(step);
+            if !self.undone.last().is_some_and(|s| s.joined) {
+                break;
+            }
+        }
+        Self::changed(tracks)
+    }
+
+    fn changed(mut tracks: Vec<Id>) -> Done {
+        tracks.sort_unstable();
+        tracks.dedup();
         Done {
             ids: Vec::new(),
             tracks,
@@ -488,6 +518,36 @@ mod tests {
         assert!(!editor.can_undo() && editor.can_redo());
         add(&mut editor, &[new(0, 10, 60)]);
         assert!(editor.can_undo() && !editor.can_redo());
+    }
+
+    #[test]
+    fn joined_edits_are_undone_and_done_again_as_one() {
+        let mut editor = editor();
+        let add = |at| Edit::AddNotes {
+            clip: CLIP,
+            notes: vec![new(at, 100, 60)],
+        };
+        // Nothing to join yet, so it is a step of its own.
+        editor.join(add(0)).unwrap();
+        editor.edit(add(200)).unwrap();
+        editor.join(add(400)).unwrap();
+        editor.join(add(600)).unwrap();
+        editor.undo();
+        assert_eq!(places(&editor), [(0, 100, 60)]);
+        editor.redo();
+        assert_eq!(places(&editor).len(), 4);
+        editor.undo();
+        editor.undo();
+        assert!(places(&editor).is_empty() && !editor.can_undo());
+        editor.redo();
+        assert_eq!(places(&editor).len(), 1);
+        // A long step leaves the history whole or not at all.
+        for i in 0..2 * STEPS as u32 {
+            editor.join(add(i * 5)).unwrap();
+        }
+        while editor.can_undo() {
+            editor.undo();
+        }
     }
 
     #[test]

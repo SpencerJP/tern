@@ -80,6 +80,10 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     play(&mut player);
     player.stop();
     play(&mut player);
+    player.set_metronome(true);
+    player.count_in(1);
+    play(&mut player);
+    play(&mut player);
     FORBIDDEN.with(|f| f.set(false));
 
     assert!(peak > 0.01, "{peak}");

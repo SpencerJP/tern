@@ -363,3 +363,64 @@ fn a_song_loads_with_what_it_cannot_play_left_silent() {
     assert_eq!(loaded.synths.len(), 1);
     assert_eq!(loaded.warnings, ["A: there is no patch \"missing\""]);
 }
+
+/// Where clicks begin: the first sound after a quiet spell.
+fn clicks(player: &mut Player, frames: usize, block: usize) -> Vec<usize> {
+    let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+    for (l, r) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
+        player.render(l, r);
+    }
+    let mut quiet = 1000;
+    let mut found = Vec::new();
+    for (i, s) in left.iter().enumerate() {
+        if s.abs() < 1e-6 {
+            quiet += 1;
+        } else {
+            if quiet > 500 {
+                // A click begins at zero, one sample before it can be seen.
+                found.push(i - 1);
+            }
+            quiet = 0;
+        }
+    }
+    found
+}
+
+#[test]
+fn the_metronome_is_on_the_beat_also_after_the_loop() {
+    // 0.5 s to a beat, and a loop of a beat and a half.
+    let mut player = Player::new(48_000.0, TempoMap::new(&[Tempo { at: 0, bpm: 120.0 }]));
+    player.set_metronome(true);
+    player.set_cycle(Some((0, TICKS * 3 / 2)));
+    player.play();
+    let expected = [0, 24_000, 36_000, 60_000, 72_000];
+    assert_eq!(clicks(&mut player, 90_000, 128), expected);
+    player.set_metronome(false);
+    player.render(&mut [0.0; 9000], &mut [0.0; 9000]);
+    assert!(clicks(&mut player, 90_000, 128).is_empty());
+}
+
+#[test]
+fn a_count_in_ends_on_the_sample_the_song_starts() {
+    for (block, bpm) in [(128, 120.0), (1000, 97.3)] {
+        let notes = vec![note(960, 1200, 60)];
+        let (mut player, log) = recorded(48_000.0, bpm, notes);
+        player.seek(960);
+        player.count_in(1);
+        assert!((player.beats() + 3.0).abs() < 0.001, "{}", player.beats());
+        let beat = 60.0 / bpm * 48_000.0;
+        run(&mut player, (beat * 5.0) as usize, block);
+        let begins = (beat * 4.0).round() as u64;
+        assert_eq!(log.lock().unwrap()[0], (begins, 60, true), "{bpm}");
+    }
+    // The clicks themselves, with nothing else to hear, and none once the song plays.
+    let mut player = Player::new(48_000.0, TempoMap::new(&[Tempo { at: 0, bpm: 120.0 }]));
+    player.set_meter(3, 4);
+    player.count_in(1);
+    assert_eq!(clicks(&mut player, 200_000, 128), [0, 24_000, 48_000]);
+    player.stop();
+    player.count_in(2);
+    player.stop();
+    player.play();
+    assert!(player.beats() > 0.0, "stopping forgets the count");
+}

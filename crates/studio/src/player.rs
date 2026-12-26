@@ -5,7 +5,10 @@
 
 use tern_song::{Id, Moment, Played, TICKS, TempoMap};
 
-use crate::track::{Clock, FRAMES, Source, Strip, Track};
+use crate::{
+    click::Click,
+    track::{Clock, FRAMES, Source, Strip, Track},
+};
 
 pub struct Player {
     rate: f64,
@@ -16,6 +19,13 @@ pub struct Player {
     /// In ticks, first and one past last.
     cycle: Option<(u32, u32)>,
     tracks: Vec<Track>,
+    click: Click,
+    /// Whether the metronome goes with the song.
+    clicking: bool,
+    /// Ticks in a beat, and beats in a bar.
+    meter: (u32, u32),
+    /// Samples to count in before the song moves: those gone by, and all of them.
+    count: (u64, u64),
 }
 
 /// Borrows only what it needs, so that tracks can be changed meanwhile.
@@ -43,6 +53,10 @@ impl Player {
             at: 0,
             cycle: None,
             tracks: Vec::new(),
+            click: Click::new(rate),
+            clicking: false,
+            meter: (TICKS, 4),
+            count: (0, 0),
         }
     }
 
@@ -111,9 +125,35 @@ impl Player {
         }
     }
 
+    /// As `play`, after this many bars of metronome.
+    pub fn count_in(&mut self, bars: u32) {
+        if !self.playing {
+            let beats = f64::from(bars) * f64::from(self.meter.1);
+            self.count = (0, (beats * self.beat_samples()).round() as u64);
+            self.play();
+        }
+    }
+
+    /// The length of a beat at the playhead's tempo.
+    fn beat_samples(&self) -> f64 {
+        let quarters = f64::from(self.meter.0) / f64::from(TICKS);
+        quarters * 60.0 / self.moment().bpm * self.rate
+    }
+
+    /// Whether the metronome goes with the song. A count-in is always heard.
+    pub fn set_metronome(&mut self, on: bool) {
+        self.clicking = on;
+    }
+
+    /// `beats` in a bar, each of them one `unit`th of a whole note.
+    pub fn set_meter(&mut self, beats: u32, unit: u32) {
+        self.meter = ((TICKS * 4 / unit.max(1)).max(1), beats.max(1));
+    }
+
     /// The playhead stays where it is.
     pub fn stop(&mut self) {
         self.playing = false;
+        self.count = (0, 0);
         self.settle();
     }
 
@@ -137,6 +177,13 @@ impl Player {
         self.map.moment(self.at, self.rate)
     }
 
+    /// The playhead in quarter notes, below where it will start while it counts in.
+    pub fn beats(&self) -> f64 {
+        let moment = self.moment();
+        let wait = self.count.1.saturating_sub(self.count.0) as f64;
+        moment.beats - wait / self.rate * moment.bpm / 60.0
+    }
+
     /// How many notes the song has started and not ended.
     pub fn sounding(&self) -> usize {
         self.tracks.iter().map(Track::sounding).sum()
@@ -149,9 +196,23 @@ impl Player {
 
     /// Fills both channels, which can be of any length.
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        for (left, right) in left.chunks_mut(FRAMES).zip(right.chunks_mut(FRAMES)) {
-            let frames = left.len().min(right.len());
+        let total = left.len().min(right.len());
+        let mut from = 0;
+        while from < total {
+            let mut frames = FRAMES.min(total - from);
+            let (gone, all) = self.count;
+            let counting = self.playing && gone < all;
+            if counting {
+                // The song starts on the sample after it.
+                frames = frames.min(usize::try_from(all - gone).unwrap_or(FRAMES));
+            }
+            let (left, right) = (
+                &mut left[from..from + frames],
+                &mut right[from..from + frames],
+            );
             let mut clock = clock!(self);
+            // Keys can be played while it counts, so the instruments go on.
+            clock.playing &= !counting;
             left.fill(0.0);
             right.fill(0.0);
             for track in &mut self.tracks {
@@ -160,11 +221,36 @@ impl Player {
                     out.iter_mut().zip(side).for_each(|(o, s)| *o += s);
                 }
             }
-            let mut done = 0;
-            while done < frames {
-                done += clock.advance(frames - done).0;
+            let (beat, bar) = (u64::from(self.meter.0), u64::from(self.meter.1));
+            if counting {
+                let long = self.beat_samples();
+                let sample = |k| (k as f64 * long).round() as u64;
+                // One early, in case of rounding.
+                let first = ((gone as f64 / long) as u64).saturating_sub(1);
+                self.click
+                    .mix([left, right], gone, first, bar, true, sample);
+                self.count.0 += frames as u64;
+            } else {
+                let mut done = 0;
+                while done < frames {
+                    let at = clock.at;
+                    let ticks = clock.map.moment(at, clock.rate).beats * f64::from(TICKS);
+                    let first = (ticks as u64 / beat).saturating_sub(1);
+                    let sample = |k: u64| {
+                        let tick = u32::try_from(k * beat).unwrap_or(u32::MAX);
+                        clock.map.sample(tick, clock.rate)
+                    };
+                    let on = clock.playing && self.clicking;
+                    let mut next = clock;
+                    let to = done + next.advance(frames - done).0;
+                    let out = [&mut left[done..to], &mut right[done..to]];
+                    self.click.mix(out, at, first, bar, on, sample);
+                    clock = next;
+                    done = to;
+                }
             }
             self.at = clock.at;
+            from += frames;
         }
     }
 }
