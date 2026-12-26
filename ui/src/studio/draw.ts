@@ -8,7 +8,7 @@ export const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#"
 export const isBlack = (note: number) => NAMES[note % 12]!.length > 1;
 export const nameOf = (note: number) => `${NAMES[note % 12]}${Math.floor(note / 12) - 1}`;
 
-/** A sixteenth: what notes snap to. */
+/** A sixteenth, which the width of the grid is counted in. */
 export const STEP = TICKS / 4;
 export const KEYS = 48;
 export const RULER = 24;
@@ -21,7 +21,12 @@ export type View = {
   top: number;
   row: number;
   perTick: number;
+  /** The height of the velocities at the bottom, or 0. */
+  lane: number;
 };
+
+/** Where the rows end and the velocities begin. */
+export const floorOf = (view: View) => view.height - view.lane;
 
 export const xOf = (view: View, tick: number) => KEYS + tick * view.perTick - view.left;
 export const yOf = (view: View, note: number) => RULER + (127 - note) * view.row - view.top;
@@ -30,7 +35,7 @@ export const noteAt = (view: View, y: number) =>
   Math.min(127, Math.max(0, 127 - Math.floor((y - RULER + view.top) / view.row)));
 
 export type Colours = Record<
-  "well" | "card" | "raised" | "lifted" | "text" | "quiet" | "accent" | "ground",
+  "well" | "card" | "raised" | "lifted" | "text" | "quiet" | "accent" | "ground" | "danger",
   string
 >;
 
@@ -46,6 +51,7 @@ export function readColours(element: Element): Colours {
     quiet: read("quiet"),
     accent: read("accent"),
     ground: read("ground"),
+    danger: read("danger"),
   };
 }
 
@@ -68,21 +74,22 @@ function begin(canvas: HTMLCanvasElement, { width, height }: View) {
 /** Keeps drawing off the keys and the ruler. */
 function inside(pen: CanvasRenderingContext2D, view: View) {
   pen.beginPath();
-  pen.rect(KEYS, RULER, view.width - KEYS, view.height - RULER);
+  pen.rect(KEYS, RULER, view.width - KEYS, floorOf(view) - RULER);
   pen.clip();
 }
 
-type Song = { length: number; bar: number; beat: number };
+type Song = { length: number; bar: number; beat: number; snap: number };
 
 export function drawGrid(
   canvas: HTMLCanvasElement,
   view: View,
   colours: Colours,
-  { length, bar, beat }: Song,
+  { length, bar, beat, snap }: Song,
   held: number | null,
 ) {
   const pen = begin(canvas, view);
-  const { width, height, row } = view;
+  const { width, row } = view;
+  const height = floorOf(view);
   const right = Math.min(width, xOf(view, length));
   const [high, low] = [noteAt(view, RULER), noteAt(view, height)];
 
@@ -92,8 +99,11 @@ export function drawGrid(
     pen.fillStyle = isBlack(note) ? colours.well : colours.card;
     pen.fillRect(KEYS, yOf(view, note), right - KEYS, row - 1);
   }
-  const first = Math.max(0, Math.floor(tickAt(view, KEYS) / STEP) * STEP);
-  for (let tick = first; tick <= length; tick += STEP) {
+  // The lines that notes snap to, unless they would run together.
+  let step = snap || STEP;
+  while (step * view.perTick < 7) step = step < beat ? beat : step * 2;
+  const first = Math.max(0, Math.floor(tickAt(view, KEYS) / step) * step);
+  for (let tick = first; tick <= length; tick += step) {
     const x = Math.round(xOf(view, tick));
     if (x > width) break;
     pen.globalAlpha = tick % bar === 0 ? 1 : tick % beat === 0 ? 0.7 : 0.25;
@@ -112,10 +122,10 @@ export function drawGrid(
 
   // The keys, over any bar number that has slid under them.
   pen.fillStyle = colours.ground;
-  pen.fillRect(0, 0, KEYS, height);
+  pen.fillRect(0, 0, KEYS, view.height);
   pen.save();
   pen.beginPath();
-  pen.rect(0, RULER, KEYS, height);
+  pen.rect(0, RULER, KEYS, height - RULER);
   pen.clip();
   for (let note = low; note <= high; note++) {
     const y = yOf(view, note);
@@ -127,7 +137,20 @@ export function drawGrid(
     pen.fillText(nameOf(note), 6, y + row / 2);
   }
   pen.restore();
+
+  if (!view.lane) return;
+  pen.fillStyle = colours.well;
+  pen.fillRect(KEYS, height + GAP, right - KEYS, view.lane - GAP);
+  pen.fillStyle = colours.quiet;
+  pen.fillText("Vel", 6, height + view.lane / 2);
 }
+
+/** Above the velocities. */
+const GAP = 4;
+/** The velocity at a height, and the height of a velocity. */
+export const velocityAt = (view: View, y: number) =>
+  Math.min(1, Math.max(0.01, (view.height - y) / (view.lane - GAP * 2)));
+const levelOf = (view: View, velocity: number) => view.height - velocity * (view.lane - GAP * 2);
 
 function box(pen: CanvasRenderingContext2D, view: View, at: number, length: number, note: number) {
   const x = xOf(view, at);
@@ -147,6 +170,7 @@ export function drawNotes(
   moved: readonly Note[],
 ) {
   const pen = begin(canvas, view);
+  pen.save();
   inside(pen, view);
   pen.font = "10px system-ui, sans-serif";
   pen.textBaseline = "middle";
@@ -168,6 +192,31 @@ export function drawNotes(
     one(notes.id(i), at, notes.length(i), notes.note(i), notes.velocity(i));
   }
   for (const n of moved) one(n.id, n.at, n.length, n.note, n.velocity);
+  pen.restore();
+  if (!view.lane) return;
+
+  pen.save();
+  pen.beginPath();
+  pen.rect(KEYS, floorOf(view), view.width - KEYS, view.lane);
+  pen.clip();
+  const stem = (id: number, at: number, velocity: number) => {
+    pen.fillStyle = chosen.has(id) ? colours.text : colours.accent;
+    const [x, y] = [xOf(view, at), levelOf(view, velocity)];
+    pen.fillRect(x, y, 2, view.height - y);
+    pen.beginPath();
+    pen.arc(x + 1, y + 1, 3.5, 0, Math.PI * 2);
+    pen.fill();
+  };
+  // The chosen ones last, over others that start with them.
+  for (const picked of [false, true]) {
+    for (let i = notes.from(tickAt(view, KEYS)); i < notes.count && notes.at(i) <= end; i++) {
+      const id = notes.id(i);
+      if (chosen.has(id) === picked && !inHand.has(id)) stem(id, notes.at(i), notes.velocity(i));
+    }
+  }
+  for (const n of moved) stem(n.id, n.at, n.velocity);
+  // A clip left on would keep the next drawing off the notes.
+  pen.restore();
 }
 
 /** `place` is where the song is within the clip, in ticks. Notes that sound are lit. */
@@ -178,9 +227,18 @@ export function drawPlayhead(
   notes: Notes,
   place: number,
   playing: boolean,
+  /** Notes being recorded. */
+  held: readonly Note[],
 ) {
   const pen = begin(canvas, view);
   const x = xOf(view, place);
+  if (held.length) {
+    pen.save();
+    inside(pen, view);
+    pen.fillStyle = colours.danger;
+    for (const n of held) box(pen, view, n.at, n.length, n.note);
+    pen.restore();
+  }
   if (x < KEYS - 1 || x > view.width) return;
   if (playing) {
     pen.save();

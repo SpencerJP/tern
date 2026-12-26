@@ -5,6 +5,7 @@ import "../style.css";
 import { installSecondFingerTaps } from "../touch";
 import { type Files, readFiles, setAside } from "./files";
 import { complain, followSong, socket, startSound } from "./player";
+import { followKeys } from "./record";
 import { loadSong, song } from "./song";
 import { Studio } from "./Studio";
 import "./studio.css";
@@ -24,6 +25,7 @@ async function open() {
     lost = "the saved song could not be read, so this is a new one; the old one was put aside";
   }
   followSong();
+  followKeys();
   start(() => socket);
   installKeyboardRouting();
   installSecondFingerTaps();

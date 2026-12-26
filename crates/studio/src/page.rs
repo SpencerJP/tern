@@ -239,6 +239,12 @@ pub extern "C" fn studio_beat() -> f64 {
     with(|page| page.player.beats())
 }
 
+/// How much of a count-in is left, in quarter notes.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_waiting() -> f64 {
+    with(|page| page.player.waiting())
+}
+
 /// Does what the message in the input asks of a track's synth. Returns the length of the reply.
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_receive(track: Id, now_ms: f64) -> usize {

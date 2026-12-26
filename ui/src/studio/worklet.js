@@ -30,7 +30,7 @@ class Studio extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => this.act(data);
   }
 
-  act({ to, track, bytes, start, end, bpm, tick }) {
+  act({ to, track, bytes, start, end, bpm, tick, bars, on }) {
     const { wasm } = this;
     if (to === "synth") {
       this.give(bytes);
@@ -42,6 +42,8 @@ class Studio extends AudioWorkletProcessor {
       wasm.studio_notes(track);
     } else if (to === "tempo") wasm.studio_tempo(bpm);
     else if (to === "loop") wasm.studio_loop(start, end);
+    else if (to === "metronome") wasm.studio_metronome(on);
+    else if (to === "play" && bars) wasm.studio_count_in(bars);
     else if (to === "play") wasm.studio_play();
     else if (to === "stop") wasm.studio_stop();
     else if (to === "seek") wasm.studio_seek(tick);
@@ -77,7 +79,8 @@ class Studio extends AudioWorkletProcessor {
     if (this.moved || (look && playing)) {
       this.moved = false;
       const beat = wasm.studio_beat();
-      this.port.postMessage({ kind: "place", beat, playing, time: currentTime });
+      const wait = wasm.studio_waiting();
+      this.port.postMessage({ kind: "place", beat, wait, playing, time: currentTime });
     }
     wasm.studio_render();
     // New objects in every block would be garbage to collect on this thread, and a collection can

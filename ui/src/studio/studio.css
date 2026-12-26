@@ -110,6 +110,69 @@
   min-height: var(--target);
 }
 
+.press[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--accent);
+}
+
+.record {
+  color: var(--danger);
+}
+
+.record .icon {
+  fill: currentColor;
+}
+
+.record[aria-pressed="true"] {
+  background: var(--danger);
+  color: var(--on-accent);
+}
+
+/* One row, which scrolls sideways where there is more. */
+.tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-bottom: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tools > * {
+  flex: none;
+}
+
+.tools select {
+  min-height: var(--target);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--text);
+  font: var(--type-label);
+}
+
+.box {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+  pointer-events: none;
+}
+
+.counter {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 700 96px/1 system-ui, sans-serif;
+  pointer-events: none;
+}
+
+/* There are no page tabs here for it to stand above. */
+.studio > .piano {
+  bottom: 0;
+}
+
 /* Any smaller and a phone zooms in on the field. */
 @media (pointer: coarse) {
   .tempo input {
@@ -129,6 +192,21 @@
   /* A row of its own, above the presets. */
   .transport {
     flex: 1 0 100%;
+    gap: var(--space-1);
+    justify-content: space-between;
+  }
+
+  .tempo {
+    font-size: 0;
+  }
+
+  /* The pictures alone, so that what acts on notes is in reach. */
+  .tools span {
+    display: none;
+  }
+
+  .tools select {
+    width: 72px;
   }
 
   .studio .presets {

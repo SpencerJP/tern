@@ -408,6 +408,7 @@ fn a_count_in_ends_on_the_sample_the_song_starts() {
         player.seek(960);
         player.count_in(1);
         assert!((player.beats() + 3.0).abs() < 0.001, "{}", player.beats());
+        assert!((player.waiting() - 4.0).abs() < 0.001);
         let beat = 60.0 / bpm * 48_000.0;
         run(&mut player, (beat * 5.0) as usize, block);
         let begins = (beat * 4.0).round() as u64;

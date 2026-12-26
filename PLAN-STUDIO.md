@@ -243,6 +243,8 @@ Box selection, copy and paste, velocity, snap and triplets, quantise, zoom, and 
 
 **Done when:** you can write a bassline without missing something you would use in Live.
 
+**Status:** built 2026-12-26 in `feat/studio`; whether a bassline can be written without missing something is yours to judge. The clip stays four bars long until S5. Played keys go where the song was heard to be, using the browser's own figure for its delay (58 ms on the PC); in the page, keys pressed by a script on the beat were written within 10 ticks (7 ms) of it. Not measured: whether that figure is right for a given phone or for Bluetooth headphones.
+
 ### S4. Several tracks
 Add, remove, reorder and name tracks; the synth editor for the chosen one; volume, pan, mute, solo and level meters.
 

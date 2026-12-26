@@ -143,9 +143,9 @@ export async function loadSong(saved: string | undefined) {
   }
 }
 
-/** Returns the IDs of any notes it made. */
-export function edit(change: Edit): number[] {
-  give(JSON.stringify(change));
+/** Returns the IDs of any notes it made. With `join`, it undoes together with the edit before. */
+export function edit(change: Edit, join = false): number[] {
+  give(JSON.stringify({ ...change, join }));
   return take(loaded().song_edit()).ids;
 }
 

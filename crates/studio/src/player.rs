@@ -179,9 +179,13 @@ impl Player {
 
     /// The playhead in quarter notes, below where it will start while it counts in.
     pub fn beats(&self) -> f64 {
-        let moment = self.moment();
+        self.moment().beats - self.waiting()
+    }
+
+    /// How much of the count-in is left, in quarter notes.
+    pub fn waiting(&self) -> f64 {
         let wait = self.count.1.saturating_sub(self.count.0) as f64;
-        moment.beats - wait / self.rate * moment.bpm / 60.0
+        wait / self.rate * self.moment().bpm / 60.0
     }
 
     /// How many notes the song has started and not ended.

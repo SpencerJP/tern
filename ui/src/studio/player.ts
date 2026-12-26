@@ -5,15 +5,19 @@
 import type { Socket } from "../connection";
 import { openStorage, type Storage } from "../storage";
 import { type Files, keepPatch, keepSong } from "./files";
+import { settings } from "./settings";
 import { edit, follow, played, song, songFile, TICKS } from "./song";
 
 type FromWorklet =
   | { kind: "messages" | "presets" | "warnings"; bytes: Uint8Array<ArrayBuffer> }
   | { kind: "sound"; track: number; bytes: Uint8Array<ArrayBuffer> }
-  | { kind: "place"; beat: number; playing: boolean; time: number };
+  | ({ kind: "place" } & Place);
 
-/** Where the song was as the block at `time` was made, on the audio clock. */
-type Place = { beat: number; playing: boolean; time: number };
+/** Where the song was as the block at `time` was made, on the audio clock. `wait` is how many beats
+ * of a count-in were left. */
+type Place = { beat: number; wait: number; playing: boolean; time: number };
+/** A key going down or, with no velocity, up. `time` is as `heard` gives it. */
+export type Key = { note: number; velocity: number; time: number };
 
 /** Places kept, so that one can be found from before the output's delay. */
 const PLACES = 64;
@@ -29,7 +33,7 @@ let presets: Storage | undefined;
 let places: Place[] = [];
 let playing = false;
 /** Where playing starts, in ticks, and goes back to. */
-let mark = 0;
+let from = 0;
 const listeners = new Set<() => void>();
 
 const link = {
@@ -37,11 +41,31 @@ const link = {
   onopen: null as (() => void) | null,
   onmessage: null as ((event: { data: unknown }) => void) | null,
   onclose: null as (() => void) | null,
-  send: (text: string) => post({ to: "synth", bytes: encoder.encode(text) }),
+  send(text: string) {
+    post({ to: "synth", bytes: encoder.encode(text) });
+    if (key) tellKey(text);
+  },
   close() {},
 };
 /** For `start` in ../connection. */
 export const socket: Socket = link;
+
+let key: ((key: Key) => void) | undefined;
+
+/** Hears every key played, wherever it is: on the screen, the computer or a MIDI keyboard. */
+export function hearKeys(listener: (key: Key) => void) {
+  key = listener;
+}
+
+function tellKey(text: string) {
+  if (!text.includes('"note.o')) return;
+  const { type, note, velocity } = JSON.parse(text) as { type: string } & Key;
+  // When the key itself moved, which can be a while before a busy page gets to it.
+  const event = window.event?.timeStamp ?? 0;
+  const now = performance.now();
+  const time = heard(event > now - 200 && event <= now ? event : now);
+  key?.({ note, velocity: type === "note.on" ? velocity : 0, time });
+}
 
 const post = (message: Record<string, unknown>) => node?.port.postMessage(message);
 
@@ -67,16 +91,17 @@ function setPlaying(now: boolean) {
   for (const listener of listeners) listener();
 }
 
-export function play() {
+/** Plays from the mark, after so many bars of metronome. */
+export function play(bars = 0) {
   if (!node) return;
-  post({ to: "seek", tick: mark });
-  post({ to: "play" });
+  post({ to: "seek", tick: from });
+  post({ to: "play", bars });
   setPlaying(true);
 }
 
 export function stop() {
   post({ to: "stop" });
-  post({ to: "seek", tick: mark });
+  post({ to: "seek", tick: from });
   setPlaying(false);
 }
 
@@ -84,9 +109,12 @@ export const toggle = () => (playing ? stop() : play());
 
 /** Moves the playhead, and where playing starts. */
 export function seek(tick: number) {
-  mark = Math.max(0, Math.round(tick));
-  post({ to: "seek", tick: mark });
+  from = Math.max(0, Math.round(tick));
+  post({ to: "seek", tick: from });
 }
+
+/** Where playing starts, in ticks. */
+export const mark = () => from;
 
 /** The end of the last clip, in ticks. */
 function end() {
@@ -94,21 +122,43 @@ function end() {
   return Math.max(0, ...tracks.flatMap((t) => t.clips.map((c) => c.at + c.length)));
 }
 
-/** Where the song is as it is heard now, in ticks. */
-export function playhead(): number {
-  const info = song.get()?.info;
-  if (!context || !info || !playing) return mark;
-  // What is heard now was made this long ago. Not every browser says.
-  const now = context.currentTime - (context.outputLatency || context.baseLatency || 0);
-  const place = places.findLast((p) => p.time <= now) ?? places[0];
-  if (!place?.playing) return mark;
-  const beats = place.beat + (Math.max(0, now - place.time) * info.bpm) / 60;
-  const { loop } = info;
-  const tick = beats * TICKS;
+/** What the audio clock says of the sound that is heard at a moment of `performance.now()`. */
+export function heard(at = performance.now()): number {
+  if (!context) return 0;
+  const now = context.currentTime;
+  const { contextTime = 0, performanceTime = 0 } = context.getOutputTimestamp();
+  const time = contextTime + (at - performanceTime) / 1000;
+  // Some browsers do not say, or say nonsense. Then it is what was made this long ago.
+  if (contextTime > 0 && time <= now + 0.1 && time > now - 1) return time;
+  const late = context.outputLatency || context.baseLatency || 0;
+  return now - late - (performance.now() - at) / 1000;
+}
+
+/** What the audio thread said last before a time, and the beats gone by since. */
+function placeAt(time: number) {
+  const place = places.findLast((p) => p.time <= time) ?? places[0];
+  if (!place?.playing) return undefined;
+  const { bpm } = song.get()!.info;
+  return { place, since: (Math.max(0, time - place.time) * bpm) / 60 };
+}
+
+/** Where the song is as it is heard, in ticks. */
+export function playhead(time = heard()): number {
+  const found = playing ? placeAt(time) : undefined;
+  if (!found) return from;
+  const { place, since } = found;
+  const tick = (place.beat + since) * TICKS;
+  const loop = song.get()?.info.loop;
   if (loop?.on && place.beat * TICKS < loop.end && tick >= loop.end) {
     return loop.start + ((tick - loop.end) % (loop.end - loop.start));
   }
   return tick;
+}
+
+/** How many quarter notes of a count-in are left to hear. */
+export function waiting(time = heard()): number {
+  const found = playing ? placeAt(time) : undefined;
+  return found ? Math.max(0, found.place.wait - found.since) : 0;
 }
 
 function take(message: FromWorklet) {
@@ -181,6 +231,9 @@ export async function startSound(patches: Files["patches"]) {
   node.connect(audio.destination);
   await resumed;
   context = audio;
+  const metronome = () => post({ to: "metronome", on: settings.get().metronome });
+  settings.subscribe(metronome);
+  metronome();
   // A phone stops the sound when the page is left; the next touch brings it back.
   document.addEventListener("pointerdown", () => void audio.resume(), { capture: true });
   link.readyState = WebSocket.OPEN;
@@ -188,12 +241,12 @@ export async function startSound(patches: Files["patches"]) {
   if (lost) complain(lost);
 }
 
-let waiting: ReturnType<typeof setTimeout> | undefined;
+let saving: ReturnType<typeof setTimeout> | undefined;
 
 function saveNow() {
-  if (waiting === undefined) return;
-  clearTimeout(waiting);
-  waiting = undefined;
+  if (saving === undefined) return;
+  clearTimeout(saving);
+  saving = undefined;
   keepSong(songFile()).catch(unsaved);
 }
 
@@ -212,8 +265,8 @@ export function followSong() {
       post({ to: "loop", start, end: on ? end : start });
     }
     sent = info;
-    clearTimeout(waiting);
-    waiting = setTimeout(saveNow, QUIET_MS);
+    clearTimeout(saving);
+    saving = setTimeout(saveNow, QUIET_MS);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "hidden") return;
