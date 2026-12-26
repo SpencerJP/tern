@@ -70,7 +70,8 @@ const PARAMS: &[ParamDesc] = &[
         },
         1.0,
     ),
-    percent("detune", "Detune", 20.0),
+    // Serum's default of 0.25, which is 2 x 0.25^2.5 semitones.
+    percent("detune", "Detune", 6.25),
     percent("blend", "Blend", 75.0),
     percent("width", "Width", 100.0),
     stepped("warp", "Warp", Range::Choice(warps::NAMES), 0.0),
