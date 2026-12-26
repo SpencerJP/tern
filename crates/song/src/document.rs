@@ -84,6 +84,7 @@ pub struct Cycle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: Id,
+    /// Empty until someone gives it one. See `Song::titles`.
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -160,7 +161,12 @@ pub(crate) fn settle_points(points: &mut Vec<Point>) {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Instrument {
     /// The synth, with the patch that has this key.
-    Tern { patch: String },
+    Tern {
+        patch: String,
+        /// What that patch is called, or was last, as the song does not have the patch itself.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        preset: String,
+    },
     /// From a later version. Silent, and saved again as it was.
     #[serde(untagged)]
     Unknown(Value),
@@ -256,8 +262,29 @@ impl Song {
                 end: FIRST_CLIP,
                 on: true,
             }),
-            tracks: vec![Track::new(1, 2, "Track 1".into())],
+            tracks: vec![Track::new(1, 2, String::new())],
         }
+    }
+
+    /// What to call each track: its name, or else its preset's, with a number if that is taken.
+    /// The oldest goes without, so that a number does not change when tracks are moved.
+    pub fn titles(&self) -> Vec<String> {
+        let mut titles: Vec<_> = self.tracks.iter().map(|t| t.name.clone()).collect();
+        let mut unnamed: Vec<_> = (0..titles.len())
+            .filter(|&i| titles[i].is_empty())
+            .collect();
+        unnamed.sort_by_key(|&i| self.tracks[i].id);
+        for i in unnamed {
+            let title = self.tracks[i].title();
+            let mut free = title.to_owned();
+            let mut number = 2;
+            while titles.contains(&free) {
+                free = format!("{title} {number}");
+                number += 1;
+            }
+            titles[i] = free;
+        }
+        titles
     }
 
     /// Puts right what can be, and refuses the rest.
@@ -344,6 +371,18 @@ fn unknown(value: &Value, known: &[&str], what: &str, so: &str) -> Result<String
 }
 
 impl Track {
+    /// Its name or else its preset's, whatever the other tracks are called.
+    pub fn title(&self) -> &str {
+        if !self.name.is_empty() {
+            return &self.name;
+        }
+        match &self.instrument {
+            Instrument::Tern { preset, .. } if !preset.is_empty() => preset,
+            Instrument::Tern { patch, .. } => patch.strip_prefix("factory/").unwrap_or("Track"),
+            Instrument::Unknown(_) => "Track",
+        }
+    }
+
     /// One with an empty clip of four bars.
     pub(crate) fn new(id: Id, clip: Id, name: String) -> Self {
         let clip = Clip {
@@ -365,6 +404,7 @@ impl Track {
             solo: false,
             instrument: Instrument::Tern {
                 patch: "factory/Rubber Band".into(),
+                preset: "Rubber Band".into(),
             },
             clips: vec![clip],
             lanes: Vec::new(),
@@ -429,7 +469,7 @@ impl Track {
                 self.lanes.remove(i);
                 warnings.push(format!(
                     "{}: one thing is automated twice, and the first is used",
-                    self.name
+                    self.title()
                 ));
             }
         }

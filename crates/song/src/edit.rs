@@ -34,6 +34,7 @@ pub struct NewNote {
 /// What a track's row in the mixer says.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Settings {
+    /// Empty to go by its preset's.
     pub name: String,
     pub gain_db: f32,
     pub pan: f32,
@@ -116,6 +117,9 @@ pub enum Edit {
     /// Which stored patch a track plays. Not a step to undo: the synth has an undo of its own.
     #[serde(rename = "track.patch")]
     Patch { track: Id, patch: String },
+    /// What the patch it plays is called. No step to undo either.
+    #[serde(rename = "track.preset")]
+    Preset { track: Id, name: String },
 }
 
 /// What an edit did, so that it can be done backwards.
@@ -253,6 +257,10 @@ pub struct Editor {
     undone: Vec<Step>,
 }
 
+fn short(name: &str) -> String {
+    name.trim().chars().take(LONGEST_NAME).collect()
+}
+
 fn check(note: &Note, pattern: &Pattern) -> Result<(), String> {
     let sound = note.velocity > 0.0 && note.velocity <= 1.0;
     if note.note > 127 || note.length == 0 || note.end() > LONGEST || !sound {
@@ -308,16 +316,12 @@ impl Editor {
         place.ok_or_else(|| "there is no such track".into())
     }
 
-    /// "Track 3" for the third, or the first number after it that is free.
-    fn new_name(&self) -> String {
-        let tracks = &self.song.tracks;
-        let mut names = (tracks.len() + 1..).map(|n| format!("Track {n}"));
-        let free = |name: &String| tracks.iter().all(|t| t.name != *name);
-        names.find(free).unwrap_or_default()
-    }
-
-    /// Has a track play another patch, also where undo or redo would bring the track back.
-    fn set_patch(&mut self, track: Id, patch: &str) -> Result<(), String> {
+    /// Changes what a track plays, also where undo or redo would bring the track back.
+    fn set_synth(
+        &mut self,
+        track: Id,
+        set: impl Fn(&mut String, &mut String),
+    ) -> Result<(), String> {
         let steps = self.done.iter_mut().chain(&mut self.undone);
         let kept = steps.filter_map(|step| match &mut step.change {
             Change::Added { track, .. } | Change::Removed { track, .. } => Some(&mut **track),
@@ -326,9 +330,9 @@ impl Editor {
         let mut found = false;
         for t in self.song.tracks.iter_mut().chain(kept) {
             if t.id == track
-                && let Instrument::Tern { patch: key } = &mut t.instrument
+                && let Instrument::Tern { patch, preset } = &mut t.instrument
             {
-                patch.clone_into(key);
+                set(patch, preset);
                 found = true;
             }
         }
@@ -440,7 +444,12 @@ impl Editor {
                 }
             }
             Edit::Patch { track, patch } => {
-                self.set_patch(track, &patch)?;
+                self.set_synth(track, |key, _| patch.clone_into(key))?;
+                return Ok(Done::default());
+            }
+            Edit::Preset { track, name } => {
+                let name = short(&name);
+                self.set_synth(track, |_, preset| name.clone_into(preset))?;
                 return Ok(Done::default());
             }
             Edit::AddTrack { after } => {
@@ -453,7 +462,7 @@ impl Editor {
                 }
                 let id = self.song.next_id;
                 let after = id.checked_add(2).ok_or("the song has run out of IDs")?;
-                let track = Box::new(Track::new(id, id + 1, self.new_name()));
+                let track = Box::new(Track::new(id, id + 1, String::new()));
                 self.song.next_id = after;
                 ids.push(id);
                 Change::Added { at, track }
@@ -479,7 +488,7 @@ impl Editor {
                     return Err("that is not a number".into());
                 }
                 let to = Settings {
-                    name: to.name.trim().chars().take(LONGEST_NAME).collect(),
+                    name: short(&to.name),
                     gain_db: to.gain_db.clamp(QUIETEST, LOUDEST),
                     pan: to.pan.clamp(-1.0, 1.0),
                     ..to
@@ -1074,7 +1083,7 @@ mod tests {
             patch: patch.into(),
         };
         let sound = |editor: &Editor, at: usize| match &editor.song().tracks[at].instrument {
-            Instrument::Tern { patch } => patch.clone(),
+            Instrument::Tern { patch, .. } => patch.clone(),
             Instrument::Unknown(_) => unreachable!(),
         };
         let id = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
@@ -1091,7 +1100,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slider_is_one_step_and_new_tracks_have_names_of_their_own() {
+    fn a_slider_is_one_step() {
         let mut editor = editor();
         let gain = |editor: &Editor| editor.song().tracks[0].gain_db;
         let to = |editor: &Editor, gain_db| Edit::SetTrack {
@@ -1115,14 +1124,65 @@ mod tests {
         assert_eq!((gain(&editor), places(&editor).len()), (0.0, 1));
         editor.redo();
         assert_eq!(gain(&editor), LOUDEST);
+    }
 
-        for _ in 0..2 {
-            editor.edit(Edit::AddTrack { after: Some(1) }).unwrap();
-        }
-        editor.edit(Edit::RemoveTrack { track: 1 }).unwrap();
-        editor.edit(Edit::AddTrack { after: None }).unwrap();
-        let names: Vec<_> = editor.song().tracks.iter().map(|t| &t.name).collect();
-        assert_eq!(names, ["Track 3", "Track 2", "Track 4"]);
+    #[test]
+    fn a_track_goes_by_its_preset_until_it_is_named() {
+        let mut editor = Editor::new(Song::start());
+        let titles = |editor: &Editor| editor.song().titles();
+        let preset = |track, name: &str| Edit::Preset {
+            track,
+            name: name.into(),
+        };
+        let name = |editor: &Editor, at: usize, name: &str| Edit::SetTrack {
+            track: editor.song().tracks[at].id,
+            settings: Settings {
+                name: name.into(),
+                ..settings(&editor.song().tracks[at])
+            },
+        };
+        let two = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
+        let three = editor.edit(Edit::AddTrack { after: Some(1) }).unwrap().ids[0];
+        let numbered = ["Rubber Band", "Rubber Band 3", "Rubber Band 2"];
+        assert_eq!(titles(&editor), numbered);
+        // The numbers go with the tracks.
+        editor.edit(Edit::MoveTrack { track: 1, to: 2 }).unwrap();
+        assert_eq!(
+            titles(&editor),
+            ["Rubber Band 3", "Rubber Band 2", "Rubber Band"]
+        );
+        editor.undo();
+
+        editor.edit(preset(three, " Glass Bell ")).unwrap();
+        assert_eq!(
+            titles(&editor),
+            ["Rubber Band", "Glass Bell", "Rubber Band 2"]
+        );
+        // One with a name keeps it, and nobody else gets it.
+        let edit = name(&editor, 1, "Rubber Band 2");
+        editor.edit(edit).unwrap();
+        editor.edit(preset(three, "Init")).unwrap();
+        let named = ["Rubber Band", "Rubber Band 2", "Rubber Band 3"];
+        assert_eq!(titles(&editor), named);
+        // Without it, it goes by the preset it has now.
+        editor.undo();
+        assert_eq!(titles(&editor), ["Rubber Band", "Init", "Rubber Band 2"]);
+        editor.redo();
+        let edit = name(&editor, 1, " ");
+        editor.edit(edit).unwrap();
+        assert_eq!(titles(&editor)[1], "Init");
+
+        // It outlasts the file, and a removal.
+        editor.edit(Edit::RemoveTrack { track: two }).unwrap();
+        editor.edit(preset(two, "Late")).unwrap();
+        editor.undo();
+        let file = File {
+            song: editor.song().clone(),
+            patches: Default::default(),
+        };
+        let (again, _) = File::parse(&file.to_json()).unwrap();
+        assert_eq!(again.song.titles(), ["Rubber Band", "Init", "Late"]);
+        assert!(editor.edit(preset(99, "None")).is_err());
     }
 
     #[test]

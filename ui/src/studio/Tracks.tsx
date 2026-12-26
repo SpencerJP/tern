@@ -98,7 +98,8 @@ function Slider(props: {
   );
 }
 
-/** Its name, which a click on the chosen track lets you change. */
+/** Its name, which a click on the chosen track lets you change. Without one it goes by its preset's,
+ * and does again once the name is cleared. */
 function Name({ track, chosen, onName }: { track: TrackInfo; chosen: boolean; onName: (name: string) => void }) {
   const [typed, setTyped] = useState<string | null>(null);
   if (typed === null) {
@@ -108,9 +109,9 @@ function Name({ track, chosen, onName }: { track: TrackInfo; chosen: boolean; on
         className="name"
         aria-current={chosen}
         title={chosen ? "Click to rename" : undefined}
-        onClick={() => (chosen ? setTyped(track.name) : choose(track.id))}
+        onClick={() => (chosen ? setTyped(track.title) : choose(track.id))}
       >
-        <span>{track.name || "Track"}</span>
+        <span>{track.title}</span>
       </button>
     );
   }
@@ -124,7 +125,7 @@ function Name({ track, chosen, onName }: { track: TrackInfo; chosen: boolean; on
       onFocus={(e) => e.target.select()}
       onChange={(e) => setTyped(e.target.value)}
       onBlur={() => {
-        if (typed.trim()) onName(typed);
+        if (typed !== track.title) onName(typed);
         setTyped(null);
       }}
       onKeyDown={(e) => {
@@ -143,7 +144,7 @@ function useMoved(track: TrackInfo, kind: "volume" | "pan") {
 }
 
 function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: string }) {
-  const { id, name, mute, solo } = track;
+  const { id, title, name, mute, solo } = track;
   const [volume, across] = [useMoved(track, "volume"), useMoved(track, "pan")];
   const gain_db = volume === null ? track.gain_db : volumeAt(volume);
   const pan = across === null ? track.pan : panAt(across);
@@ -160,7 +161,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
       <button
         type="button"
         className="mute"
-        aria-label={`Mute ${name}`}
+        aria-label={`Mute ${title}`}
         aria-pressed={mute}
         title="Mute"
         onClick={() => set({ mute: !mute })}
@@ -170,7 +171,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
       <button
         type="button"
         className="solo"
-        aria-label={`Solo ${name}`}
+        aria-label={`Solo ${title}`}
         aria-pressed={solo}
         title="Solo: hear only this, and others with it on"
         onClick={() => set({ solo: !solo })}
@@ -181,7 +182,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
         <div className="volume">
           <Meter track={id} />
           <Slider
-            says={`Volume of ${name}`}
+            says={`Volume of ${title}`}
             className="gain"
             value={Math.max(LOW, gain_db)}
             shown={`${loudness(gain_db)} dB`}
@@ -193,7 +194,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
         </div>
         <output>{loudness(gain_db)}</output>
         <Slider
-          says={`Pan of ${name}`}
+          says={`Pan of ${title}`}
           className="pan"
           value={pan}
           shown={side(pan)}

@@ -70,9 +70,14 @@ pub struct LoopInfo {
 #[derive(Debug, Serialize, TS)]
 pub struct TrackInfo {
     id: Id,
+    /// What to call it, which is never empty.
+    title: String,
+    /// The name that someone gave it, if any.
     name: String,
     /// The key of its patch, if its instrument is one this version has.
     patch: Option<String>,
+    /// What that patch is called, as far as the song knows.
+    preset: String,
     gain_db: f32,
     pan: f32,
     mute: bool,
@@ -132,12 +137,18 @@ pub fn typescript() -> String {
 fn info(editor: &Editor) -> SongInfo {
     let song = editor.song();
     let meter = song.meter.first();
-    let tracks = song.tracks.iter().map(|track| TrackInfo {
+    let titled = song.tracks.iter().zip(song.titles());
+    let tracks = titled.map(|(track, title)| TrackInfo {
         id: track.id,
+        title,
         name: track.name.clone(),
         patch: match &track.instrument {
-            Instrument::Tern { patch } => Some(patch.clone()),
+            Instrument::Tern { patch, .. } => Some(patch.clone()),
             Instrument::Unknown(_) => None,
+        },
+        preset: match &track.instrument {
+            Instrument::Tern { preset, .. } => preset.clone(),
+            Instrument::Unknown(_) => String::new(),
         },
         gain_db: track.gain_db,
         pan: track.pan,
@@ -457,9 +468,14 @@ mod tests {
         );
         song_undo();
         give(r#"{"type":"track.add","after":null}"#);
-        assert!(said(song_edit()).contains(r#""ids":[5],"tracks":[5]"#));
+        let reply = said(song_edit());
+        assert!(reply.contains(r#""ids":[5],"tracks":[5]"#), "{reply}");
+        assert!(
+            reply.contains(r#""title":"Rubber Band 2","name":"""#),
+            "{reply}"
+        );
         let (alone, _) = File::parse(&said(song_track(5))).unwrap();
-        assert_eq!(alone.song.tracks[0].name, "Track 2");
+        assert_eq!(alone.song.tracks[0].title(), "Rubber Band");
         assert_eq!((alone.song.tracks.len(), song_track(9)), (1, 0));
         let len = song_midi();
         let midi = with(|page| page.output[..len].to_vec());

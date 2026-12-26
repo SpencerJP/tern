@@ -112,7 +112,7 @@ Quicker checks, in every `cargo xtask check`:
   "loop": { "start": 0, "end": 15360, "on": true },
   "tracks": [{
     "id": 1, "name": "Bass", "gain_db": 0.0, "pan": 0.0, "mute": false, "solo": false,
-    "instrument": { "kind": "tern", "patch": "<key of a stored patch>" },
+    "instrument": { "kind": "tern", "patch": "<key of a stored patch>", "preset": "Rubber Band" },
     "clips": [{
       "id": 2, "at": 0, "length": 15360,
       "content": { "kind": "notes", "loop": 3840, "offset": 0,
@@ -135,6 +135,7 @@ Rules that later work depends on:
 - **Format 2** came with lanes and tempo changes. Songs of format 1 open as before. A version from before S7 refuses a song of format 2, where it would otherwise have dropped its automation without a word.
 - **Two notes of one pitch in one clip never overlap.** The engine ends notes by pitch, so an overlap would cut off the wrong one. An edit that would cause one shortens the earlier note.
 - **A clip owns its notes**, as in Live. Copies are independent. Linked copies can be added later as a new content kind.
+- **A track without a name goes by its preset's**, with a number if another track has that already. `preset` is there for this, as the document does not have the patch. Naming the track ends it, and clearing the name brings it back.
 - **Patches are stored beside the song, not inside it.** Imported patches run to megabytes, and moving one note must not write them all again. An exported file bundles them: `{ "song": …, "patches": { "<key>": … } }`. The key `factory/<name>` means a preset that comes with Tern.
 - Values from a file are checked and limited on loading. A bad file gives an error, never a crash.
 

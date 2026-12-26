@@ -155,5 +155,5 @@ export function describeClips(info: SongInfo, all: readonly Picked[]) {
   const count = (ticks: number) => Math.round((ticks / bar) * 100) / 100;
   const bars = (ticks: number) => `${count(ticks)} bar${count(ticks) === 1 ? "" : "s"}`;
   const loop = clip.loop > 0 && clip.loop < clip.length ? `, repeating ${bars(clip.loop)}` : "";
-  return `Clip of ${info.tracks[row]?.name || "the track"} at ${placeOf(info, clip.at)}, ${bars(clip.length)} long${loop}`;
+  return `Clip of ${info.tracks[row]?.title ?? "the track"} at ${placeOf(info, clip.at)}, ${bars(clip.length)} long${loop}`;
 }

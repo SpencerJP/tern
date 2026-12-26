@@ -75,7 +75,7 @@ pub fn add(
             solo: track.solo,
         };
         match &track.instrument {
-            Instrument::Tern { patch: key } => {
+            Instrument::Tern { patch: key, .. } => {
                 let (synth, mut audio) = synth::seeded(track.id.into());
                 if let Some(extras) = synth.extras().filter(|_| elsewhere) {
                     extras.build_elsewhere();
@@ -85,7 +85,7 @@ pub fn add(
                     None => Err(format!("there is no patch \"{key}\"")),
                 };
                 let found = found.unwrap_or_else(|e| vec![e]);
-                warnings.extend(found.iter().map(|w| format!("{}: {w}", track.name)));
+                warnings.extend(found.iter().map(|w| format!("{}: {w}", track.title())));
                 audio.prepare(rate);
                 player.add_track(track.id, Box::new(audio), strip);
                 synths.push((track.id, synth));
@@ -94,7 +94,7 @@ pub fn add(
         }
         player.swap_notes(track.id, compile(track));
         let (lanes, more) = lanes(&track.lanes);
-        warnings.extend(more.iter().map(|w| format!("{}: {w}", track.name)));
+        warnings.extend(more.iter().map(|w| format!("{}: {w}", track.title())));
         player.swap_lanes(track.id, lanes);
     }
     (synths, warnings)

@@ -526,8 +526,8 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const { automation } = prefs;
   const lane = automation && track ? rowOf(track, true, params) : undefined;
   const point = dot && lane && dot.track === track?.id && dot.key === lane.key ? lane.points[dot.index] : undefined;
-  const drawn = lane && `${lane.scale.name} of ${track!.name}${point ? ` at ${placeOf(info, point.at)}: ${lane.scale.say(point.value)}` : ""}`;
-  const says = inSong ? (drawn ?? describeClips(info, clips.all)) : `${track?.name}: ${describe(state, chosen) || `${notes.count} note${notes.count === 1 ? "" : "s"}`}`;
+  const drawn = lane && `${lane.scale.name} of ${track!.title}${point ? ` at ${placeOf(info, point.at)}: ${lane.scale.say(point.value)}` : ""}`;
+  const says = inSong ? (drawn ?? describeClips(info, clips.all)) : `${track?.title}: ${describe(state, chosen) || `${notes.count} note${notes.count === 1 ? "" : "s"}`}`;
   const views: [View, string][] = [
     ["song", "Song"],
     ["notes", "Notes"],
@@ -694,7 +694,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
               </button>
             </>
           )}
-          {view === "sound" && !roomy && <span className="which">{track?.name}</span>}
+          {view === "sound" && !roomy && <span className="which">{track?.title}</span>}
         </div>
         <div className="views" role="group" aria-label="Show">
           {views.map(([name, says]) => (

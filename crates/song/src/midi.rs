@@ -70,9 +70,9 @@ pub fn to_midi(song: &Song) -> Vec<u8> {
     meta(&mut time, END, &[]);
     chunk(&mut out, *b"MTrk", &time);
 
-    for track in &song.tracks {
+    for (track, title) in song.tracks.iter().zip(song.titles()) {
         let mut body = Vec::new();
-        meta(&mut body, NAME, track.name.as_bytes());
+        meta(&mut body, NAME, title.as_bytes());
         // At one time, notes end before others begin.
         let mut events = Vec::new();
         for note in compile(track) {
@@ -281,7 +281,7 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
                 continue;
             }
             let name = match (name.trim(), used) {
-                ("", 1) if format == 1 => format!("Track {}", parts.len() + 1),
+                ("", 1) if format == 1 => String::new(),
                 ("", _) => format!("Channel {number}"),
                 (name, 1) => name.to_owned(),
                 (name, _) => format!("{name} {number}"),
@@ -443,7 +443,7 @@ mod tests {
         let song = song();
         let (again, warnings) = from_midi(&to_midi(&song)).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(again.tracks[1].name, "Track 2");
+        assert_eq!(again.tracks[1].name, "Rubber Band 2");
         assert_eq!(again.tempo.len(), 3);
         for (now, then) in again.tempo.iter().zip(&song.tempo) {
             assert_eq!(now.at, then.at);

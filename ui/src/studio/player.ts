@@ -4,6 +4,7 @@
 
 import { type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
+import type { ServerMessage } from "../generated/protocol";
 import type { Patches } from "./files";
 import { changed, keepSound, library, save } from "./saving";
 import { settings } from "./settings";
@@ -305,6 +306,17 @@ async function keep(id: number, text: string) {
   if (find() && find()?.patch !== key) edit({ type: "track.patch", track: id, patch: key });
 }
 
+/** Tells the song what a track's preset is called, for those tracks that go by that. */
+function heedPreset(id: number, line: string) {
+  const track = tracksNow().find((t) => t.id === id);
+  // All about a synth is long to read, and comes whenever one is shown.
+  const news = line.includes('"type":"patch"');
+  if (!track || !(news || (!track.preset && line.includes('"type":"described"')))) return;
+  const said = JSON.parse(line) as ServerMessage;
+  const name = said.type === "patch" ? said.name : said.type === "described" ? said.patch : "";
+  if (name && name !== track.preset) edit({ type: "track.preset", track: id, name });
+}
+
 function take(message: FromWorklet) {
   if (message.kind === "opened") return void (opening -= 1);
   if (message.kind === "flushed") return flushed?.();
@@ -328,6 +340,7 @@ function take(message: FromWorklet) {
   } else if (message.kind === "messages") {
     for (const line of text.split("\n")) {
       if (line.includes('"type":"presets"')) presetList = line;
+      heedPreset(message.track, line);
       if (line && message.track === link.track) link.onmessage?.({ data: line });
     }
   } else if (message.kind === "warnings") {

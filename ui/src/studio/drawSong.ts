@@ -311,7 +311,7 @@ export function drawSong(canvas: HTMLCanvasElement, view: Lanes, colours: Colour
     pen.fillStyle = colours[hueOf(row)];
     pen.fillRect(0, y, 3, view.row - 2);
     pen.fillStyle = quiet[row] ? colours.quiet : colours.text;
-    pen.fillText(track.name || "Track", 8, y + view.row / 2, 200);
+    pen.fillText(track.title, 8, y + view.row / 2, 200);
   });
   pen.restore();
 }

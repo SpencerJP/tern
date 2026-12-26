@@ -203,7 +203,10 @@ mod tests {
             pan: 0.0,
             mute: false,
             solo: false,
-            instrument: Instrument::Tern { patch: "".into() },
+            instrument: Instrument::Tern {
+                patch: "".into(),
+                preset: "".into(),
+            },
             clips: clips.collect(),
             lanes: Vec::new(),
         };

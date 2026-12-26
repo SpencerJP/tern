@@ -16,7 +16,11 @@ note: number,
  */
 velocity: number, };
 
-export type Settings = { name: string, gain_db: number, pan: number, mute: boolean, solo: boolean, };
+export type Settings = { 
+/**
+ * Empty to go by its preset's.
+ */
+name: string, gain_db: number, pan: number, mute: boolean, solo: boolean, };
 
 export type NewClip = { track: number, at: number, length: number, 
 /**
@@ -47,7 +51,7 @@ export type Point = { at: number,
  */
 value: number, };
 
-export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "clips.add", clips: Array<NewClip>, } | { "type": "clips.copy", clips: Array<Place>, } | { "type": "clips.move", clips: Array<Place>, } | { "type": "clips.trim", clips: Array<Span>, } | { "type": "clips.split", clips: Array<number>, at: number, } | { "type": "clips.remove", clips: Array<number>, } | { "type": "clip.loop", clip: number, loop: number, fill: boolean, } | { "type": "tempo.set", at: number, bpm: number, } | { "type": "tempo.move", from: number, to: number, } | { "type": "tempo.remove", at: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "lane.add", track: number, target: Target, points: Array<Point>, } | { "type": "lane.remove", lane: number, } | { "type": "lane.draw", lane: number, start: number, end: number, points: Array<Point>, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, };
+export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "clips.add", clips: Array<NewClip>, } | { "type": "clips.copy", clips: Array<Place>, } | { "type": "clips.move", clips: Array<Place>, } | { "type": "clips.trim", clips: Array<Span>, } | { "type": "clips.split", clips: Array<number>, at: number, } | { "type": "clips.remove", clips: Array<number>, } | { "type": "clip.loop", clip: number, loop: number, fill: boolean, } | { "type": "tempo.set", at: number, bpm: number, } | { "type": "tempo.move", from: number, to: number, } | { "type": "tempo.remove", at: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "lane.add", track: number, target: Target, points: Array<Point>, } | { "type": "lane.remove", lane: number, } | { "type": "lane.draw", lane: number, start: number, end: number, points: Array<Point>, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, } | { "type": "track.preset", track: number, name: string, };
 
 export type LaneInfo = { id: number, target: Target, points: Array<Point>, };
 
@@ -63,11 +67,23 @@ loop: number,
  */
 offset: number, };
 
-export type TrackInfo = { id: number, name: string, 
+export type TrackInfo = { id: number, 
+/**
+ * What to call it, which is never empty.
+ */
+title: string, 
+/**
+ * The name that someone gave it, if any.
+ */
+name: string, 
 /**
  * The key of its patch, if its instrument is one this version has.
  */
-patch: string | null, gain_db: number, pan: number, mute: boolean, solo: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, };
+patch: string | null, 
+/**
+ * What that patch is called, as far as the song knows.
+ */
+preset: string, gain_db: number, pan: number, mute: boolean, solo: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, };
 
 export type SongInfo = { 
 /**
