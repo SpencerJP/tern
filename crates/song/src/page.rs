@@ -33,7 +33,7 @@ thread_local! {
 pub struct SongReply {
     /// Why nothing was done.
     error: Option<String>,
-    /// The notes an edit made, or the track.
+    /// The notes or clips an edit made, or the track.
     ids: Vec<Id>,
     /// The tracks that are new or whose notes have changed, and have to be sent to the player again.
     tracks: Vec<Id>,
@@ -82,6 +82,8 @@ pub struct ClipInfo {
     /// The length of the notes that repeat in it, or 0 if it has none that this version can read.
     #[serde(rename = "loop")]
     cycle: u32,
+    /// Where in that the clip begins.
+    offset: u32,
 }
 
 /// The types above for the page, written by `cargo xtask gen`.
@@ -91,6 +93,9 @@ pub fn typescript() -> String {
         crate::NewNote::decl(&config),
         Note::decl(&config),
         crate::Settings::decl(&config),
+        crate::NewClip::decl(&config),
+        crate::Place::decl(&config),
+        crate::Span::decl(&config),
         Edit::decl(&config),
         LoopInfo::decl(&config),
         ClipInfo::decl(&config),
@@ -122,14 +127,18 @@ fn info(editor: &Editor) -> SongInfo {
         clips: track
             .clips
             .iter()
-            .map(|clip| ClipInfo {
-                id: clip.id,
-                at: clip.at,
-                length: clip.length,
-                cycle: match &clip.content {
-                    Content::Notes(pattern) => pattern.cycle,
-                    Content::Unknown(_) => 0,
-                },
+            .map(|clip| {
+                let (cycle, offset) = match &clip.content {
+                    Content::Notes(pattern) => (pattern.cycle, pattern.offset),
+                    Content::Unknown(_) => (0, 0),
+                };
+                ClipInfo {
+                    id: clip.id,
+                    at: clip.at,
+                    length: clip.length,
+                    cycle,
+                    offset,
+                }
             })
             .collect(),
     });
@@ -287,15 +296,16 @@ pub extern "C" fn song_track(track: Id) -> usize {
 }
 
 /// Says a clip's notes by time, each as five 32-bit numbers: ID, start, length, note, and velocity
-/// as a float.
+/// as a float. They are as heard: none past its loop, and none across the end of it.
 #[unsafe(no_mangle)]
 pub extern "C" fn song_notes(clip: Id) -> usize {
     with(|page| {
         let clip = page.editor.as_ref().and_then(|e| e.clip(clip));
         let mut out = Vec::new();
         if let Some(Content::Notes(pattern)) = clip.map(|c| &c.content) {
-            for n in &pattern.notes {
-                for word in [n.id, n.at, n.length, n.note.into(), n.velocity.to_bits()] {
+            for n in pattern.notes.iter().take_while(|n| n.at < pattern.cycle) {
+                let length = n.length.min(pattern.cycle - n.at);
+                for word in [n.id, n.at, length, n.note.into(), n.velocity.to_bits()] {
                     out.extend_from_slice(&word.to_le_bytes());
                 }
             }

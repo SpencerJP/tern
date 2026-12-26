@@ -18,7 +18,21 @@ velocity: number, };
 
 export type Settings = { name: string, gain_db: number, pan: number, mute: boolean, solo: boolean, };
 
-export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "tempo", bpm: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, };
+export type NewClip = { track: number, at: number, length: number, 
+/**
+ * How much of its notes repeats.
+ */
+loop: number, 
+/**
+ * Where in that it begins.
+ */
+offset: number, notes: Array<NewNote>, };
+
+export type Place = { clip: number, track: number, at: number, };
+
+export type Span = { clip: number, at: number, length: number, };
+
+export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "clips.add", clips: Array<NewClip>, } | { "type": "clips.copy", clips: Array<Place>, } | { "type": "clips.move", clips: Array<Place>, } | { "type": "clips.trim", clips: Array<Span>, } | { "type": "clips.split", clips: Array<number>, at: number, } | { "type": "clips.remove", clips: Array<number>, } | { "type": "clip.loop", clip: number, loop: number, fill: boolean, } | { "type": "tempo", bpm: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, };
 
 export type LoopInfo = { start: number, end: number, on: boolean, };
 
@@ -26,7 +40,11 @@ export type ClipInfo = { id: number, at: number, length: number,
 /**
  * The length of the notes that repeat in it, or 0 if it has none that this version can read.
  */
-loop: number, };
+loop: number, 
+/**
+ * Where in that the clip begins.
+ */
+offset: number, };
 
 export type TrackInfo = { id: number, name: string, 
 /**
@@ -46,7 +64,7 @@ export type SongReply = {
  */
 error: string | null, 
 /**
- * The notes an edit made, or the track.
+ * The notes or clips an edit made, or the track.
  */
 ids: Array<number>, 
 /**

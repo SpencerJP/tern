@@ -1,6 +1,8 @@
 //! Changing a song, and undoing it. What is kept for undo is only what an edit took out and put
 //! in, so its size depends on the edit and not on the song.
 
+mod clips;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +12,7 @@ use crate::document::{
     Clip, Content, Cycle, FASTEST, Id, Instrument, LONGEST, LOUDEST, MOST_TRACKS, Note, Pattern,
     QUIETEST, SHORTEST_LOOP, SLOWEST, Song, Track,
 };
+pub use clips::{NewClip, Place, Span};
 
 /// The most steps kept for undo.
 const STEPS: usize = 500;
@@ -46,6 +49,28 @@ pub enum Edit {
     ChangeNotes { clip: Id, notes: Vec<Note> },
     #[serde(rename = "notes.remove")]
     RemoveNotes { clip: Id, ids: Vec<Id> },
+    /// Clips cut away what they are put on top of.
+    #[serde(rename = "clips.add")]
+    AddClips { clips: Vec<NewClip> },
+    #[serde(rename = "clips.copy")]
+    CopyClips { clips: Vec<Place> },
+    #[serde(rename = "clips.move")]
+    MoveClips { clips: Vec<Place> },
+    #[serde(rename = "clips.trim")]
+    TrimClips { clips: Vec<Span> },
+    /// Cuts those that `at` is inside in two.
+    #[serde(rename = "clips.split")]
+    SplitClips { clips: Vec<Id>, at: u32 },
+    #[serde(rename = "clips.remove")]
+    RemoveClips { clips: Vec<Id> },
+    /// How much of a clip's notes repeats. `fill` copies them into any new room.
+    #[serde(rename = "clip.loop")]
+    LoopClip {
+        clip: Id,
+        #[serde(rename = "loop")]
+        cycle: u32,
+        fill: bool,
+    },
     #[serde(rename = "tempo")]
     Tempo { bpm: f64 },
     /// The part that repeats.
@@ -75,6 +100,7 @@ enum Change {
         out: Vec<Note>,
         put: Vec<Note>,
     },
+    Clips(clips::Clips),
     Tempo {
         from: f64,
         to: f64,
@@ -107,6 +133,7 @@ impl Change {
     fn is_empty(&self) -> bool {
         match self {
             Self::Notes { out, put, .. } => out.is_empty() && put.is_empty(),
+            Self::Clips(clips) => clips.is_empty(),
             Self::Tempo { from, to } => from == to,
             Self::Loop { from, to } => from == to,
             Self::Moved { from, to } => from == to,
@@ -122,6 +149,7 @@ impl Change {
                 out: put,
                 put: out,
             },
+            Self::Clips(clips) => Self::Clips(clips.reversed()),
             Self::Tempo { from, to } => Self::Tempo { from: to, to: from },
             Self::Loop { from, to } => Self::Loop { from: to, to: from },
             Self::Added { at, track } => Self::Removed { at, track },
@@ -145,7 +173,7 @@ struct Step {
 /// What the page needs to know after an edit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Done {
-    /// The notes it made, in the order they were asked for, or the track.
+    /// The notes or clips it made, in the order they were asked for, or the track.
     pub ids: Vec<Id>,
     /// The tracks whose notes are different now, or that are new.
     pub tracks: Vec<Id>,
@@ -287,6 +315,25 @@ impl Editor {
             Edit::RemoveNotes { clip, ids } => {
                 self.replace(clip, &ids.into_iter().collect(), Vec::new())?
             }
+            Edit::AddClips { clips } => {
+                let (change, made) = self.add_clips(clips)?;
+                ids = made;
+                change
+            }
+            Edit::CopyClips { clips } => {
+                let (change, made) = self.copy_clips(&clips)?;
+                ids = made;
+                change
+            }
+            Edit::SplitClips { clips, at } => {
+                let (change, made) = self.split_clips(&clips, at)?;
+                ids = made;
+                change
+            }
+            Edit::MoveClips { clips } => self.move_clips(&clips)?,
+            Edit::TrimClips { clips } => self.trim_clips(&clips)?,
+            Edit::RemoveClips { clips } => self.remove_clips(&clips)?,
+            Edit::LoopClip { clip, cycle, fill } => self.loop_clip(clip, cycle, fill)?,
             Edit::Tempo { bpm } => {
                 if !bpm.is_finite() {
                     return Err("the tempo is not a number".into());
@@ -442,6 +489,7 @@ impl Editor {
                 pattern.settle();
                 return vec![track];
             }
+            Change::Clips(clips) => return clips.apply(&mut self.song.tracks),
             Change::Tempo { to, .. } => self.song.tempo[0].bpm = *to,
             Change::Loop { to, .. } => self.song.cycle = *to,
             Change::Added { at, track } => {
