@@ -1,0 +1,4 @@
+fx.bitcrush.on = Off|On
+fx.bitcrush.mix
+fx.bitcrush.bits
+fx.bitcrush.rate

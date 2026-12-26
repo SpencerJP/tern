@@ -145,6 +145,35 @@ fn stealing_a_voice_does_not_click() {
     assert!(jump(4700..4900) < 1.5 * jump(3000..4700));
 }
 
+#[test]
+fn the_output_is_capped_however_hard_the_effects_are_pushed() {
+    let settings = [
+        ("master.gain", 24.0),
+        ("fx.compressor.on", 1.0),
+        ("fx.compressor.threshold", 0.0),
+        ("fx.compressor.makeup", 30.0),
+        ("fx.eq.on", 1.0),
+        ("fx.eq.low.gain", 24.0),
+        ("fx.eq.mid.gain", 24.0),
+        ("fx.eq.high.gain", 24.0),
+    ];
+    let mut synth = engine(48_000.0, &settings);
+    let (left, right) = render_with(&mut synth, 9600, 512, &[note_on(0, 45)]);
+    let peak = left
+        .iter()
+        .chain(&right)
+        .fold(0.0f32, |p, s| p.max(s.abs()));
+    assert_eq!(peak, 16.0);
+}
+
+#[test]
+fn the_cap_leaves_ordinary_levels_alone_and_silences_nan() {
+    assert_eq!(safe(0.5), 0.5);
+    assert_eq!(safe(-4.0), -4.0);
+    assert_eq!(safe(f32::NEG_INFINITY), -16.0);
+    assert_eq!(safe(f32::NAN), 0.0);
+}
+
 /// Random settings, changed while notes play, must never produce NaN, infinity or a blast.
 #[test]
 fn random_settings_stay_bounded() {

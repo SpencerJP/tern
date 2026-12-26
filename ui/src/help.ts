@@ -90,6 +90,10 @@ const HELP: Record<string, string> = {
   "macro.value": "A knob of your own. Connect it to several controls to move them all at once.",
 
   // Effects.
+  "fx.bitcrush.on": "Bitcrush: makes the sound crunchy and lo-fi, like an old 8-bit game console.",
+  "fx.bitcrush.mix": "Blends the crushed sound with the clean one.",
+  "fx.bitcrush.bits": "How finely the loudness is measured. Lower is grittier; at very few bits quiet sounds drop out.",
+  "fx.bitcrush.rate": "How often the sound is sampled. Lower is harsher and adds ringing, off-key tones.",
   "fx.chorus.on": "Chorus: adds wavering copies for a wider, lusher sound.",
   "fx.chorus.mix": "How much chorus you hear against the original sound.",
   "fx.chorus.rate": "How fast the copies waver.",

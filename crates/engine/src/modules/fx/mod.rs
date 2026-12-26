@@ -13,6 +13,7 @@ macro_rules! effects {
 
 // Alphabetical, one per line.
 effects! {
+    bitcrush,
     chorus,
     compressor,
     delay,

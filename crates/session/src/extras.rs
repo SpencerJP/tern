@@ -836,7 +836,7 @@ mod tests {
         assert!(extras.set_routes(vec![route("env9")]).is_err());
         assert!(extras.set_lfo("lfo9", None).is_err());
         assert!(extras.set_lfo("lfo1", Some(vec![[0.0, 0.0, 0.0]])).is_err());
-        assert!(extras.set_fx_order(vec!["bitcrush".into()]).is_err());
+        assert!(extras.set_fx_order(vec!["nothing".into()]).is_err());
         assert_eq!(extras.routes(), vec![route("env2")]);
         assert_eq!(extras.version(), before);
     }

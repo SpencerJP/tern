@@ -38,6 +38,17 @@ pub const SHOWN_VOICES: usize = 8;
 const VOICE_GAIN: f32 = 0.25;
 /// Makes up 6 dB after the effects, to sit nearer other synths. Effects still get the level above.
 const OUTPUT_GAIN: f32 = 2.0;
+/// A safety net on the way out, 24 dB over full scale. Normal patches never get near it.
+const CEILING: f32 = 16.0;
+
+/// Holds `sample` within the ceiling. NaN becomes silence.
+fn safe(sample: f32) -> f32 {
+    if sample.is_nan() {
+        0.0
+    } else {
+        sample.clamp(-CEILING, CEILING)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
@@ -518,8 +529,8 @@ impl Engine {
         let step = (db_to_gain(db) - from) / len as f32;
         for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let gain = (from + step * (i + 1) as f32) * OUTPUT_GAIN;
-            *l *= gain;
-            *r *= gain;
+            *l = safe(*l * gain);
+            *r = safe(*r * gain);
         }
         self.clock += len as u64;
     }
