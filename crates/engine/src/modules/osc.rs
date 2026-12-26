@@ -96,19 +96,26 @@ pub const VIEW_FRAMES: usize = 32;
 pub const VIEW_POINTS: usize = 128;
 
 /// What an oscillator with these settings reads, thinned out enough to draw. Empty if it is set
-/// to play an imported table and has none. Not for the audio thread.
-pub fn preview(kind: f32, shape: f32, table: f32, imported: Option<&Wavetable>) -> Vec<Vec<f32>> {
+/// to play an imported table, which `picture` is for. Not for the audio thread.
+pub fn preview(kind: f32, shape: f32, table: f32) -> Vec<Vec<f32>> {
     let (table, only) = match kind as usize {
         0 => {
             let place = shape / (SHAPES.len() - 1) as f32;
             (Some(&tables().basic), Some(place))
         }
         1 => (tables().factory.get(table as usize), None),
-        _ => (imported, None),
+        _ => (None, None),
     };
-    let Some(table) = table else {
-        return Vec::new();
-    };
+    table.map_or_else(Vec::new, |table| draw(table, only))
+}
+
+/// As `preview`, for an imported table.
+pub fn picture(table: &Wavetable) -> Vec<Vec<f32>> {
+    draw(table, None)
+}
+
+/// All of a table, or `only` the wave at one place.
+fn draw(table: &Wavetable, only: Option<f32>) -> Vec<Vec<f32>> {
     let count = only.map_or(table.frames().min(VIEW_FRAMES), |_| 1);
     let reader = table.reader(1.0 / VIEW_POINTS as f32);
     (0..count)
@@ -262,12 +269,12 @@ mod tests {
 
     #[test]
     fn a_picture_of_a_table_follows_the_settings() {
-        let saw = preview(0.0, 1.0, 0.0, None);
+        let saw = preview(0.0, 1.0, 0.0);
         assert_eq!((saw.len(), saw[0].len()), (1, VIEW_POINTS));
         assert!(saw[0][VIEW_POINTS / 4] < -0.3 && saw[0][3 * VIEW_POINTS / 4] > 0.3);
-        let organ = preview(1.0, 0.0, 4.0, None);
+        let organ = preview(1.0, 0.0, 4.0);
         assert!(organ.len() > 1 && organ.len() <= VIEW_FRAMES);
         assert_ne!(organ[0], organ[organ.len() - 1]);
-        assert!(preview(2.0, 0.0, 0.0, None).is_empty());
+        assert!(preview(2.0, 0.0, 0.0).is_empty());
     }
 }

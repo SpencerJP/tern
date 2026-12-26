@@ -185,8 +185,10 @@ impl Audio {
     /// Starts a block: takes in what has been changed and played since the last one. Then come
     /// any number of `play` and `render`, and one `end`. Real-time safe, as they all are.
     pub fn begin(&mut self) {
-        self.send_params();
-        self.extras.apply(&mut self.engine);
+        if !self.extras.held() {
+            self.send_params();
+            self.extras.apply(&mut self.engine);
+        }
         while let Ok(event) = self.notes.pop() {
             self.engine.handle(event);
         }
@@ -356,6 +358,68 @@ mod tests {
         // Opening a patch without one takes it away.
         again.load(r#"{"format":1}"#).unwrap();
         assert!(again.extras.tables().is_empty());
+    }
+
+    #[test]
+    fn a_table_built_elsewhere_arrives_together_with_its_settings() {
+        let (store, mut audio) = new();
+        store.extras.build_elsewhere();
+        audio.prepare(48_000.0);
+        store.note(60, Some(1.0)).unwrap();
+        let mut out = vec![0.0f32; 6000];
+        audio.fill(&mut out, 2);
+        let before = peak(&out);
+
+        let wave = [0.0, 1.0, 0.0, -1.0];
+        let first = UserTable::from_samples("first", &wave).unwrap();
+        let second = UserTable::from_samples("second", &wave).unwrap();
+        store.extras.load_table(0, Some(first)).unwrap();
+        store.set("osc1.type", 2.0).unwrap();
+        store.set("master.gain", -60.0).unwrap();
+        let (old, _) = store.extras.next_job().unwrap();
+        assert!(store.extras.next_job().is_none() && store.extras.picture(0).is_none());
+        store.extras.load_table(0, Some(second)).unwrap();
+        let (id, job) = store.extras.next_job().unwrap();
+        // One that is no longer wanted changes nothing.
+        store.extras.finish(old, None).unwrap();
+        assert!(store.extras.waiting());
+        audio.fill(&mut out, 2);
+        assert!(peak(&out) > before * 0.5, "it plays on as it was");
+
+        let built = job.build().unwrap();
+        store.extras.finish(id, Some(built)).unwrap();
+        assert!(!store.extras.waiting() && store.extras.picture(0).is_some());
+        audio.fill(&mut out, 2);
+        audio.fill(&mut out, 2);
+        assert!(peak(&out) > 0.0 && peak(&out) < before / 100.0);
+        assert_eq!(store.extras.tables()[&0].name, "second");
+    }
+
+    #[test]
+    fn a_table_that_cannot_be_built_elsewhere_is_built_here_or_dropped() {
+        let (store, mut audio) = new();
+        let extras = &store.extras;
+        extras.build_elsewhere();
+        audio.prepare(48_000.0);
+        let good = UserTable::from_samples("good", &[0.0, 1.0, 0.0, -1.0]).unwrap();
+        let bad = UserTable {
+            data: "?".into(),
+            ..good.clone()
+        };
+        extras.load_table(0, Some(bad.clone())).unwrap();
+        let (id, _) = extras.next_job().unwrap();
+        assert!(extras.finish(id, None).is_err());
+        assert!(!extras.waiting() && extras.tables().is_empty());
+
+        extras.load_table(0, Some(good)).unwrap();
+        extras.load_table(1, Some(bad)).unwrap();
+        assert_eq!(extras.build_here().len(), 1);
+        assert!(!extras.waiting() && extras.picture(0).is_some());
+        assert_eq!(extras.tables().len(), 1);
+        // Taking one away needs no building, so it does not wait.
+        extras.build_elsewhere();
+        extras.load_table(0, None).unwrap();
+        assert!(!extras.waiting());
     }
 
     #[test]

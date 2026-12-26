@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -14,10 +14,12 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use tern_engine::{
     Engine, FxOrder, LfoShape, ModTable, Point, Route, Sample, Table, UserSample, UserTable,
     modulation::MAX_ROUTES,
+    modules::osc,
     patch::{lfo_source, table_slot},
 };
 
-const QUEUE: usize = 64;
+/// Enough for the changes made while a table is built elsewhere, which wait for it.
+const QUEUE: usize = 256;
 
 /// Drawn shapes by LFO name, such as `lfo1`.
 pub type Lfos = BTreeMap<String, Vec<Point>>;
@@ -39,7 +41,24 @@ enum Used {
     Sample(Box<Sample>),
 }
 
+/// What an oscillator's imported table looks like, thinned out enough to draw.
+pub type Picture = Vec<Vec<f32>>;
+
+/// A table that is being built away from here.
+struct Waiting {
+    id: u64,
+    /// Whether anyone has been asked to build it.
+    asked: bool,
+}
+
 struct State {
+    /// Whether the host builds tables, so that nothing here takes long.
+    elsewhere: bool,
+    /// By oscillator. The audio thread takes in nothing new until there are none.
+    waiting: BTreeMap<usize, Waiting>,
+    last_id: u64,
+    held: Arc<AtomicBool>,
+    pictures: BTreeMap<usize, Picture>,
     /// By oscillator, from 0.
     tables: BTreeMap<usize, UserTable>,
     sample: Option<UserSample>,
@@ -65,6 +84,7 @@ type Live = [AtomicU64; MAX_ROUTES];
 
 /// The audio thread's end.
 pub struct ExtrasReceiver {
+    held: Arc<AtomicBool>,
     changes: Consumer<Change>,
     used: Producer<Used>,
     live: Arc<Live>,
@@ -73,7 +93,13 @@ pub struct ExtrasReceiver {
 pub fn extras() -> (Extras, ExtrasReceiver) {
     let (changes, incoming) = RingBuffer::new(QUEUE);
     let (outgoing, used) = RingBuffer::new(QUEUE);
+    let held = Arc::new(AtomicBool::new(false));
     let state = State {
+        elsewhere: false,
+        waiting: BTreeMap::new(),
+        last_id: 0,
+        held: held.clone(),
+        pictures: BTreeMap::new(),
         tables: BTreeMap::new(),
         sample: None,
         routes: Vec::new(),
@@ -89,6 +115,7 @@ pub fn extras() -> (Extras, ExtrasReceiver) {
         version: AtomicU64::new(0),
     };
     let receiver = ExtrasReceiver {
+        held,
         live,
         changes: incoming,
         used: outgoing,
@@ -105,13 +132,36 @@ impl State {
     }
 
     fn send_table(&mut self, osc: usize, table: Option<UserTable>) -> Result<(), String> {
-        let built = table.as_ref().map(UserTable::build).transpose()?;
-        self.send(Change::Table(osc, built))?;
+        if self.elsewhere && table.is_some() {
+            self.last_id += 1;
+            let (id, asked) = (self.last_id, false);
+            self.waiting.insert(osc, Waiting { id, asked });
+            self.pictures.remove(&osc);
+        } else {
+            let built = table.as_ref().map(UserTable::build).transpose()?;
+            self.send_built(osc, built)?;
+        }
         match table {
             Some(table) => self.tables.insert(osc, table),
             None => self.tables.remove(&osc),
         };
+        self.hold();
         Ok(())
+    }
+
+    fn send_built(&mut self, osc: usize, table: Option<Box<Table>>) -> Result<(), String> {
+        let picture = table.as_deref().map(osc::picture);
+        self.send(Change::Table(osc, table))?;
+        self.waiting.remove(&osc);
+        match picture {
+            Some(picture) => self.pictures.insert(osc, picture),
+            None => self.pictures.remove(&osc),
+        };
+        Ok(())
+    }
+
+    fn hold(&self) {
+        self.held.store(!self.waiting.is_empty(), Ordering::Release);
     }
 
     fn send_sample(&mut self, sample: Option<UserSample>) -> Result<(), String> {
@@ -180,6 +230,77 @@ impl Extras {
         self.state().send_table(osc, table)?;
         self.changed();
         Ok(())
+    }
+
+    /// Leaves the building of tables to the host, for one that has only the audio thread to run this
+    /// on. The host takes each job from `next_job` and hands the result to `finish`. Until then the
+    /// audio thread keeps to the sound it has, so that the new one arrives all at once.
+    pub fn build_elsewhere(&self) {
+        self.state().elsewhere = true;
+    }
+
+    /// The reverse, for when the host cannot do it after all. Builds what it still owes. Returns a
+    /// warning for each failure.
+    pub fn build_here(&self) -> Vec<String> {
+        let mut state = self.state();
+        state.elsewhere = false;
+        let owed: Vec<usize> = state.waiting.keys().copied().collect();
+        let mut warnings = Vec::new();
+        for osc in owed {
+            let table = state.tables.get(&osc).cloned();
+            if let Err(e) = state.send_table(osc, table) {
+                warnings.push(e);
+                state.tables.remove(&osc);
+                state.waiting.remove(&osc);
+                let _ = state.send_built(osc, None);
+            }
+        }
+        state.hold();
+        drop(state);
+        self.changed();
+        warnings
+    }
+
+    /// A table for the host to build, and the number to give with it. Each is given once.
+    pub fn next_job(&self) -> Option<(u64, UserTable)> {
+        let mut state = self.state();
+        let State {
+            waiting, tables, ..
+        } = &mut *state;
+        let (osc, job) = waiting.iter_mut().find(|(_, job)| !job.asked)?;
+        job.asked = true;
+        Some((job.id, tables.get(osc)?.clone()))
+    }
+
+    /// Whether the host has yet to finish any table.
+    pub fn waiting(&self) -> bool {
+        !self.state().waiting.is_empty()
+    }
+
+    /// Takes a table the host has built, or `None` if it could not. One that has been replaced
+    /// since is dropped.
+    pub fn finish(&self, id: u64, table: Option<Box<Table>>) -> Result<(), String> {
+        let mut state = self.state();
+        let mut jobs = state.waiting.iter();
+        let Some(osc) = jobs.find(|(_, job)| job.id == id).map(|(osc, _)| *osc) else {
+            return Ok(());
+        };
+        let bad = table.is_none().then(|| state.tables.remove(&osc)).flatten();
+        let sent = state.send_built(osc, table);
+        state.waiting.remove(&osc);
+        state.hold();
+        drop(state);
+        self.changed();
+        sent?;
+        match bad {
+            Some(table) => Err(format!("wavetable \"{}\" is damaged", table.name)),
+            None => Ok(()),
+        }
+    }
+
+    /// What to draw for an oscillator's imported table, if it has one that is ready.
+    pub fn picture(&self, osc: usize) -> Option<Picture> {
+        self.state().pictures.get(&osc).cloned()
     }
 
     pub fn tables(&self) -> BTreeMap<usize, UserTable> {
@@ -385,6 +506,12 @@ impl ExtrasReceiver {
         for slot in slots {
             slot.store(0, Ordering::Relaxed);
         }
+    }
+
+    /// Whether to leave everything as it is for now, parameters too, because a table that goes with
+    /// them is still being built elsewhere. Real-time safe.
+    pub fn held(&self) -> bool {
+        self.held.load(Ordering::Acquire)
     }
 
     /// Real-time safe.

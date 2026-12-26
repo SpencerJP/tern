@@ -495,19 +495,13 @@ fn view_frame(
 fn view_table(session: &Session, seq: u32, slot: String) -> Result<ServerMessage, String> {
     let number = table_slot(&slot).ok_or_else(|| format!("\"{slot}\" has no wavetable"))?;
     let value = |id: &str| session.target.value(&format!("{slot}.{id}")).unwrap_or(0.0);
-    let imported = match session.target.extras() {
-        Some(extras) => match extras.tables().get(&number) {
-            Some(table) => Some(table.build()?),
-            None => None,
-        },
-        None => None,
+    let kind = value("type");
+    let frames = if kind as usize == imported_type() {
+        let extras = session.target.extras();
+        extras.and_then(|e| e.picture(number)).unwrap_or_default()
+    } else {
+        osc::preview(kind, value("basic.shape"), value("wt.table"))
     };
-    let frames = osc::preview(
-        value("type"),
-        value("basic.shape"),
-        value("wt.table"),
-        imported.as_deref(),
-    );
     Ok(ServerMessage::Table {
         seq,
         osc: slot,
