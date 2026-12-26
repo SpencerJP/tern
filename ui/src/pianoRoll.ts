@@ -1,6 +1,6 @@
 // The picture of the keyboard on screen: ivory keys with a roll above them, in which what is
-// played rises. The keys that take the fingers are buttons laid over this (see Piano.tsx), placed
-// by the same `arrange`.
+// played rises, seen from a little in front. The keys that take the fingers are buttons laid over
+// this (see Piano.tsx), placed by the same `arrange` and shaped by the same `outline`.
 
 import { clock, held, history, onNotes } from "./notes";
 
@@ -64,6 +64,50 @@ export function arrange(width: number, height: number, view: number, full: boole
   });
 }
 
+/* ---- The view. `arrange` lays everything out flat, and this is how that is seen. */
+
+/** How much narrower the back of the keys looks than the front. The roll above goes on narrowing. */
+const LEAN = 0.042;
+/** A black key's top stands above the white keys, so it looks this much further out. */
+const RAISED = 1.0105;
+
+export type Point = [number, number];
+
+/** Where a point of the flat layout is seen. Only across: straight lines stay straight, and the
+ * front of the keys keeps the whole width. */
+function seen(row: Row, x: number, y: number, raised = false): Point {
+  const far = (row.y + row.h - y) / row.h;
+  const scale = (1 - LEAN * far) * (raised ? RAISED : 1);
+  const middle = row.x + row.w / 2;
+  return [middle + (x - middle) * scale, y];
+}
+
+/** A flat rectangle, as seen. */
+const quad = (row: Row, left: number, right: number, from: number, to: number, raised = false) => [
+  seen(row, left, from, raised),
+  seen(row, right, from, raised),
+  seen(row, right, to, raised),
+  seen(row, left, to, raised),
+];
+
+/** How tall the front of a black key looks. */
+const riseOf = (key: Key) => Math.min(10, key.h * 0.07);
+
+/** The part of a key a finger can see. */
+export function outline(row: Row, key: Key): Point[] {
+  const end = key.y + key.h;
+  if (!key.black) return quad(row, key.x, key.x + key.w, key.y, end);
+  const front = end - riseOf(key);
+  return [
+    seen(row, key.x, key.y, true),
+    seen(row, key.x + key.w, key.y, true),
+    seen(row, key.x + key.w, front, true),
+    seen(row, key.x + key.w, end),
+    seen(row, key.x, end),
+    seen(row, key.x, front, true),
+  ];
+}
+
 /* ---- Whether the octave change slides or jumps. */
 
 const SLIDE_MS = 420;
@@ -100,10 +144,22 @@ function down(c: Context, from: number, to: number, stops: Stops) {
   return gradient;
 }
 
-/** A box with rounded corners, the top ones less so. */
-function box(c: Context, x: number, y: number, w: number, h: number, r: number, top = 0) {
+/** A path round some points, each corner rounded by its own radius. */
+function shape(c: Context, points: Point[], radii: number[] = []) {
+  const last = points[points.length - 1]!;
   c.beginPath();
-  c.roundRect(x, y, Math.max(0, w), Math.max(0, h), [top, top, r, r]);
+  c.moveTo((last[0] + points[0]![0]) / 2, (last[1] + points[0]![1]) / 2);
+  points.forEach(([x, y], n) => {
+    const next = points[(n + 1) % points.length]!;
+    c.arcTo(x, y, next[0], next[1], radii[n] ?? 0);
+  });
+  c.closePath();
+}
+
+function fill(c: Context, points: Point[], style: string | CanvasGradient, radii?: number[]) {
+  shape(c, points, radii);
+  c.fillStyle = style;
+  c.fill();
 }
 
 function glow(c: Context, x: number, y: number, r: number, value: string, alpha: number) {
@@ -124,19 +180,23 @@ const speedOf = (row: Row) => Math.max(45, (row.y - row.top) * 0.55);
 
 function drawKeys(c: Context, row: Row, pressed: (note: number) => number) {
   const { x, y, w, h } = row;
-  c.fillStyle = "#000";
-  c.fillRect(x, y, w, h);
+  const middle = x + w / 2;
+  fill(c, quad(row, x, x + w, y, y + h), "#000");
   for (const key of row.keys.filter((k) => !k.black)) {
     const p = pressed(key.note);
     const travel = p * h * 0.035;
-    const lip = h * 0.075 * (1 - p * 0.65);
-    box(c, key.x + 1, y, key.w - 2, h - lip + travel, 5);
-    c.fillStyle = down(c, y, y + h, [
-      [0, "#c9c3b6"],
-      [0.12, "#f2eee4"],
-      [1, "#fffdf6"],
-    ]);
-    c.fill();
+    const lip = h * 0.086 * (1 - p * 0.65);
+    const edge = y + h - lip + travel;
+    fill(
+      c,
+      quad(row, key.x + 1, key.x + key.w - 1, y, edge),
+      down(c, y, y + h, [
+        [0, "#c9c3b6"],
+        [0.12, "#f2eee4"],
+        [1, "#fffdf6"],
+      ]),
+      [0, 0, 4, 4],
+    );
     if (p > 0.02) {
       c.save();
       c.globalAlpha = p;
@@ -147,58 +207,93 @@ function drawKeys(c: Context, row: Row, pressed: (note: number) => number) {
       c.fill();
       c.restore();
     }
-    box(c, key.x + 1, y + h - lip + travel - 3, key.w - 2, lip + 1, 5);
-    c.fillStyle = mix("#9d9587", colour(key.note), p * 0.45);
-    c.fill();
+    // The front of the key.
+    fill(
+      c,
+      quad(row, key.x + 1, key.x + key.w - 1, edge - 2, y + h - 1 + travel),
+      down(c, edge, edge + lip, [
+        [0, mix("#b4ac9e", colour(key.note), p * 0.45)],
+        [1, mix("#7d766a", colour(key.note), p * 0.45)],
+      ]),
+      [0, 0, 5, 5],
+    );
     if (key.note % 12 === 0) {
       c.fillStyle = "#5d574d";
       c.font = "600 11px system-ui";
       c.textAlign = "center";
-      c.fillText(noteName(key.note), key.x + key.w / 2, y + h - lip - 8 + travel);
+      c.fillText(noteName(key.note), seen(row, key.x + key.w / 2, edge)[0], edge - 8);
     }
   }
   for (const key of row.keys.filter((k) => k.black)) {
     const p = pressed(key.note);
     const lift = 1 - p * 0.7;
-    const face = key.h * 0.09 * lift + 2;
+    const left = key.x;
+    const right = key.x + key.w;
+    const end = y + key.h;
+    const front = end - riseOf(key) * lift - 1;
     c.save();
     c.shadowColor = "rgba(0,0,0,.55)";
     c.shadowBlur = 10;
-    c.shadowOffsetX = 4 * lift;
+    c.shadowOffsetX = 3 * lift;
     c.shadowOffsetY = 7 * lift;
-    box(c, key.x, y, key.w, key.h, 5);
-    c.fillStyle = "#08080a";
-    c.fill();
+    fill(c, quad(row, left, right, y, end), "#08080a", [0, 0, 4, 4]);
     c.restore();
-    box(c, key.x + 2, y, key.w - 4, key.h - face, 4);
-    const side = c.createLinearGradient(key.x, 0, key.x + key.w, 0);
-    side.addColorStop(0, "#34343c");
+    // The side that faces the middle, which is where we look from.
+    const flank = left + key.w / 2 < middle ? right : left;
+    fill(
+      c,
+      [
+        seen(row, flank, y, true),
+        seen(row, flank, front, true),
+        seen(row, flank, end),
+        seen(row, flank, y),
+      ],
+      "#2b2b33",
+    );
+    fill(
+      c,
+      [
+        seen(row, left, front, true),
+        seen(row, right, front, true),
+        seen(row, right, end),
+        seen(row, left, end),
+      ],
+      down(c, front, end, [
+        [0, mix("#4a4a55", colour(key.note), p * 0.6)],
+        [1, mix("#1b1b21", colour(key.note), p * 0.4)],
+      ]),
+      [0, 0, 3, 3],
+    );
+    const face = quad(row, left + 1, right - 1, y, front, true);
+    const side = c.createLinearGradient(key.x, 0, right, 0);
+    side.addColorStop(0, "#2c2c34");
     side.addColorStop(0.45, "#17171c");
     side.addColorStop(1, "#0b0b0e");
-    c.fillStyle = side;
-    c.fill();
+    fill(c, face, side, [0, 0, 4, 4]);
     if (p > 0.02) {
       c.save();
       c.globalAlpha = p;
-      c.fillStyle = down(c, y, y + key.h, [
+      c.fillStyle = down(c, y, end, [
         [0, `${colour(key.note)}40`],
         [1, `${colour(key.note)}ee`],
       ]);
       c.fill();
       c.restore();
     }
-    box(c, key.x + 4, y + key.h - face - key.h * 0.18, key.w - 8, key.h * 0.18, 4);
-    c.fillStyle = down(c, y + key.h * 0.7, y + key.h - face, [
+    c.fillStyle = down(c, y + key.h * 0.7, front, [
       [0, "#ffffff00"],
-      [1, "#ffffff2a"],
+      [1, "#ffffff1f"],
     ]);
     c.fill();
   }
-  c.fillStyle = down(c, y, y + 14, [
-    [0, "#000a"],
-    [1, "#0000"],
-  ]);
-  c.fillRect(x, y, w, 14);
+  fill(
+    c,
+    quad(row, x, x + w, y, y + 14),
+    down(c, y, y + 14, [
+      [0, "#000a"],
+      [1, "#0000"],
+    ]),
+  );
 }
 
 type Ring = { note: number; life: number };
@@ -212,22 +307,17 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
 
   c.save();
   // Keys slide in and out at the sides.
-  c.beginPath();
-  c.rect(x, top, w, room + row.h + 12);
+  shape(c, quad(row, x, x + w, top, y + row.h + 12));
   c.clip();
 
   // A lane for each key, and lines that rise with the notes.
   for (const key of row.keys) {
-    if (key.black) {
-      c.fillStyle = "#00000055";
-      c.fillRect(key.x, top, key.w, room);
-    } else {
-      c.fillStyle = key.note % 12 === 0 ? "#ffffff1c" : "#ffffff08";
-      c.fillRect(key.x, top, 1, room);
-    }
+    if (key.black) fill(c, quad(row, key.x, key.x + key.w, top, y), "#00000055");
+    else
+      fill(c, quad(row, key.x, key.x + 1, top, y), key.note % 12 === 0 ? "#ffffff1c" : "#ffffff08");
   }
-  c.fillStyle = "#ffffff10";
-  for (let s = (rose * speed) % (speed * 0.5); s < room; s += speed * 0.5) c.fillRect(x, y - s, w, 1);
+  for (let s = (rose * speed) % (speed * 0.5); s < room; s += speed * 0.5)
+    fill(c, quad(row, x, x + w, y - s, y - s + 1), "#ffffff10");
 
   for (const key of row.keys) {
     const p = pressed(key.note);
@@ -235,18 +325,20 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
     c.save();
     c.globalCompositeOperation = "lighter";
     c.globalAlpha = p * 0.3;
-    c.fillStyle = down(c, y, top, [
-      [0, `${colour(key.note)}aa`],
-      [1, `${colour(key.note)}00`],
-    ]);
-    c.fillRect(key.x + 3, top, key.w - 6, room);
+    fill(
+      c,
+      quad(row, key.x + 3, key.x + key.w - 3, top, y),
+      down(c, y, top, [
+        [0, `${colour(key.note)}aa`],
+        [1, `${colour(key.note)}00`],
+      ]),
+    );
     c.restore();
   }
 
   // The notes still in the air.
   c.save();
-  c.beginPath();
-  c.rect(x, top, w, room);
+  shape(c, quad(row, x, x + w, top, y));
   c.clip();
   for (const sounding of history) {
     const key = keys.get(sounding.note);
@@ -256,17 +348,21 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
     const head = Math.min(tail - 6, y - (now - sounding.on) * speed);
     const wide = key.black ? key.w * 0.9 : key.w * 0.68;
     const middle = key.x + key.w / 2;
-    box(c, middle - wide / 2, head, wide, tail - head, 5, 5);
-    c.fillStyle = mix("#1d2028", colour(sounding.note), 0.45 + sounding.velocity * 0.55);
-    c.fill();
+    fill(
+      c,
+      quad(row, middle - wide / 2, middle + wide / 2, head, tail),
+      mix("#1d2028", colour(sounding.note), 0.45 + sounding.velocity * 0.55),
+      [5, 5, 5, 5],
+    );
     c.strokeStyle = colour(sounding.note);
     c.lineWidth = 1.5;
     c.stroke();
     if (tail - head > 16 && wide > 17) {
+      const at = Math.min(tail, y) - 5;
       c.fillStyle = "#14161b";
       c.font = "700 10px system-ui";
       c.textAlign = "center";
-      c.fillText(NAMES[sounding.note % 12]!, middle, Math.min(tail, y) - 5);
+      c.fillText(NAMES[sounding.note % 12]!, seen(row, middle, at)[0], at);
     }
   }
   c.restore();
@@ -282,8 +378,7 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
   c.save();
   c.shadowColor = "#45d6dc";
   c.shadowBlur = 12;
-  c.fillStyle = "#c9fbff";
-  c.fillRect(x, y - 3, w, 2);
+  fill(c, quad(row, x, x + w, y - 3, y - 1), "#c9fbff");
   c.restore();
   for (const key of row.keys) {
     const p = pressed(key.note);
@@ -292,10 +387,9 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
     c.globalAlpha = p;
     c.shadowColor = colour(key.note);
     c.shadowBlur = 14;
-    c.fillStyle = colour(key.note);
-    c.fillRect(key.x + 2, y - 5, key.w - 4, 5);
+    fill(c, quad(row, key.x + 2, key.x + key.w - 2, y - 5, y), colour(key.note));
     c.restore();
-    glow(c, key.x + key.w / 2, y, key.w * 1.2, colour(key.note), p * 0.5);
+    glow(c, seen(row, key.x + key.w / 2, y)[0], y, key.w * 1.2, colour(key.note), p * 0.5);
   }
   c.restore();
 }
@@ -365,7 +459,8 @@ export function rollOn(canvas: HTMLCanvasElement, octave: number) {
         c.globalAlpha = ring.life;
         c.strokeStyle = colour(ring.note);
         c.beginPath();
-        c.ellipse(key.x + key.w / 2, row.y - 2, grown * 110, grown * 20, 0, 0, Math.PI * 2);
+        const [at] = seen(row, key.x + key.w / 2, row.y);
+        c.ellipse(at, row.y - 2, grown * 110, grown * 20, 0, 0, Math.PI * 2);
         c.stroke();
       }
       c.restore();

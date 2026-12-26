@@ -7,7 +7,7 @@ import {
 } from "react";
 import { noteOff, noteOn } from "./connection";
 import { keyboardOctave } from "./keyboard";
-import { arrange, noteName, rollOn } from "./pianoRoll";
+import { arrange, type Key, noteName, outline, type Row, rollOn } from "./pianoRoll";
 import { useSize } from "./size";
 
 /** The key under a pointer. Lower down on it is louder. */
@@ -79,6 +79,19 @@ function useFingers(from: number) {
   };
 }
 
+/** A button the shape the key is seen to have, so that a finger finds the key it appears to be on. */
+function shapeOf(row: Row, key: Key) {
+  const points = outline(row, key);
+  const across = points.map((p) => p[0]);
+  const along = points.map((p) => p[1]);
+  const left = Math.min(...across);
+  const top = Math.min(...along);
+  const width = Math.max(...across) - left;
+  const height = Math.max(...along) - top;
+  const corners = points.map(([x, y]) => `${x - left}px ${y - top}px`);
+  return { left, top, width, height, clipPath: `polygon(${corners.join(", ")})` };
+}
+
 function Keys({ octave, full }: { octave: number; full: boolean }) {
   const bed = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -92,11 +105,11 @@ function Keys({ octave, full }: { octave: number; full: boolean }) {
   useEffect(() => roll.current?.resize(width, height, full), [width, height, full]);
   useEffect(() => roll.current?.go(octave), [octave]);
   // Where the keys end up. While they slide there, a finger already finds them in their new places.
-  const keys = arrange(width, height, octave, full).flatMap((row) => row.keys);
+  const rows = arrange(width, height, octave, full);
   return (
     <div className="bed" ref={bed} {...handlers} onContextMenu={(e) => e.preventDefault()}>
       <canvas ref={canvas} aria-hidden="true" />
-      {keys.map((key) => (
+      {rows.flatMap((row) => row.keys.map((key) => (
         <button
           key={key.note}
           type="button"
@@ -105,9 +118,9 @@ function Keys({ octave, full }: { octave: number; full: boolean }) {
           aria-label={noteName(key.note)}
           aria-pressed={down.has(key.note - 12 * (octave + 1))}
           className={key.black ? "black" : "white"}
-          style={{ left: key.x, top: key.y, width: key.w, height: key.h }}
+          style={shapeOf(row, key)}
         />
-      ))}
+      )))}
     </div>
   );
 }
