@@ -273,6 +273,23 @@ function whole(file: string, tracks: readonly TrackInfo[]) {
   return encoder.encode(`${file.slice(0, -1)},"patches":{${found.join(",")}}}`);
 }
 
+/** Starts the worker that unpacks wavetables and recordings. See builder.js. */
+function startBuilder(bytes: ArrayBuffer): MessagePort | undefined {
+  try {
+    const worker = new Worker("./builder.js");
+    const { port1, port2 } = new MessageChannel();
+    worker.onerror = () => {
+      worker.terminate();
+      post({ to: "alone" });
+    };
+    worker.postMessage({ bytes, port: port1 }, [port1]);
+    return port2;
+  } catch {
+    // Then the audio thread does it, with a gap in the sound.
+    return undefined;
+  }
+}
+
 /** Call from a tap or a click: browsers only start sound when asked by one. */
 export async function startSound(patches: Files["patches"]) {
   const audio = new AudioContext({ latencyHint: "interactive" });
@@ -292,6 +309,7 @@ export async function startSound(patches: Files["patches"]) {
   const saved = (await presets?.read())?.presets ?? [];
   const bytes = await response.arrayBuffer();
   sounds = patches;
+  const builder = startBuilder(bytes);
   const tracks = song.get()?.info.tracks ?? [];
   node = new AudioWorkletNode(audio, "tern-studio", {
     numberOfInputs: 0,
@@ -302,10 +320,12 @@ export async function startSound(patches: Files["patches"]) {
       song: whole(songFile(), tracks),
       tracks: tracks.map((t) => t.id),
       chosen: link.track,
+      elsewhere: builder !== undefined,
     },
   });
   node.onprocessorerror = () => complain("the sound stopped; reload the page");
   node.port.onmessage = ({ data }: MessageEvent<FromWorklet>) => take(data);
+  if (builder) node.port.postMessage({ to: "builder", port: builder }, [builder]);
   node.connect(audio.destination);
   await resumed;
   context = audio;

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use tern_session::{
-    FACTORY,
+    FACTORY, Target,
     synth::{self, Synth},
 };
 use tern_song::{File, Id, Instrument, TempoMap, compile};
@@ -40,6 +40,11 @@ fn patch(file: &File, key: &str) -> Option<String> {
 
 /// `file` must be settled, as it is when read by `File::parse`.
 pub fn load(file: &File, rate: f32) -> Loaded {
+    open(file, rate, false)
+}
+
+/// As `load`. With `elsewhere`, imported tables are left for the host to build (`Extras`).
+pub fn open(file: &File, rate: f32, elsewhere: bool) -> Loaded {
     let song = &file.song;
     let mut player = Player::new(rate, TempoMap::new(&song.tempo));
     let cycle = song.cycle.filter(|c| c.on);
@@ -47,7 +52,7 @@ pub fn load(file: &File, rate: f32) -> Loaded {
     if let Some(meter) = song.meter.first() {
         player.set_meter(meter.beats, meter.unit);
     }
-    let (synths, warnings) = add(&mut player, file, rate);
+    let (synths, warnings) = add(&mut player, file, rate, elsewhere);
     Loaded {
         player,
         synths,
@@ -56,8 +61,13 @@ pub fn load(file: &File, rate: f32) -> Loaded {
 }
 
 /// Adds a file's tracks to a player, which must have the same `rate`. Returns their synths and
-/// what will not sound as it should, as in `Loaded`.
-pub fn add(player: &mut Player, file: &File, rate: f32) -> (Vec<(Id, Arc<Synth>)>, Vec<String>) {
+/// what will not sound as it should, as in `Loaded`. `elsewhere` is as in `open`.
+pub fn add(
+    player: &mut Player,
+    file: &File,
+    rate: f32,
+    elsewhere: bool,
+) -> (Vec<(Id, Arc<Synth>)>, Vec<String>) {
     let (mut synths, mut warnings) = (Vec::new(), Vec::new());
     for track in &file.song.tracks {
         let strip = Strip {
@@ -69,6 +79,9 @@ pub fn add(player: &mut Player, file: &File, rate: f32) -> (Vec<(Id, Arc<Synth>)
         match &track.instrument {
             Instrument::Tern { patch: key } => {
                 let (synth, mut audio) = synth::seeded(track.id.into());
+                if let Some(extras) = synth.extras().filter(|_| elsewhere) {
+                    extras.build_elsewhere();
+                }
                 let found = match patch(file, key) {
                     Some(text) => synth.load(&text),
                     None => Err(format!("there is no patch \"{key}\"")),

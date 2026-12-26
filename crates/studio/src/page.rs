@@ -2,16 +2,17 @@
 //! talks to, and the player over them all. JavaScript writes into `studio_input`, calls one of
 //! these, and reads any answer from `studio_output`.
 //!
-//! These run between blocks on the audio thread. Playing is always safe there. Opening a song or
-//! loading a preset with new wavetables can click, as in the synth's own page.
+//! These run between blocks on the audio thread. Playing is always safe there. What takes longest,
+//! unpacking imported wavetables and recordings, is left to a worker (`builder`): `studio_job` says
+//! what it should do, and the result comes back in parts.
 
 use std::{cell::RefCell, sync::Arc, time::Duration};
 
-use tern_protocol::{InstanceInfo, Request, ServerMessage};
-use tern_session::{Connection, Kept, Session, edits, synth::Synth};
+use tern_protocol::{Command, InstanceInfo, Request, ServerMessage};
+use tern_session::{Connection, Extras, Kept, Session, Target, edits, synth::Synth};
 use tern_song::{File, Id, Played, Tempo, TempoMap};
 
-use crate::{Player, Strip, add, load};
+use crate::{Player, Strip, add, builder, open};
 
 /// The browser's block.
 const BLOCK: usize = 128;
@@ -30,6 +31,29 @@ struct Desk {
     client: Connection,
     /// When the sound was last edited, if it has not been saved since.
     edited: Option<Duration>,
+    /// Requests to see a table that is still being built.
+    looks: Vec<String>,
+}
+
+impl Desk {
+    fn waiting(&self) -> bool {
+        self.synth.extras().is_some_and(Extras::waiting)
+    }
+}
+
+/// What the worker is doing.
+struct Job {
+    number: u32,
+    track: Id,
+    /// What the track's synth calls it.
+    id: u64,
+}
+
+/// A result of which some has come.
+struct Arriving {
+    number: u32,
+    length: usize,
+    data: Vec<f32>,
 }
 
 struct Page {
@@ -40,6 +64,11 @@ struct Page {
     leaving: Vec<(Id, u32)>,
     /// Saved presets, shared by every track.
     kept: Kept,
+    /// Whether there is a worker.
+    elsewhere: bool,
+    jobs: Vec<Job>,
+    last_job: u32,
+    arriving: Option<Arriving>,
     input: Vec<u8>,
     output: Vec<u8>,
     left: [f32; BLOCK],
@@ -70,10 +99,11 @@ fn info(track: Id) -> InstanceInfo {
 impl Page {
     fn open(&mut self, text: &str) -> Result<Vec<String>, String> {
         let (file, mut warnings) = File::parse(text)?;
-        let loaded = load(&file, self.rate);
+        let loaded = open(&file, self.rate, self.elsewhere);
         warnings.extend(loaded.warnings);
         self.player = loaded.player;
         self.leaving.clear();
+        self.jobs.clear();
         self.desks.clear();
         self.seat(loaded.synths);
         Ok(warnings)
@@ -85,13 +115,26 @@ impl Page {
         for track in &file.song.tracks {
             // Undo can bring one back before it has quite gone.
             self.leaving.retain(|(id, _)| *id != track.id);
-            self.desks.retain(|d| d.track != track.id);
+            self.forget(track.id);
             drop(self.player.remove_track(track.id));
         }
-        let (synths, more) = add(&mut self.player, &file, self.rate);
+        let (synths, more) = add(&mut self.player, &file, self.rate, self.elsewhere);
         warnings.extend(more);
         self.seat(synths);
         Ok(warnings)
+    }
+
+    fn forget(&mut self, track: Id) {
+        self.desks.retain(|d| d.track != track);
+        self.jobs.retain(|job| job.track != track);
+    }
+
+    /// Gives a result to the synth that wants it, if that is still there. Returns what went wrong.
+    fn deliver(&mut self, number: u32, data: Vec<f32>) -> Option<String> {
+        let at = self.jobs.iter().position(|job| job.number == number)?;
+        let job = self.jobs.swap_remove(at);
+        let desk = self.desks.iter().find(|d| d.track == job.track)?;
+        desk.synth.extras()?.finish(job.id, data).err()
     }
 
     /// Gives each synth a session for its editor.
@@ -106,6 +149,7 @@ impl Page {
                 session,
                 client,
                 edited: None,
+                looks: Vec::new(),
             }
         });
         self.desks.extend(desks);
@@ -165,6 +209,10 @@ pub extern "C" fn studio_start(rate: f32) {
         desks: Vec::new(),
         leaving: Vec::new(),
         kept: Kept::default(),
+        elsewhere: false,
+        jobs: Vec::new(),
+        last_job: 0,
+        arriving: None,
         input: Vec::new(),
         output: Vec::new(),
         left: [0.0; BLOCK],
@@ -205,6 +253,75 @@ pub extern "C" fn studio_keep(name: usize) {
     });
 }
 
+/// Says whether there is a worker, which there is not at first. If it is lost, what it has not
+/// finished is done here. Returns as `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_elsewhere(on: bool) -> usize {
+    with(|page| {
+        page.elsewhere = on;
+        page.jobs.clear();
+        page.arriving = None;
+        let mut warnings = Vec::new();
+        for extras in page.desks.iter().filter_map(|d| d.synth.extras()) {
+            if on {
+                extras.build_elsewhere();
+            } else {
+                warnings.extend(extras.build_here());
+            }
+        }
+        page.say(&warnings.join("\n"))
+    })
+}
+
+/// The next job for the worker: its number, in four bytes, and then what `builder_input` takes.
+/// Returns the length, or 0 if there is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_job() -> usize {
+    with(|page| {
+        let mut desks = page.desks.iter();
+        let next = |desk: &Desk| Some((desk.track, desk.synth.extras()?.next_job()?));
+        let Some((track, (id, job))) = desks.find_map(next) else {
+            return 0;
+        };
+        page.last_job = page.last_job.wrapping_add(1);
+        let number = page.last_job;
+        page.jobs.push(Job { number, track, id });
+        page.output.clear();
+        page.output.extend_from_slice(&number.to_le_bytes());
+        builder::pack(&job, &mut page.output);
+        page.output.len()
+    })
+}
+
+/// Takes the next part of a job's result from the input: 32-bit floats, `length` of them in all.
+/// None at all mean that it failed. Parts, because copying a large table at once takes several
+/// blocks. Returns as `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_result(number: u32, length: usize) -> usize {
+    with(|page| {
+        // No longer wanted.
+        if page.jobs.iter().all(|job| job.number != number) {
+            page.arriving = None;
+            return 0;
+        }
+        let started = page.arriving.take().filter(|a| a.number == number);
+        let mut arriving = started.unwrap_or_else(|| Arriving {
+            number,
+            length,
+            data: Vec::with_capacity(length),
+        });
+        let (floats, _) = page.input.as_chunks::<4>();
+        let floats = floats.iter().map(|bytes| f32::from_le_bytes(*bytes));
+        arriving.data.extend(floats);
+        if arriving.data.len() < arriving.length {
+            page.arriving = Some(arriving);
+            return 0;
+        }
+        let warning = page.deliver(number, arriving.data);
+        page.say(&warning.unwrap_or_default())
+    })
+}
+
 /// Opens the song file in the input, which has its patches. Returns the length of what will not
 /// sound as it should, often nothing, one thing to a line.
 #[unsafe(no_mangle)]
@@ -240,7 +357,7 @@ pub extern "C" fn studio_remove(track: Id) {
         if page.player.set_strip(track, gone) && page.leaving.iter().all(|(id, _)| *id != track) {
             page.leaving.push((track, FADE));
         }
-        page.desks.retain(|d| d.track != track);
+        page.forget(track);
     });
 }
 
@@ -265,6 +382,7 @@ pub extern "C" fn studio_choose(track: Id) {
     with(|page| {
         if let Some(desk) = page.desks.iter_mut().find(|d| d.track == track) {
             desk.client = desk.session.connect();
+            desk.looks.clear();
         }
     });
 }
@@ -362,9 +480,14 @@ pub extern "C" fn studio_receive(track: Id, now_ms: f64) -> usize {
         };
         let text = String::from_utf8_lossy(&page.input);
         let now = milliseconds(now_ms);
+        let request = serde_json::from_str::<Request>(&text);
+        let command = request.as_ref().ok().map(|r| &r.command);
+        if matches!(command, Some(Command::ViewTable { .. })) && desk.waiting() {
+            desk.looks.push(text.into_owned());
+            return 0;
+        }
         let reply = desk.session.receive(&mut desk.client, &text, now);
-        let edit = serde_json::from_str::<Request>(&text).is_ok_and(|r| edits(&r.command));
-        if edit && !matches!(reply, ServerMessage::Error { .. }) {
+        if command.is_some_and(edits) && !matches!(reply, ServerMessage::Error { .. }) {
             desk.edited = Some(now);
         }
         page.tell(&[reply])
@@ -378,7 +501,15 @@ pub extern "C" fn studio_changes(track: Id) -> usize {
         let Some(desk) = page.desks.iter_mut().find(|d| d.track == track) else {
             return 0;
         };
-        let news = desk.session.changes(&mut desk.client);
+        let mut news = desk.session.changes(&mut desk.client);
+        if !desk.looks.is_empty() && !desk.waiting() {
+            for text in std::mem::take(&mut desk.looks) {
+                let reply = desk
+                    .session
+                    .receive(&mut desk.client, &text, Duration::ZERO);
+                news.push(reply);
+            }
+        }
         page.tell(&news)
     })
 }
@@ -453,6 +584,79 @@ mod tests {
                 with(|page| page.left.iter().fold(0.0f32, |m, s| m.max(s.abs())))
             })
             .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn tables_are_built_by_the_worker_while_the_old_sound_plays_on() {
+        use tern_engine::UserTable;
+        let give_table = |table: &[f32], number: u32, length: usize| {
+            let bytes: Vec<u8> = table.iter().flat_map(|v| v.to_le_bytes()).collect();
+            give(&bytes);
+            said(studio_result(number, length))
+        };
+        let job = || {
+            let length = studio_job();
+            let bytes = with(|page| page.output[..length].to_vec());
+            let (number, data) = bytes.split_first_chunk::<4>()?;
+            Some((u32::from_le_bytes(*number), builder::run(data)))
+        };
+        let wave = [0.0, 1.0, 0.0, -1.0];
+        let good = UserTable::from_samples("good", &wave).unwrap().data;
+        let load = |data: &str| {
+            let command = format!(
+                r#"{{"seq":7,"type":"wavetable.load","osc":"osc1","name":"mine","data":"{data}"}}"#
+            );
+            assert!(ask(2, &command, 0.0).contains("\"ok\""), "{command}");
+        };
+        let look = r#"{"seq":8,"type":"wavetable.view","osc":"osc1"}"#;
+
+        studio_start(48_000.0);
+        studio_elsewhere(true);
+        give(SONG.as_bytes());
+        assert_eq!(said(studio_open()), "");
+        assert!(job().is_none());
+        studio_choose(2);
+        ask(
+            2,
+            r#"{"seq":1,"type":"note.on","note":60,"velocity":1}"#,
+            0.0,
+        );
+        assert!(loudest(20) > 0.01);
+
+        load(&good);
+        ask(
+            2,
+            r#"{"seq":2,"type":"set","id":"osc1.type","value":2}"#,
+            0.0,
+        );
+        let (number, table) = job().unwrap();
+        assert!(job().is_none());
+        // A picture of it waits until there is one.
+        assert_eq!(ask(2, look, 0.0), "");
+        assert!(loudest(20) > 0.01);
+        let (first, second) = table.split_at(table.len() / 3);
+        assert_eq!(give_table(first, number, table.len()), "");
+        assert!(loudest(5) > 0.01 && !said(studio_changes(2)).contains("\"table\""));
+        assert_eq!(give_table(second, number, table.len()), "");
+        assert!(said(studio_changes(2)).contains("\"seq\":8"));
+        assert!(loudest(20) > 0.01);
+
+        // One that is damaged says so, and leaves nothing waiting.
+        load("AAAA");
+        let (number, table) = job().unwrap();
+        assert!(give_table(&table, number, 0).contains("damaged"));
+        // Without the worker it is all done here, and a late answer is nothing to it.
+        load(&good);
+        let (number, table) = job().unwrap();
+        assert_eq!(said(studio_elsewhere(false)), "");
+        assert_eq!(give_table(&table, number, table.len()), "");
+        assert!(ask(2, look, 0.0).contains("\"seq\":8"));
+        // Nor is one for a track that has gone.
+        studio_elsewhere(true);
+        load(&good);
+        let (number, table) = job().unwrap();
+        studio_remove(2);
+        assert_eq!(give_table(&table, number, table.len()), "");
     }
 
     const SONG: &str = r#"{"song":{"format":1,"tempo":[{"at":0,"bpm":120}],

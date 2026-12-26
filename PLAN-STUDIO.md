@@ -187,7 +187,8 @@ All small, all landing on `main` by themselves before the studio needs them, and
 | Limit | Plan |
 |---|---|
 | All instruments share one thread | S8. Threads in a browser need two HTTP headers that GitHub Pages cannot send, so it would mean another host or a workaround |
-| Loading a preset happens on the audio thread, and can click while a song plays | Measured in S4: a built-in one takes under 2 ms, which fits in a block. One with wavetables of its own takes from 10 ms to 2 s, and every track is silent for that long. Bad, so S8 has to move the making of the tables off the thread |
+| Loading a preset happens on the audio thread, and can click while a song plays | Fixed 2026-12-26. Imported wavetables and recordings are unpacked by a worker (`builder.js`), and the old sound plays on until all of the new one is there. The worst presets cost 2.4 to 3.4 s of sound before, and now none that can be measured. Reading the text of a preset is still done on the audio thread: under a block for 97 of 100, and about 10 ms for one of over 2 MB |
+| A wavetable of 256 frames takes 53 MB once unpacked, for each track that has one | S8. It may be too much for a phone |
 | Saving a patch happens there too: 0.1 ms for a small one and 1.6 ms for one of 3 MB, of the 2.7 ms in a block | Left as it is |
 | Sounds of removed tracks stay in the browser's storage, since undo may want them | S6, with the list of songs |
 | A phone will run out of room early | S8 |
@@ -275,7 +276,7 @@ Measure on a phone and a slow laptop first, then do what the numbers favour, che
 1. Skip silent tracks.
 2. Fewer voices and lower quality while playing, full quality for export.
 3. Freeze a track: render it to audio once and play that.
-4. Load presets off the audio thread.
+4. Read the text of presets off the audio thread too, if the largest still click on slow machines. Use less memory for wavetables.
 5. Spread tracks over threads.
 
 ### Then: publish, or not

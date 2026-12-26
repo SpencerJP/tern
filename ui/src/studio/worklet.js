@@ -3,11 +3,13 @@
 
 /** Blocks between looks for news: about 16 ms. */
 const LOOK_EVERY = 6;
+/** Bytes of a result to take in each block. All of a large wavetable would take several blocks. */
+const PART = 1 << 19;
 
 class Studio extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
     super();
-    const { bytes, presets, song, tracks, chosen } = processorOptions;
+    const { bytes, presets, song, tracks, chosen, elsewhere } = processorOptions;
     // The bytes, not a compiled module: not every browser can send one to this thread.
     const module = new WebAssembly.Module(bytes);
     this.wasm = new WebAssembly.Instance(module, {}).exports;
@@ -20,6 +22,11 @@ class Studio extends AudioWorkletProcessor {
     this.chosen = chosen;
     /** Whether anything was heard at the last look. */
     this.loud = false;
+    /** Where imported things are unpacked (builder.js), and the results that have come. */
+    this.builder = undefined;
+    this.built = [];
+    this.taken = 0;
+    this.wasm.studio_elsewhere(elsewhere);
     for (const [name, text] of presets) {
       const both = new Uint8Array(name.length + text.length);
       both.set(name);
@@ -32,9 +39,18 @@ class Studio extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => this.act(data);
   }
 
-  act({ to, track, bytes, start, end, bpm, tick, bars, on, gain, pan, mute, solo }) {
+  act({ to, track, bytes, start, end, bpm, tick, bars, on, gain, pan, mute, solo, port }) {
     const { wasm } = this;
-    if (to === "synth") {
+    if (to === "builder") {
+      this.builder = port;
+      port.onmessage = ({ data }) => this.built.push(data);
+    } else if (to === "alone") {
+      // The builder is lost.
+      this.builder = undefined;
+      this.built = [];
+      this.taken = 0;
+      this.tell(wasm.studio_elsewhere(false), "warnings");
+    } else if (to === "synth") {
       this.give(bytes);
       this.tell(wasm.studio_receive(track, currentTime * 1000), "messages", track);
       this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
@@ -65,6 +81,29 @@ class Studio extends AudioWorkletProcessor {
     // The page is being left.
     else if (to === "flush") this.save((track) => wasm.studio_flush(track));
     this.moved = true;
+    this.order();
+  }
+
+  /** Hands out the work there is. */
+  order() {
+    if (!this.builder) return;
+    for (let length = this.wasm.studio_job(); length; length = this.wasm.studio_job()) {
+      const from = this.wasm.studio_output();
+      const out = new Uint8Array(this.wasm.memory.buffer, from, length).slice();
+      const job = new DataView(out.buffer).getUint32(0, true);
+      this.builder.postMessage({ job, data: out.subarray(4) }, [out.buffer]);
+    }
+  }
+
+  /** Takes in some more of a result. */
+  receive() {
+    const [{ job, result }] = this.built;
+    this.give(result.subarray(this.taken, this.taken + PART));
+    this.taken += PART;
+    this.tell(this.wasm.studio_result(job, result.length / 4), "warnings");
+    if (this.taken < result.length) return;
+    this.built.shift();
+    this.taken = 0;
   }
 
   save(sound) {
@@ -101,6 +140,7 @@ class Studio extends AudioWorkletProcessor {
     const look = this.blocks % LOOK_EVERY === 0;
     this.blocks += 1;
     const playing = wasm.studio_playing() !== 0;
+    if (this.built.length) this.receive();
     // Where the song is as this block starts, so the page can tell when it will be heard.
     if (this.moved || (look && playing)) {
       this.moved = false;

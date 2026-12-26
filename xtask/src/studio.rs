@@ -51,6 +51,7 @@ pub fn pack() -> Result {
     let wasm = "target/wasm32-unknown-unknown/release";
     for (from, to) in [
         ("ui/src/studio/worklet.js".into(), "worklet.js"),
+        ("ui/src/studio/builder.js".into(), "builder.js"),
         (format!("{wasm}/tern_song.wasm"), "song.wasm"),
         (format!("{wasm}/tern_studio.wasm"), "studio.wasm"),
     ] {
