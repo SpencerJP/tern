@@ -1,0 +1,229 @@
+// What can be done with whole songs: opening, copying and deleting them, and files in and out.
+
+import {
+  type About,
+  copySong,
+  dropSong,
+  keepOpen,
+  listSongs,
+  type Patches,
+  readSong,
+} from "./files";
+import { complain, couldNotSave, flush, replaceSounds, stop, usedSounds, wholeSong } from "./player";
+import { changed, claim, forgetChanges, fresh, library, save, tidy, unsaved, unused } from "./saving";
+import { type Opening, openSong, song, songMidi } from "./song";
+
+export const saying = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The largest file that is read, as in Rust. */
+const LONGEST = 1 << 26;
+/** Samples a second in a WAV file, which `tern-studio render` makes too unless told otherwise. */
+const RATE = 48_000;
+
+/** Has all of the open song on disk, or throws. */
+async function settle() {
+  await flush();
+  while (unsaved()) await save();
+  await save();
+}
+
+/** Opens a song in place of the one there is, or throws and leaves that. Returns what is not as it
+ * was in a file. */
+function replace(about: About, opening: Opening, patches: Patches): string[] {
+  const before = library.get().now;
+  library.set({ now: about });
+  try {
+    return replaceSounds(patches, () => openSong(opening));
+  } catch (error) {
+    library.set({ now: before });
+    throw error;
+  }
+}
+
+/** Once a kept song is open: throws out sounds it no longer has, unless another tab may want them.
+ * Returns what to be careful of, if anything. */
+async function opened(id: string, patches: Patches): Promise<string> {
+  if (!(await claim(id))) return "this song is open in another tab too, and each saves over the other";
+  const tracks = song.get()?.info.tracks ?? [];
+  // A track that this version cannot read may have a sound too.
+  if (library.get().now.id === id && tracks.every((t) => t.patch !== null)) {
+    tidy(patches, new Set(tracks.map((t) => t.patch!)));
+  }
+  return "";
+}
+
+async function openFresh() {
+  const about = fresh(unused("Song", 1));
+  replace(about, {}, new Map());
+  await claim(about.id);
+}
+
+/** Opens the song of the last visit. Returns what went wrong, if anything. */
+export async function openLast(): Promise<string> {
+  let last: About | undefined;
+  try {
+    const kept = await listSongs();
+    const songs = kept.songs.sort((a, b) => b.changed - a.changed);
+    library.set({ songs });
+    last = songs.find((s) => s.id === kept.last) ?? songs[0];
+  } catch {
+    replace(fresh("Song 1"), {}, new Map());
+    return "this browser will not keep anything";
+  }
+  let wrong = "";
+  if (last) {
+    try {
+      const { song, patches } = await readSong(last.id);
+      replace(last, { song }, patches);
+      return await opened(last.id, patches);
+    } catch (error) {
+      wrong = `“${last.name}” could not be opened, so this is a new song: ${saying(error)}`;
+    }
+  }
+  await openFresh();
+  return wrong;
+}
+
+/** With `discard`, what the open song has unsaved is lost. */
+export async function openKept(about: About, discard = false) {
+  if (about.id === library.get().now.id) return;
+  const { song, patches } = await readSong(about.id);
+  stop();
+  await flush();
+  if (discard) forgetChanges();
+  else await settle();
+  replace(about, { song }, patches);
+  const [careful] = await Promise.all([opened(about.id, patches), keepOpen(about.id)]);
+  if (careful) complain(careful);
+}
+
+export async function newSong(discard = false) {
+  stop();
+  await flush();
+  if (discard) forgetChanges();
+  else await settle();
+  await openFresh();
+}
+
+/** Names the open song. */
+export function rename(name: string) {
+  const { now } = library.get();
+  const clean = name.trim();
+  if (!clean || clean === now.name) return;
+  library.set({ now: { ...now, name: clean } });
+  changed(couldNotSave);
+}
+
+export async function duplicate(from: About) {
+  if (from.id === library.get().now.id) await settle();
+  const about = { ...fresh(unused(from.name)), changed: Date.now() };
+  await copySong(from.id, about);
+  library.set({ songs: [about, ...library.get().songs] });
+}
+
+export async function remove(about: About) {
+  if (about.id === library.get().now.id) {
+    const next = library.get().songs.find((s) => s.id !== about.id);
+    // Unsaved, or a full disk would keep it from being deleted.
+    if (next) await openKept(next, true);
+    else await newSong(true);
+  }
+  await dropSong(about.id);
+  library.set({ songs: library.get().songs.filter((s) => s.id !== about.id) });
+}
+
+/** Opens a song or MIDI file as a new song. Returns what is not as it was in the file. */
+export async function importFile(file: File): Promise<string[]> {
+  if (file.size > LONGEST) throw new Error(`“${file.name}” is too large`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const midi = String.fromCharCode(...bytes.subarray(0, 4)) === "MThd";
+  const patches: Patches = new Map();
+  if (!midi) {
+    try {
+      type File = { patches?: Record<string, unknown> } | null;
+      const read = JSON.parse(new TextDecoder().decode(bytes)) as File;
+      for (const [key, patch] of Object.entries(read?.patches ?? {})) {
+        patches.set(key, JSON.stringify(patch));
+      }
+    } catch {
+      throw new Error(`“${file.name}” is not a song or a MIDI file`);
+    }
+  }
+  stop();
+  await settle();
+  const name = file.name.replace(/\.[^.]*$/, "").slice(0, 60) || "Song";
+  const taken = library.get().songs.some((s) => s.name.toLowerCase() === name.toLowerCase());
+  const about = fresh(taken ? unused(name) : name);
+  const warnings = replace(about, midi ? { midi: bytes } : { song: bytes }, patches);
+  changed(couldNotSave);
+  await Promise.all([save(patches), claim(about.id)]);
+  return warnings;
+}
+
+function download(what: Blob, extension: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(what);
+  // Windows refuses these.
+  const name = library.get().now.name.replace(/[\\/:*?"<>|\p{Cc}]/gu, "-");
+  link.download = `${name}.${extension}`;
+  link.click();
+  // The browser may still be reading it.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+export async function exportSong() {
+  await flush();
+  download(new Blob([wholeSong()], { type: "application/json" }), "json");
+}
+
+export const exportMidi = () => download(new Blob([songMidi()], { type: "audio/midi" }), "mid");
+
+type FromBouncer =
+  | { progress: number }
+  | { error: string }
+  | { wav: Blob; warnings: string; peak: number };
+
+/** Makes a WAV file on a worker, faster than it plays. Returns what there is to say of it. */
+export async function exportWav(progress: (part: number) => void, signal: AbortSignal) {
+  await flush();
+  const file = wholeSong();
+  const worker = new Worker("./bouncer.js");
+  try {
+    const { wav, warnings, peak } = await new Promise<Extract<FromBouncer, { wav: Blob }>>(
+      (resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("Stopped.")));
+        worker.onerror = (e) => reject(new Error(e.message || "part of the page is missing"));
+        worker.onmessage = ({ data }: MessageEvent<FromBouncer>) => {
+          if ("progress" in data) progress(data.progress);
+          else if ("error" in data) reject(new Error(data.error));
+          else resolve(data);
+        };
+        worker.postMessage({ song: file, rate: RATE }, [file.buffer]);
+      },
+    );
+    download(wav, "wav");
+    const says = warnings ? warnings.split("\n") : [];
+    if (peak > 1) {
+      const over = (20 * Math.log10(peak)).toFixed(1);
+      says.push(`It goes ${over} dB over full scale, and will distort unless turned down by that.`);
+    }
+    return says;
+  } finally {
+    worker.terminate();
+  }
+}
+
+/** The names of the wavetables and recordings in the song that did not come with Tern. */
+export function carried(): string[] {
+  const names = new Set<string>();
+  for (const text of usedSounds()) {
+    // Reading a patch of megabytes takes a while, and most have neither.
+    if (!text.includes('"wavetables"') && !text.includes('"sample"')) continue;
+    type Named = { name?: string };
+    const patch = JSON.parse(text) as { wavetables?: Record<string, Named>; sample?: Named };
+    for (const one of [...Object.values(patch.wavetables ?? {}), patch.sample]) {
+      if (one) names.add(one.name || "unnamed");
+    }
+  }
+  return [...names];
+}

@@ -2,53 +2,33 @@
 
 use std::{path::Path, process::ExitCode, time::Instant};
 
+use tern_studio::bounce::{BLOCK, Bounce, wav_header};
+
 const USAGE: &str = "\
 tern-studio render <song.json> -o <out.wav> [--rate <hz>]
 
 An instrument's patch is a key from the file's \"patches\", or \"factory/<name>\" for a preset that
 comes with Tern.";
 
-/// Stereo, 32-bit float.
-fn wav([left, right]: &[Vec<f32>; 2], rate: u32) -> Result<Vec<u8>, String> {
-    let bytes = u32::try_from(left.len() * 8).ok();
-    let bytes = bytes.filter(|b| *b < u32::MAX - 36);
-    let bytes = bytes.ok_or("the song is too long for a WAV file")?;
-    let mut out = Vec::with_capacity(44 + left.len() * 8);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + bytes).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    // Float, two channels.
-    out.extend_from_slice(&3u16.to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 8).to_le_bytes());
-    // Bytes in a frame, and bits in a sample.
-    out.extend_from_slice(&8u16.to_le_bytes());
-    out.extend_from_slice(&32u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&bytes.to_le_bytes());
-    for (l, r) in left.iter().zip(right) {
-        out.extend_from_slice(&l.to_le_bytes());
-        out.extend_from_slice(&r.to_le_bytes());
-    }
-    Ok(out)
-}
-
 fn render(song: &Path, out: &Path, rate: u32) -> Result<(), String> {
     let text = std::fs::read_to_string(song).map_err(|e| format!("{}: {e}", song.display()))?;
     let (file, mut warnings) = tern_song::File::parse(&text)?;
     let started = Instant::now();
-    let (sound, more) = tern_studio::render(&file, rate as f32, 512);
+    let mut bounce = Bounce::new(&file, rate as f32);
+    let mut sound = Vec::new();
+    while bounce.step(BLOCK, &mut sound) {}
     let took = started.elapsed().as_secs_f64();
-    warnings.extend(more);
-    let peak = sound.iter().flatten().fold(0.0f32, |m, s| m.max(s.abs()));
+    warnings.append(&mut bounce.warnings);
+    let peak = bounce.peak;
     if peak > 1.0 {
         warnings.push("louder than full scale, so it will distort when played".into());
     }
     warnings.iter().for_each(|w| eprintln!("warning: {w}"));
-    std::fs::write(out, wav(&sound, rate)?).map_err(|e| format!("{}: {e}", out.display()))?;
-    let seconds = sound[0].len() as f64 / f64::from(rate);
+    let frames = sound.len() / 2;
+    let mut wav = wav_header(frames, rate).ok_or("the song is too long for a WAV file")?;
+    wav.extend(sound.iter().flat_map(|s| s.to_le_bytes()));
+    std::fs::write(out, wav).map_err(|e| format!("{}: {e}", out.display()))?;
+    let seconds = frames as f64 / f64::from(rate);
     println!(
         "{}: {seconds:.1} s, peak {:.1} dB, rendered in {took:.1} s ({:.1}% of real time)",
         out.display(),

@@ -9,16 +9,13 @@ use tern_session::{
 use tern_song::{File, Id, Instrument, TempoMap, compile};
 
 use crate::{
+    bounce::Bounce,
     player::Player,
     track::{Silence, Strip},
 };
 
 /// Before the name of a built-in preset, in place of a stored patch's key.
 const BUILT_IN: &str = "factory/";
-/// The longest the last note may ring on after the song.
-const LONGEST_TAIL_SECONDS: f32 = 30.0;
-/// Quieter than this is silence: -100 dB.
-const SILENT: f32 = 0.00001;
 
 pub struct Loaded {
     pub player: Player,
@@ -102,27 +99,10 @@ pub fn add(
 /// The whole song once, whatever its loop, and then what still rings. Returns the left and right
 /// channels, and the warnings.
 pub fn render(file: &File, rate: f32, block: usize) -> ([Vec<f32>; 2], Vec<String>) {
-    let mut loaded = load(file, rate);
-    let player = &mut loaded.player;
-    player.set_cycle(None);
-    let clips = file.song.tracks.iter().flat_map(|t| &t.clips);
-    let last = clips.map(tern_song::Clip::end).max().unwrap_or(0);
-    let length = TempoMap::new(&file.song.tempo).sample(last, rate.into()) as usize;
-    let longest = length + (LONGEST_TAIL_SECONDS * rate) as usize;
-
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    player.play();
-    while left.len() < longest && (left.len() < length || !player.asleep()) {
-        let from = left.len();
-        let to = (from + block.max(1)).min(longest);
-        left.resize(to, 0.0);
-        right.resize(to, 0.0);
-        player.render(&mut left[from..], &mut right[from..]);
-    }
-    // The effects are given longer to finish than most need.
-    let heard = |side: &[f32]| side.iter().rposition(|s| s.abs() > SILENT).map(|i| i + 1);
-    let end = heard(&left).max(heard(&right)).unwrap_or(0).max(length);
-    left.truncate(end);
-    right.truncate(end);
-    ([left, right], loaded.warnings)
+    let mut bounce = Bounce::new(file, rate);
+    let mut both = Vec::new();
+    while bounce.step(block, &mut both) {}
+    let (pairs, _) = both.as_chunks::<2>();
+    let sides = [0, 1].map(|side| pairs.iter().map(|pair| pair[side]).collect());
+    (sides, bounce.warnings)
 }

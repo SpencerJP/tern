@@ -4,14 +4,17 @@
 
 import { type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
-import { type Files, keepPatch, keepSong } from "./files";
+import type { Patches } from "./files";
+import { changed, keepSound, library, save } from "./saving";
 import { settings } from "./settings";
-import type { TrackInfo } from "./generated/song";
+import type { SongInfo, TrackInfo } from "./generated/song";
 import { edit, follow, played, song, songFile, TICKS, trackFile } from "./song";
 
 type FromWorklet =
   | { kind: "presets" | "warnings" | "levels"; bytes: Uint8Array<ArrayBuffer> }
   | { kind: "messages" | "sound"; track: number; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: "opened" }
+  | { kind: "flushed" }
   | ({ kind: "place" } & Place);
 
 /** Where the song was as the block at `time` was made, on the audio clock. `wait` is how many beats
@@ -22,8 +25,10 @@ export type Key = { note: number; velocity: number; time: number };
 
 /** Places kept, so that one can be found from before the output's delay. */
 const PLACES = 64;
-/** How long after an edit the song is saved. */
-const QUIET_MS = 500;
+/** How long to wait for the audio thread to hand over the sounds, in case it has stopped. */
+const FLUSH_MS = 1000;
+
+const COMPLAINT_MS = 8000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -38,7 +43,12 @@ let from = 0;
 const listeners = new Set<() => void>();
 
 /** The sounds of tracks, by the keys the song knows them by. Undo can want one back. */
-let sounds: Files["patches"] = new Map();
+let sounds: Patches = new Map();
+/** Songs the audio thread has yet to open. What it says until then is of the one before. */
+let opening = 0;
+let flushed: (() => void) | undefined;
+/** Sounds on their way to the disk. */
+const keeping = new Set<Promise<void>>();
 /** The last answer to "preset.list". Every track has the same ones, and making the list reads every
  * preset: tens of milliseconds for a few hundred, in which nothing would be heard. */
 let presetList: string | undefined;
@@ -117,13 +127,29 @@ function aim(text: string, track: number): number {
 
 const post = (message: Record<string, unknown>) => node?.port.postMessage(message);
 
-/** Shown by the page as the synth's own errors are. */
+let complaint = "";
+let forgetting: ReturnType<typeof setTimeout> | undefined;
+const hearing = new Set<() => void>();
+
+/** What went wrong last, for a while. The synth's own errors go as soon as it says anything else,
+ * which it does whenever a track is shown. */
+export const complaints = {
+  subscribe(listener: () => void) {
+    hearing.add(listener);
+    return () => void hearing.delete(listener);
+  },
+  get: () => complaint,
+};
+
 export function complain(message: string) {
-  link.onmessage?.({ data: JSON.stringify({ type: "error", seq: 0, message }) });
+  complaint = message;
+  clearTimeout(forgetting);
+  if (message) forgetting = setTimeout(() => complain(""), COMPLAINT_MS);
+  for (const listener of hearing) listener();
 }
 
 const saying = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const unsaved = () => complain("could not save; the browser's storage may be full");
+export const couldNotSave = () => complain("could not save; the browser's storage may be full");
 
 export const transport = {
   subscribe(listener: () => void) {
@@ -226,7 +252,25 @@ export function takePeaks(track: number): [number, number] {
   return found;
 }
 
+/** Keeps a track's sound, and then has the song use it. */
+async function keep(id: number, text: string) {
+  const find = () => song.get()?.info.tracks.find((t) => t.id === id);
+  let key = `track-${id}`;
+  // A file made by hand may have given another track that key.
+  while (song.get()?.info.tracks.some((t) => t.id !== id && t.patch === key)) key += "-";
+  sounds.set(key, text);
+  const { id: open } = library.get().now;
+  await keepSound(key, text);
+  // Another song may be open by now, whose tracks have the same IDs.
+  if (library.get().now.id !== open) return;
+  // It may have been removed, and too long ago to come back.
+  if (find() && find()?.patch !== key) edit({ type: "track.patch", track: id, patch: key });
+}
+
 function take(message: FromWorklet) {
+  if (message.kind === "opened") return void (opening -= 1);
+  if (message.kind === "flushed") return flushed?.();
+  if (opening && message.kind !== "presets") return;
   if (message.kind === "place") {
     places.push(message);
     if (places.length > PLACES) places.shift();
@@ -238,20 +282,9 @@ function take(message: FromWorklet) {
   if (message.kind === "levels") return takeLevels(message.bytes);
   const text = decoder.decode(message.bytes);
   if (message.kind === "sound") {
-    const { track: id } = message;
-    const key = `track-${id}`;
-    sounds.set(key, text);
-    keepPatch(key, text)
-      .then(() => {
-        const track = song.get()?.info.tracks.find((t) => t.id === id);
-        if (track?.patch === key) return;
-        try {
-          edit({ type: "track.patch", track: id, patch: key });
-        } catch {
-          // Removed, and too long ago to come back.
-        }
-      })
-      .catch(unsaved);
+    const kept = keep(message.track, text).catch(couldNotSave);
+    keeping.add(kept);
+    void kept.finally(() => keeping.delete(kept));
   } else if (message.kind === "messages") {
     for (const line of text.split("\n")) {
       if (line.includes('"type":"presets"')) presetList = line;
@@ -260,17 +293,57 @@ function take(message: FromWorklet) {
   } else if (message.kind === "warnings") {
     complain(text.split("\n")[0]!);
   } else {
-    presets?.keepPresets(JSON.parse(text) as [string, string | null][]).catch(unsaved);
+    presets?.keepPresets(JSON.parse(text) as [string, string | null][]).catch(couldNotSave);
   }
 }
 
 /** A song file with these tracks' patches in it, which is what the audio thread opens. */
-function whole(file: string, tracks: readonly TrackInfo[]) {
-  const found = tracks.flatMap(({ patch: key }) => {
-    const patch = key === null ? undefined : sounds.get(key);
-    return patch === undefined ? [] : [`${JSON.stringify(key)}:${patch}`];
-  });
-  return encoder.encode(`${file.slice(0, -1)},"patches":{${found.join(",")}}}`);
+function whole(file: Uint8Array, tracks: readonly TrackInfo[]) {
+  // An instrument that this version does not know may have a patch, but not which.
+  const some = tracks.every((t) => t.patch !== null);
+  const used = some ? new Set(tracks.map((t) => t.patch)) : undefined;
+  const found = [...sounds].flatMap(([key, patch]) =>
+    !used || used.has(key) ? [`${JSON.stringify(key)}:${patch}`] : [],
+  );
+  // In place of the last brace.
+  const rest = encoder.encode(`,"patches":{${found.join(",")}}}`);
+  const all = new Uint8Array(file.length - 1 + rest.length);
+  all.set(file.subarray(0, -1));
+  all.set(rest, file.length - 1);
+  return all;
+}
+
+const tracksNow = () => song.get()?.info.tracks ?? [];
+
+/** The open song as a file of its own. Call `flush` first. */
+export const wholeSong = () => whole(songFile(), tracksNow());
+
+/** The patches that the song has now, without those that come with Tern. */
+export const usedSounds = () =>
+  tracksNow().flatMap(({ patch }) => sounds.get(patch ?? "") ?? []);
+
+/** Has the audio thread hand over sounds that were changed a moment ago, and keeps them. */
+export async function flush() {
+  if (node) {
+    await new Promise<void>((resolve) => {
+      flushed = resolve;
+      setTimeout(resolve, FLUSH_MS);
+      post({ to: "flush" });
+    });
+  }
+  await Promise.all(keeping);
+}
+
+/** Has other patches while `open` opens the song they belong to, and from then on if it does. */
+export function replaceSounds<T>(patches: Patches, open: () => T): T {
+  const before = sounds;
+  sounds = patches;
+  try {
+    return open();
+  } catch (error) {
+    sounds = before;
+    throw error;
+  }
 }
 
 /** Starts the worker that unpacks wavetables and recordings. See builder.js. */
@@ -291,7 +364,7 @@ function startBuilder(bytes: ArrayBuffer): MessagePort | undefined {
 }
 
 /** Call from a tap or a click: browsers only start sound when asked by one. */
-export async function startSound(patches: Files["patches"]) {
+export async function startSound() {
   const audio = new AudioContext({ latencyHint: "interactive" });
   // Before any waiting, while the browser still counts this as part of the tap.
   const resumed = audio.resume();
@@ -308,18 +381,15 @@ export async function startSound(patches: Files["patches"]) {
   });
   const saved = (await presets?.read())?.presets ?? [];
   const bytes = await response.arrayBuffer();
-  sounds = patches;
   const builder = startBuilder(bytes);
-  const tracks = song.get()?.info.tracks ?? [];
+  const tracks = tracksNow();
   node = new AudioWorkletNode(audio, "tern-studio", {
     numberOfInputs: 0,
     outputChannelCount: [2],
     processorOptions: {
       bytes,
       presets: saved.map((pair) => pair.map((s) => encoder.encode(s))),
-      song: whole(songFile(), tracks),
-      tracks: tracks.map((t) => t.id),
-      chosen: link.track,
+      first: { bytes: wholeSong(), tracks: tracks.map((t) => t.id), track: link.track },
       elsewhere: builder !== undefined,
     },
   });
@@ -329,7 +399,6 @@ export async function startSound(patches: Files["patches"]) {
   node.connect(audio.destination);
   await resumed;
   context = audio;
-  const metronome = () => post({ to: "metronome", on: settings.get().metronome });
   settings.subscribe(metronome);
   metronome();
   // A phone stops the sound when the page is left; the next touch brings it back.
@@ -339,24 +408,35 @@ export async function startSound(patches: Files["patches"]) {
   if (lost) complain(lost);
 }
 
-let saving: ReturnType<typeof setTimeout> | undefined;
+const metronome = () => post({ to: "metronome", on: settings.get().metronome });
 
-function saveNow() {
-  if (saving === undefined) return;
-  clearTimeout(saving);
-  saving = undefined;
-  keepSong(songFile()).catch(unsaved);
+/** Sends another song to the player. */
+function sendWhole(tracks: readonly TrackInfo[]) {
+  from = 0;
+  places = [];
+  peaks.clear();
+  holding.clear();
+  const track = song.get()?.track?.id ?? 0;
+  if (node) {
+    opening += 1;
+    post({ to: "open", bytes: wholeSong(), tracks: tracks.map((t) => t.id), track });
+    metronome();
+  }
+  show(track);
 }
 
 /** Sends each change in the song to the player and the disk. */
 export function followSong() {
-  let sent = song.get()?.info;
-  show(song.get()?.track?.id ?? 0);
+  let sent: SongInfo | undefined;
   song.subscribe(() => {
     const track = song.get()?.track?.id ?? 0;
     if (track !== link.track) show(track);
   });
-  follow(({ tracks, info }) => {
+  follow(({ tracks, info, fresh: other }) => {
+    if (other) {
+      sent = info;
+      return sendWhole(info.tracks);
+    }
     const before = new Map(sent?.tracks.map((t) => [t.id, t]));
     const fresh = new Set<number>();
     for (const track of info.tracks) {
@@ -383,12 +463,11 @@ export function followSong() {
       post({ to: "loop", start, end: on ? end : start });
     }
     sent = info;
-    clearTimeout(saving);
-    saving = setTimeout(saveNow, QUIET_MS);
+    changed(couldNotSave);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "hidden") return;
     post({ to: "flush" });
-    saveNow();
+    save().catch(couldNotSave);
   });
 }

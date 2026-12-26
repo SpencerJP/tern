@@ -17,7 +17,7 @@ pub use clips::{NewClip, Place, Span};
 /// The most steps kept for undo.
 const STEPS: usize = 500;
 /// The most letters in a track's name.
-const LONGEST_NAME: usize = 60;
+pub(crate) const LONGEST_NAME: usize = 60;
 
 /// A note that has no ID yet.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]

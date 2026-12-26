@@ -12,6 +12,7 @@ use ts_rs::TS;
 use crate::{
     Content, Done, Edit, Editor, File, Id, Instrument, Song, compile,
     document::{Cycle, Note},
+    from_midi, to_midi,
 };
 
 /// Longest input: a song file.
@@ -37,6 +38,8 @@ pub struct SongReply {
     ids: Vec<Id>,
     /// The tracks that are new or whose notes have changed, and have to be sent to the player again.
     tracks: Vec<Id>,
+    /// What will not be as it was in a file just opened.
+    warnings: Vec<String>,
     song: Option<SongInfo>,
 }
 
@@ -162,6 +165,21 @@ impl Page {
     }
 
     fn reply(&mut self, done: Result<Done, String>) -> usize {
+        self.reply_with(done, Vec::new())
+    }
+
+    /// Opens a song, or says why not and leaves the one there was.
+    fn open(&mut self, read: Result<(Song, Vec<String>), String>) -> usize {
+        match read {
+            Ok((song, warnings)) => {
+                self.editor = Some(Editor::new(song));
+                self.reply_with(Ok(Done::default()), warnings)
+            }
+            Err(error) => self.reply(Err(error)),
+        }
+    }
+
+    fn reply_with(&mut self, done: Result<Done, String>, warnings: Vec<String>) -> usize {
         let (done, error) = match done {
             Ok(done) => (done, None),
             Err(error) => (Done::default(), Some(error)),
@@ -170,6 +188,7 @@ impl Page {
             error,
             ids: done.ids,
             tracks: done.tracks,
+            warnings,
             song: self.editor.as_ref().map(info),
         };
         self.say(serde_json::to_vec(&reply).unwrap_or_default())
@@ -218,8 +237,22 @@ pub extern "C" fn song_new() -> usize {
 pub extern "C" fn song_open() -> usize {
     with(|page| {
         let read = File::parse(&String::from_utf8_lossy(&page.input));
-        let done = read.map(|(file, _)| page.editor = Some(Editor::new(file.song)));
-        page.reply(done.map(|()| Done::default()))
+        page.open(read.map(|(file, warnings)| (file.song, warnings)))
+    })
+}
+
+/// As `song_open`, for the MIDI file in the input.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_open_midi() -> usize {
+    with(|page| page.open(from_midi(&page.input)))
+}
+
+/// Says the song as a MIDI file.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_midi() -> usize {
+    with(|page| {
+        let midi = page.editor.as_ref().map(|e| to_midi(e.song()));
+        page.say(midi.unwrap_or_default())
     })
 }
 
@@ -260,16 +293,19 @@ pub extern "C" fn song_redo() -> usize {
     with(|page| page.act(|editor| Ok(editor.redo())))
 }
 
+/// A `File` without patches. This one borrows, as a long song is saved after every pause.
+#[derive(Serialize)]
+struct Bare<'a> {
+    song: &'a Song,
+}
+
 /// Says the song as a file, without its patches.
 #[unsafe(no_mangle)]
 pub extern "C" fn song_file() -> usize {
     with(|page| {
-        let song = page.editor.as_ref().map(|e| e.song().clone());
-        let file = song.map(|song| File {
-            song,
-            patches: Default::default(),
-        });
-        page.say(file.map_or_else(Vec::new, |f| f.to_json().into_bytes()))
+        let song = page.editor.as_ref().map(Editor::song);
+        let file = song.and_then(|song| serde_json::to_vec(&Bare { song }).ok());
+        page.say(file.unwrap_or_default())
     })
 }
 
@@ -366,7 +402,16 @@ mod tests {
         let (alone, _) = File::parse(&said(song_track(4))).unwrap();
         assert_eq!(alone.song.tracks[0].name, "Track 2");
         assert_eq!((alone.song.tracks.len(), song_track(9)), (1, 0));
+        let len = song_midi();
+        let midi = with(|page| page.output[..len].to_vec());
+        song_input(midi.len());
+        with(|page| page.input.copy_from_slice(&midi));
+        assert!(
+            said(song_open_midi()).contains(r#""error":null,"ids":[],"tracks":[],"warnings":[]"#)
+        );
+        assert_eq!(song_notes(2), 20);
         give("nonsense");
+        assert!(said(song_open_midi()).contains("not a MIDI file"));
         assert!(said(song_open()).contains("not a song file"));
         assert_eq!(song_notes(2), 20, "what was open stays");
     }

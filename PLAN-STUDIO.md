@@ -192,7 +192,7 @@ All small, all landing on `main` by themselves before the studio needs them, and
 | Loading a preset happens on the audio thread, and can click while a song plays | Fixed 2026-12-26. Imported wavetables and recordings are unpacked by a worker (`builder.js`), and the old sound plays on until all of the new one is there. The worst presets cost 2.4 to 3.4 s of sound before, and now none that can be measured. Reading the text of a preset is still done on the audio thread: under a block for 97 of 100, and about 10 ms for one of over 2 MB |
 | A wavetable of 256 frames takes 53 MB once unpacked, for each track that has one | S8. It may be too much for a phone |
 | Saving a patch happens there too: 0.1 ms for a small one and 1.6 ms for one of 3 MB, of the 2.7 ms in a block | Left as it is |
-| Sounds of removed tracks stay in the browser's storage, since undo may want them | S6, with the list of songs |
+| Sounds of removed tracks stay in the browser's storage, since undo may want them | They are deleted when the song is next opened |
 | A phone will run out of room early | S8 |
 
 ## 2.9 Tests
@@ -261,7 +261,7 @@ Clips on a timeline: move, resize, split, duplicate and loop. Opening one shows 
 
 **Done when:** a full song with an intro, a drop and an outro can be built with the mouse only.
 
-**Status:** built 2026-12-26 in `feat/studio`; whether a full song comes together well is yours to judge. Every operation was done by a script with a mouse, and again with one finger at phone size. Dragging a clip's end repeats it; how much of it repeats is set in the roll. Recording where there is no clip makes one. In a song of 16 tracks, 873 clips and 56,000 notes on the PC, the page works 6 ms on moving a clip and 4 ms on a frame of scrolling with the whole song on show. Saving that song takes the page about 0.2 seconds after each pause in editing, which S6 should see to. Not measured: a phone, and real fingers.
+**Status:** built 2026-12-26 in `feat/studio`; whether a full song comes together well is yours to judge. Every operation was done by a script with a mouse, and again with one finger at phone size. Dragging a clip's end repeats it; how much of it repeats is set in the roll. Recording where there is no clip makes one. In a song of 16 tracks, 873 clips and 56,000 notes on the PC, the page works 6 ms on moving a clip and 4 ms on a frame of scrolling with the whole song on show. Saving that song was thought to take the page about 0.2 seconds after each pause in editing; S6 found that most of that was the page's work when idle. Not measured: a phone, and real fingers.
 
 ### S6. Songs as files
 A song list, a song file with its patches, WAV export (faster than real time, on another thread, with the same player), and MIDI file import and export.
@@ -269,6 +269,15 @@ A song list, a song file with its patches, WAV export (faster than real time, on
 **Done when:** an exported WAV matches `tern-studio render`, and an exported MIDI file opens in Live with the notes in place.
 
 Imported Serum presets carry other people's wavetables and samples. A song file using them carries those too, so the export says so.
+
+**Status:** built 2026-12-26 in `feat/studio`. Still yours to check: that the MIDI file opens in Live with its notes in place.
+- **Songs.** Each has its own document and patches in IndexedDB. The one song of before becomes "Song 1". A song that is open in two tabs says so, and then nothing is cleaned up.
+- **WAV.** 48 kHz, 32-bit float. A worker makes it with the player that the page plays with, in blocks of 512, as `tern-studio render` does. The demo, 35 seconds long, took 3.4 seconds in Edge on the PC with nothing else running, and up to 12 with other tests beside it.
+- **Whether the WAV matches.** The length and the header are the same, but not every bit. A browser and Windows round `sin`, `exp` and the like differently in the last bit, so the phase of an oscillator drifts apart by under a thousandth of a radian in a long note. In the demo the largest difference is -54.5 dB, on the slow pad; no other track differs by more than -81 dB. Natively, the worker's code and the command line's give the same samples, which a test makes sure of.
+- **MIDI.** Read by a separate parser, the demo's file had all 322 notes at the ticks, lengths and velocities they have in the song. Importing makes a new song, with a track for each channel that is used. Only the first tempo and time signature are taken, and the pedal is left out; the page says so.
+- **Saving.** With 56,000 notes the page is held up for at most 19 ms, against 7 ms when idle.
+
+Not measured: a phone, and whether a slow machine can play while it makes a WAV.
 
 ### S7. Automation
 Lanes for any synth parameter, by its permanent ID, and for volume and pan. Automation is applied in steps of at most 32 samples and smoothed. Turning a knob that is automated takes over until you press play again or choose to go back, as in Live. Tempo changes come here too.

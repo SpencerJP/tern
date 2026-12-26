@@ -22,6 +22,110 @@
   flex-direction: column;
 }
 
+/* ---- The songs */
+
+.songs {
+  --accent: var(--osc);
+  flex: 0 1 200px;
+  min-width: 0;
+  display: flex;
+}
+
+.songs > .current {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  justify-content: space-between;
+  border-radius: var(--radius);
+  background: var(--card);
+  font: var(--type-group);
+}
+
+.songs .shade {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+}
+
+.songs .files {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.songs .files > span {
+  margin-right: auto;
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.songs .files button,
+.songs .making button {
+  padding: 0 var(--space-3);
+  background: var(--raised);
+}
+
+.songs .making {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.songs progress {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.songs ul {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.songs li {
+  display: flex;
+  border-radius: var(--radius-small);
+  background: var(--raised);
+}
+
+.songs li button {
+  flex: none;
+  min-width: var(--target);
+}
+
+.songs li .load {
+  flex: 1;
+  display: grid;
+  justify-content: start;
+  align-content: center;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.songs li small {
+  color: var(--quiet);
+  font: var(--type-hint);
+}
+
+.songs li.on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.songs li.on small,
+.songs li.on .quiet {
+  color: var(--on-accent);
+}
+
+.songs li .sure {
+  background: var(--danger);
+  color: var(--on-accent);
+  font: var(--type-group);
+}
+
 /* ---- What is on show. */
 
 .views {
@@ -503,8 +607,14 @@
     width: 72px;
   }
 
+  .songs {
+    flex: 1 1 35%;
+    order: 1;
+  }
+
+  /* On a row with the songs. */
   .studio > header .presets {
-    flex: 1 0 100%;
+    flex: 1 1 55%;
     order: 1;
     margin: 0;
   }
