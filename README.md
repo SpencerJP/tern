@@ -392,7 +392,7 @@ It edits that CSS file for a moment and puts it back.
 
 The studio, a piano roll and arrangement view built on top of Tern, is being made in steps
 ([PLAN-STUDIO.md](PLAN-STUDIO.md)). `cargo xtask studio` builds a page with a
-piano roll, which edits one track while it plays and records what you play, and serves it to this computer at
+piano roll, which edits several tracks while they play, each with a synth of its own, and records what you play, and serves it to this computer at
 <http://127.0.0.1:5182/studio/>. It is also published, at
 <https://spencerjp.github.io/tern/studio/>. The studio can also play a song file
 into a WAV:

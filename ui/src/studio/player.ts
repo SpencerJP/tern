@@ -1,16 +1,17 @@
 // The sound: starts the audio thread, sends it what changes in the song, and says where the
-// playhead is. It also stands in for the socket that the synth's own parts talk through, so those
-// need not know that they are in the studio. See worklet.js.
+// playhead is. It also stands in for the socket that the synth's own parts talk through, a new one
+// for each track they are shown, so those need not know that they are in the studio. See worklet.js.
 
-import type { Socket } from "../connection";
+import { type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
 import { type Files, keepPatch, keepSong } from "./files";
 import { settings } from "./settings";
-import { edit, follow, played, song, songFile, TICKS } from "./song";
+import type { TrackInfo } from "./generated/song";
+import { edit, follow, played, song, songFile, TICKS, trackFile } from "./song";
 
 type FromWorklet =
-  | { kind: "messages" | "presets" | "warnings"; bytes: Uint8Array<ArrayBuffer> }
-  | { kind: "sound"; track: number; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: "presets" | "warnings" | "levels"; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: "messages" | "sound"; track: number; bytes: Uint8Array<ArrayBuffer> }
   | ({ kind: "place" } & Place);
 
 /** Where the song was as the block at `time` was made, on the audio clock. `wait` is how many beats
@@ -36,19 +37,57 @@ let playing = false;
 let from = 0;
 const listeners = new Set<() => void>();
 
-const link = {
-  readyState: WebSocket.CONNECTING as WebSocket["readyState"],
-  onopen: null as (() => void) | null,
-  onmessage: null as ((event: { data: unknown }) => void) | null,
-  onclose: null as (() => void) | null,
-  send(text: string) {
-    post({ to: "synth", bytes: encoder.encode(text) });
-    if (key) tellKey(text);
-  },
-  close() {},
-};
-/** For `start` in ../connection. */
-export const socket: Socket = link;
+/** The sounds of tracks, by the keys the song knows them by. Undo can want one back. */
+let sounds: Files["patches"] = new Map();
+/** The last answer to "preset.list". Every track has the same ones, and making the list reads every
+ * preset: tens of milliseconds for a few hundred, in which nothing would be heard. */
+let presetList: string | undefined;
+/** The track each held key is playing. Another may be on show by the time it is let go. */
+const holding = new Map<number, number>();
+/** Of a keyboard's bend and pressure, those that are not at rest. */
+const leaning = new Set<string>();
+
+function open(track: number) {
+  const link = {
+    track,
+    readyState: (node ? WebSocket.OPEN : WebSocket.CONNECTING) as WebSocket["readyState"],
+    onopen: null as Socket["onopen"],
+    onmessage: null as Socket["onmessage"],
+    onclose: null as Socket["onclose"],
+    send(text: string) {
+      let to = track;
+      if (text.includes('"type":"preset.')) {
+        const { type } = JSON.parse(text) as { type: string };
+        if (type === "preset.list" && presetList) {
+          const data = presetList;
+          return queueMicrotask(() => link.onmessage?.({ data }));
+        }
+        if (type !== "preset.load") presetList = undefined;
+      } else if (text.includes('"type":"note.')) to = aim(text, track);
+      post({ to: "synth", track: to, bytes: encoder.encode(text) });
+    },
+    close() {},
+  };
+  return link;
+}
+let link = open(0);
+
+const send = (track: number, message: Record<string, unknown>) =>
+  post({ to: "synth", track, bytes: encoder.encode(JSON.stringify({ seq: 0, ...message })) });
+
+/** Has the synth's editor and the keys act on a track. */
+function show(track: number) {
+  for (const type of leaning) send(link.track, { type, value: 0 });
+  leaning.clear();
+  const old = link;
+  link = open(track);
+  start(() => link);
+  if (!node) return;
+  post({ to: "choose", track });
+  link.onopen?.();
+  // Forgets where modulation had the other track's knobs.
+  old.onclose?.();
+}
 
 let key: ((key: Key) => void) | undefined;
 
@@ -57,14 +96,23 @@ export function hearKeys(listener: (key: Key) => void) {
   key = listener;
 }
 
-function tellKey(text: string) {
-  if (!text.includes('"note.o')) return;
-  const { type, note, velocity } = JSON.parse(text) as { type: string } & Key;
+/** Takes note of what is played, and says which track it is for. */
+function aim(text: string, track: number): number {
+  const { type, note, velocity, value } = JSON.parse(text) as { type: string; value: number } & Key;
+  if (type !== "note.on" && type !== "note.off") {
+    if (value && type !== "note.wheel") leaning.add(type);
+    else leaning.delete(type);
+    return track;
+  }
   // When the key itself moved, which can be a while before a busy page gets to it.
   const event = window.event?.timeStamp ?? 0;
   const now = performance.now();
   const time = heard(event > now - 200 && event <= now ? event : now);
   key?.({ note, velocity: type === "note.on" ? velocity : 0, time });
+  if (type === "note.on") holding.set(note, track);
+  const held = holding.get(note) ?? track;
+  if (type === "note.off") holding.delete(note);
+  return held;
 }
 
 const post = (message: Record<string, unknown>) => node?.port.postMessage(message);
@@ -161,6 +209,23 @@ export function waiting(time = heard()): number {
   return found ? Math.max(0, found.place.wait - found.since) : 0;
 }
 
+const peaks = new Map<number, [number, number]>();
+
+function takeLevels({ buffer }: Uint8Array<ArrayBuffer>) {
+  const [ids, floats] = [new Uint32Array(buffer), new Float32Array(buffer)];
+  for (let i = 0; i < ids.length; i += 3) {
+    const [left, right] = peaks.get(ids[i]!) ?? [0, 0];
+    peaks.set(ids[i]!, [Math.max(left, floats[i + 1]!), Math.max(right, floats[i + 2]!)]);
+  }
+}
+
+/** How loud a track, or the whole mix as 0, has been on each side since the last call. */
+export function takePeaks(track: number): [number, number] {
+  const found = peaks.get(track) ?? [0, 0];
+  peaks.delete(track);
+  return found;
+}
+
 function take(message: FromWorklet) {
   if (message.kind === "place") {
     places.push(message);
@@ -170,18 +235,28 @@ function take(message: FromWorklet) {
     if (playing && message.playing && over) stop();
     return;
   }
+  if (message.kind === "levels") return takeLevels(message.bytes);
   const text = decoder.decode(message.bytes);
   if (message.kind === "sound") {
     const { track: id } = message;
     const key = `track-${id}`;
+    sounds.set(key, text);
     keepPatch(key, text)
       .then(() => {
         const track = song.get()?.info.tracks.find((t) => t.id === id);
-        if (track?.patch !== key) edit({ type: "track.patch", track: id, patch: key });
+        if (track?.patch === key) return;
+        try {
+          edit({ type: "track.patch", track: id, patch: key });
+        } catch {
+          // Removed, and too long ago to come back.
+        }
       })
       .catch(unsaved);
   } else if (message.kind === "messages") {
-    for (const line of text.split("\n")) if (line) link.onmessage?.({ data: line });
+    for (const line of text.split("\n")) {
+      if (line.includes('"type":"presets"')) presetList = line;
+      if (line && message.track === link.track) link.onmessage?.({ data: line });
+    }
   } else if (message.kind === "warnings") {
     complain(text.split("\n")[0]!);
   } else {
@@ -189,14 +264,13 @@ function take(message: FromWorklet) {
   }
 }
 
-/** The song with its patches in it, which is what the audio thread opens. */
-function whole(patches: Files["patches"]) {
-  const used = song.get()?.info.tracks.map((t) => t.patch) ?? [];
-  const found = used.flatMap((key) => {
-    const patch = key === null ? undefined : patches.get(key);
+/** A song file with these tracks' patches in it, which is what the audio thread opens. */
+function whole(file: string, tracks: readonly TrackInfo[]) {
+  const found = tracks.flatMap(({ patch: key }) => {
+    const patch = key === null ? undefined : sounds.get(key);
     return patch === undefined ? [] : [`${JSON.stringify(key)}:${patch}`];
   });
-  return `${songFile().slice(0, -1)},"patches":{${found.join(",")}}}`;
+  return encoder.encode(`${file.slice(0, -1)},"patches":{${found.join(",")}}}`);
 }
 
 /** Call from a tap or a click: browsers only start sound when asked by one. */
@@ -216,14 +290,18 @@ export async function startSound(patches: Files["patches"]) {
     return undefined;
   });
   const saved = (await presets?.read())?.presets ?? [];
+  const bytes = await response.arrayBuffer();
+  sounds = patches;
+  const tracks = song.get()?.info.tracks ?? [];
   node = new AudioWorkletNode(audio, "tern-studio", {
     numberOfInputs: 0,
     outputChannelCount: [2],
     processorOptions: {
-      bytes: await response.arrayBuffer(),
+      bytes,
       presets: saved.map((pair) => pair.map((s) => encoder.encode(s))),
-      song: encoder.encode(whole(patches)),
-      tracks: song.get()?.info.tracks.map((t) => t.id) ?? [],
+      song: whole(songFile(), tracks),
+      tracks: tracks.map((t) => t.id),
+      chosen: link.track,
     },
   });
   node.onprocessorerror = () => complain("the sound stopped; reload the page");
@@ -253,15 +331,35 @@ function saveNow() {
 /** Sends each change in the song to the player and the disk. */
 export function followSong() {
   let sent = song.get()?.info;
+  show(song.get()?.track?.id ?? 0);
+  song.subscribe(() => {
+    const track = song.get()?.track?.id ?? 0;
+    if (track !== link.track) show(track);
+  });
   follow(({ tracks, info }) => {
+    const before = new Map(sent?.tracks.map((t) => [t.id, t]));
+    const fresh = new Set<number>();
+    for (const track of info.tracks) {
+      const { id, gain_db: gain, pan, mute, solo } = track;
+      const was = before.get(id);
+      before.delete(id);
+      if (!was) {
+        fresh.add(id);
+        post({ to: "add", track: id, bytes: whole(trackFile(id), [track]) });
+      } else if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
+        post({ to: "strip", track: id, gain, pan, mute, solo });
+      }
+    }
+    for (const track of before.keys()) post({ to: "remove", track });
     for (const track of tracks) {
+      if (fresh.has(track)) continue;
       const bytes = played(track);
       node?.port.postMessage({ to: "notes", track, bytes }, [bytes.buffer]);
     }
     if (info.bpm !== sent?.bpm) post({ to: "tempo", bpm: info.bpm });
     const { start, end, on } = info.loop ?? { start: 0, end: 0, on: false };
-    const before = sent?.loop;
-    if (start !== before?.start || end !== before.end || on !== before.on) {
+    const loop = sent?.loop;
+    if (start !== loop?.start || end !== loop.end || on !== loop.on) {
       post({ to: "loop", start, end: on ? end : start });
     }
     sent = info;

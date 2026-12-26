@@ -26,8 +26,8 @@ import { held as recorded } from "./record";
 import { type Settings, set } from "./settings";
 import { type SongState, TICKS } from "./song";
 
-/** The width of a sixteenth to begin with, so that a finger can hit one, and the widest. */
-const NARROW = 18;
+/** The least width of a sixteenth to begin with, for a finger and for a mouse, and the widest. */
+const NARROW = [18, 11] as const;
 const WIDEST = 160;
 const ROWS = [10, 48] as const;
 const LANE = 64;
@@ -76,6 +76,9 @@ type Props = {
   settings: Settings;
 };
 
+/** The zoom that was last chosen. Each track has a roll of its own, and they share this. */
+let kept: { perStep: number | null; row: number } | undefined;
+
 export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
   const { info, notes } = state;
   const { snap, tool } = settings;
@@ -90,10 +93,8 @@ export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
   const [scroll, setScroll] = useState({ left: 0, top: 0 });
   const coarse = window.matchMedia("(pointer: coarse)").matches;
   /** `perStep` is null for as wide as it needs to be. */
-  const [zoom, setZoom] = useState<{ perStep: number | null; row: number }>({
-    perStep: null,
-    row: coarse ? 24 : 18,
-  });
+  const [zoom, setZoom] = useState(kept ?? { perStep: null, row: coarse ? 24 : 18 });
+  kept = zoom;
   /** What has to stay in its place on the screen when the zoom changes. */
   const anchor = useRef<{ tick: number; rows: number; x: number; y: number } | null>(null);
   const [held, setHeld] = useState<number | null>(null);
@@ -117,8 +118,9 @@ export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
   const { row } = zoom;
   // The whole clip where it fits.
   const fit = (size.width - across - KEYS - EDGE) / (length / STEP);
-  const narrowest = Math.min(fit, NARROW);
-  const perStep = zoom.perStep === null ? Math.max(NARROW, fit) : zoom.perStep;
+  const least = coarse ? NARROW[0] : NARROW[1];
+  const narrowest = Math.min(fit, least);
+  const perStep = zoom.perStep === null ? Math.max(least, fit) : zoom.perStep;
   const view: View = {
     width: size.width - across,
     height: size.height - tall,
@@ -482,7 +484,6 @@ export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
       }
       if (key === "q") does.quantise();
       else if (key === "b") set({ tool: tool === "draw" ? "select" : "draw" });
-      else if (key === "m") set({ metronome: !settings.metronome });
       else if (key === "+" || key === "=") scale(1.25, 1);
       else if (key === "-") scale(0.8, 1);
       else if (key === "0") setZoom({ ...zoom, perStep: null });

@@ -1,10 +1,9 @@
 import { createRoot } from "react-dom/client";
-import { start } from "../connection";
 import { installKeyboardRouting } from "../keyboard";
 import "../style.css";
 import { installSecondFingerTaps } from "../touch";
 import { type Files, readFiles, setAside } from "./files";
-import { complain, followSong, socket, startSound } from "./player";
+import { complain, followSong, startSound } from "./player";
 import { followKeys } from "./record";
 import { loadSong, song } from "./song";
 import { Studio } from "./Studio";
@@ -26,7 +25,6 @@ async function open() {
   }
   followSong();
   followKeys();
-  start(() => socket);
   installKeyboardRouting();
   installSecondFingerTaps();
   const begin = async () => {

@@ -1,7 +1,7 @@
 // The song as the page has it. The document itself is in song.wasm (crates/song), on this thread
 // and not the audio one. What changes in it goes to whoever listens: the player and the disk.
 
-import type { Edit, SongInfo, SongReply } from "./generated/song";
+import type { ClipInfo, Edit, SongInfo, SongReply, TrackInfo } from "./generated/song";
 
 /** As `crates/song`: ticks in a quarter note. */
 export const TICKS = 960;
@@ -16,6 +16,7 @@ type Wasm = {
   song_undo(): number;
   song_redo(): number;
   song_file(): number;
+  song_track(track: number): number;
   song_notes(clip: number): number;
   song_played(track: number): number;
 };
@@ -69,7 +70,14 @@ export class Notes {
   }
 }
 
-export type SongState = { info: SongInfo; notes: Notes };
+export type SongState = {
+  info: SongInfo;
+  /** The one being worked on. Only a song with no tracks has none. */
+  track: TrackInfo | undefined;
+  /** Its clip, and the notes in that. */
+  clip: ClipInfo | undefined;
+  notes: Notes;
+};
 
 type Change = { tracks: number[]; info: SongInfo };
 
@@ -88,7 +96,7 @@ export const song = {
   get: () => state,
 };
 
-/** Hears of each change once, with the tracks whose notes it changed. */
+/** Hears of each change once, with the tracks that are new or whose notes it changed. */
 export function follow(follower: (change: Change) => void) {
   followers.add(follower);
   return () => void followers.delete(follower);
@@ -111,18 +119,35 @@ const said = (length: number) =>
 
 const text = (length: number) => decoder.decode(said(length));
 
+/** The song as it is now, with the track that was being worked on, or else the one in its place. */
+function look(info: SongInfo, changed: readonly number[], wanted = state?.track?.id): SongState {
+  const place = state?.info.tracks.findIndex((t) => t.id === wanted) ?? 0;
+  const near = info.tracks[Math.max(0, Math.min(place, info.tracks.length - 1))];
+  const track = info.tracks.find((t) => t.id === wanted) ?? near;
+  const clip = track?.clips[0];
+  const same = state && clip?.id === state.clip?.id && !changed.includes(track?.id ?? 0);
+  const notes = same ? state!.notes : new Notes(said(clip ? loaded().song_notes(clip.id) : 0));
+  return { info, track, clip, notes };
+}
+
+const tell = () => listeners.forEach((listener) => listener());
+
+/** Works on another track. */
+export function choose(track: number) {
+  if (!state || state.track?.id === track) return;
+  state = look(state.info, [], track);
+  tell();
+}
+
 /** Takes in the answer to a change. Throws if there was none. */
 function take(length: number): SongReply {
   const reply = JSON.parse(text(length)) as SongReply;
   if (reply.error !== null) throw new Error(reply.error);
   const info = reply.song;
   if (info) {
-    const clip = info.tracks[0]?.clips[0];
-    const same = state && reply.tracks.length === 0;
-    const notes = same ? state!.notes : new Notes(said(clip ? loaded().song_notes(clip.id) : 0));
-    state = { info, notes };
+    state = look(info, reply.tracks);
     for (const follower of followers) follower({ tracks: reply.tracks, info });
-    for (const listener of listeners) listener();
+    tell();
   }
   return reply;
 }
@@ -143,17 +168,25 @@ export async function loadSong(saved: string | undefined) {
   }
 }
 
-/** Returns the IDs of any notes it made. With `join`, it undoes together with the edit before. */
+/** Returns the IDs of any notes it made, or of the track. With `join`, it undoes together with the edit before. */
 export function edit(change: Edit, join = false): number[] {
   give(JSON.stringify({ ...change, join }));
   return take(loaded().song_edit()).ids;
 }
 
-export const undo = () => void take(loaded().song_undo());
-export const redo = () => void take(loaded().song_redo());
+/** Shows the track that it changed, or it would seem to have done nothing. */
+function step(reply: SongReply) {
+  const [first] = reply.tracks;
+  if (first !== undefined && !reply.tracks.includes(state?.track?.id ?? 0)) choose(first);
+}
+
+export const undo = () => step(take(loaded().song_undo()));
+export const redo = () => step(take(loaded().song_redo()));
 
 /** The song as a file, without its patches. */
 export const songFile = () => text(loaded().song_file());
+/** The same with one of its tracks alone. */
+export const trackFile = (track: number) => text(loaded().song_track(track));
 
 /** What a track plays, for the player. */
 export const played = (track: number) => new Uint8Array(said(loaded().song_played(track)));

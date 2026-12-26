@@ -3,15 +3,262 @@
 .studio {
   /* The roll scrolls, and the page around it does not. */
   height: 100dvh;
+  padding: 0 var(--space-3) env(safe-area-inset-bottom);
+  display: flex;
+  flex-direction: column;
+}
+
+.rooms {
+  flex: 1;
   min-height: 0;
-  padding-bottom: env(safe-area-inset-bottom);
+  display: flex;
+  gap: var(--space-3);
+}
+
+.work {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- What is on show. */
+
+.views {
+  display: flex;
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.views button {
+  padding: 0 var(--space-3);
+  border-radius: var(--radius);
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.views button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* The track whose sound it is, where the list of them is not beside it. */
+.which {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font: var(--type-group);
+}
+
+/* The synth's own page, which scrolls in here and not in the window. */
+.synth {
+  flex: 1;
+  min-height: 0;
+  margin-right: calc(-1 * var(--space-3));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lifted) transparent;
+}
+
+.synth > main {
+  min-height: 100%;
+}
+
+/* The studio's header has said it already. */
+.synth h1 {
+  display: none;
+}
+
+/* ---- The tracks */
+
+.tracks {
+  flex: 0 0 240px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--space-1);
+}
+
+.tracks ul {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: grid;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lifted) transparent;
+}
+
+.track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0 2px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+}
+
+.track.chosen {
+  background: var(--card);
+}
+
+.track .name {
+  min-width: 0;
+  min-height: var(--target);
+  padding: 0;
+  justify-content: start;
+  background: none;
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.track.chosen .name {
+  color: var(--text);
+}
+
+.track input.name {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+}
+
+.track .name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mute,
+.solo {
+  min-width: var(--chip);
+  min-height: var(--chip);
+  padding: 0;
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.mute[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.solo[aria-pressed="true"] {
+  background: var(--lfo);
+  color: var(--on-accent);
+}
+
+.strip {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px 56px;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.strip output {
+  color: var(--quiet);
+  font: var(--type-hint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.volume {
+  position: relative;
+  display: grid;
+  align-items: center;
+}
+
+/* The slider's thumb runs over the meter, and both are in the same dB. */
+.meter {
+  display: grid;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--raised);
+}
+
+.volume .meter {
+  position: absolute;
+  inset: auto 6px;
+}
+
+.meter i {
+  height: 3px;
+  background: var(--env);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.meter .over {
+  background: var(--danger);
+}
+
+.strip input {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: var(--chip);
+  appearance: none;
+  background: none;
+  cursor: pointer;
+  /* A finger that goes up or down is scrolling the list. */
+  touch-action: pan-y;
+}
+
+.strip input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 16px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--text);
+}
+
+.strip input::-moz-range-thumb {
+  width: 12px;
+  height: 16px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--text);
+}
+
+.pan::-webkit-slider-runnable-track {
+  height: 16px;
+  background: linear-gradient(var(--raised), var(--raised)) center / 100% 4px no-repeat;
+}
+
+.pan::-moz-range-track {
+  height: 4px;
+  background: var(--raised);
+}
+
+.acts {
+  display: flex;
+  padding: var(--space-1) 0;
+}
+
+.acts > :first-child {
+  margin-right: auto;
+}
+
+.output {
+  margin-top: auto;
+  padding: 0 var(--space-2);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--quiet);
+  font: var(--type-label);
 }
 
 .studio > header {
   padding: var(--space-2) 0;
 }
 
-.studio .presets {
+.studio > header .presets {
   margin-left: auto;
 }
 
@@ -86,7 +333,7 @@
   pointer-events: none;
 }
 
-.hint {
+.desk > .hint {
   position: absolute;
   top: 25%;
   left: 50%;
@@ -170,12 +417,13 @@
 
 /* There are no page tabs here for it to stand above. */
 .studio > .piano {
-  bottom: 0;
+  position: static;
 }
 
 /* Any smaller and a phone zooms in on the field. */
 @media (pointer: coarse) {
-  .tempo input {
+  .tempo input,
+  .track input.name {
     font-size: 16px;
   }
 }
@@ -185,8 +433,24 @@
     flex-wrap: wrap;
   }
 
-  .studio h1 {
-    display: none;
+  .tracks {
+    flex: 1;
+  }
+
+  .strip {
+    grid-template-columns: minmax(0, 1fr) 36px 96px;
+  }
+
+  .views {
+    flex: 1;
+  }
+
+  .views button {
+    flex: 1;
+  }
+
+  .synth {
+    margin: 0 calc(-1 * var(--space-3));
   }
 
   /* A row of its own, above the presets. */
@@ -209,8 +473,9 @@
     width: 72px;
   }
 
-  .studio .presets {
-    flex: 1 1 0;
+  .studio > header .presets {
+    flex: 1 0 100%;
+    order: 1;
     margin: 0;
   }
 }

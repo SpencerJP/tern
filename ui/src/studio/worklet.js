@@ -7,7 +7,7 @@ const LOOK_EVERY = 6;
 class Studio extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
     super();
-    const { bytes, presets, song, tracks } = processorOptions;
+    const { bytes, presets, song, tracks, chosen } = processorOptions;
     // The bytes, not a compiled module: not every browser can send one to this thread.
     const module = new WebAssembly.Module(bytes);
     this.wasm = new WebAssembly.Instance(module, {}).exports;
@@ -17,7 +17,9 @@ class Studio extends AudioWorkletProcessor {
     this.left = this.right = new Float32Array(0);
     this.moved = true;
     this.tracks = tracks;
-    this.chosen = tracks[0];
+    this.chosen = chosen;
+    /** Whether anything was heard at the last look. */
+    this.loud = false;
     for (const [name, text] of presets) {
       const both = new Uint8Array(name.length + text.length);
       both.set(name);
@@ -30,16 +32,29 @@ class Studio extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => this.act(data);
   }
 
-  act({ to, track, bytes, start, end, bpm, tick, bars, on }) {
+  act({ to, track, bytes, start, end, bpm, tick, bars, on, gain, pan, mute, solo }) {
     const { wasm } = this;
     if (to === "synth") {
       this.give(bytes);
-      this.tell(wasm.studio_receive(this.chosen, currentTime * 1000), "messages");
-      this.tell(wasm.studio_changes(this.chosen), "messages");
+      this.tell(wasm.studio_receive(track, currentTime * 1000), "messages", track);
+      this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
       this.tell(wasm.studio_saves(), "presets");
     } else if (to === "notes") {
       this.give(bytes);
       wasm.studio_notes(track);
+    } else if (to === "strip") wasm.studio_strip(track, gain, pan, mute, solo);
+    else if (to === "choose") {
+      this.chosen = track;
+      wasm.studio_choose(track);
+    } else if (to === "add") {
+      this.give(bytes);
+      this.tell(wasm.studio_add(), "warnings");
+      this.tracks.push(track);
+    } else if (to === "remove") {
+      // What was last done to its sound, in case it is brought back.
+      this.tell(wasm.studio_flush(track), "sound", track);
+      wasm.studio_remove(track);
+      this.tracks = this.tracks.filter((t) => t !== track);
     } else if (to === "tempo") wasm.studio_tempo(bpm);
     else if (to === "loop") wasm.studio_loop(start, end);
     else if (to === "metronome") wasm.studio_metronome(on);
@@ -54,6 +69,17 @@ class Studio extends AudioWorkletProcessor {
 
   save(sound) {
     for (const track of this.tracks) this.tell(sound(track), "sound", track);
+  }
+
+  /** Says how loud things are, until all is quiet. */
+  meter() {
+    const length = this.wasm.studio_levels();
+    const from = this.wasm.studio_output();
+    // The last is the whole mix, on the left and on the right.
+    const [left, right] = new Float32Array(this.wasm.memory.buffer, from + length - 8, 2);
+    const loud = left > 0 || right > 0;
+    if (loud || this.loud) this.tell(length, "levels");
+    this.loud = loud;
   }
 
   /** Writes into the studio's input. */
@@ -93,7 +119,8 @@ class Studio extends AudioWorkletProcessor {
     output[0].set(this.left);
     output[1]?.set(this.right);
     if (look) {
-      this.tell(wasm.studio_changes(this.chosen), "messages");
+      this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
+      this.meter();
       this.save((track) => wasm.studio_autosave(track, currentTime * 1000));
     }
     return true;

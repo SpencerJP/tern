@@ -187,8 +187,9 @@ All small, all landing on `main` by themselves before the studio needs them, and
 | Limit | Plan |
 |---|---|
 | All instruments share one thread | S8. Threads in a browser need two HTTP headers that GitHub Pages cannot send, so it would mean another host or a workaround |
-| Loading a preset happens on the audio thread, and can click while a song plays | Exists today. S4 measures it; S8 moves the work off if it is bad |
-| Saving a patch happens there too: about 1 ms for a small one, of the 2.7 ms in a block | While playing, wait until the song stops |
+| Loading a preset happens on the audio thread, and can click while a song plays | Measured in S4: a built-in one takes under 2 ms, which fits in a block. One with wavetables of its own takes from 10 ms to 2 s, and every track is silent for that long. Bad, so S8 has to move the making of the tables off the thread |
+| Saving a patch happens there too: 0.1 ms for a small one and 1.6 ms for one of 3 MB, of the 2.7 ms in a block | Left as it is |
+| Sounds of removed tracks stay in the browser's storage, since undo may want them | S6, with the list of songs |
 | A phone will run out of room early | S8 |
 
 ## 2.9 Tests
@@ -249,6 +250,8 @@ Box selection, copy and paste, velocity, snap and triplets, quantise, zoom, and 
 Add, remove, reorder and name tracks; the synth editor for the chosen one; volume, pan, mute, solo and level meters.
 
 **Done when:** eight tracks play together within budget, and changing track never interrupts the sound. Measure preset loading during playback here.
+
+**Status:** built 2026-12-26 in `feat/studio`. Measured on the PC: eight busy tracks with different built-in presets take 30% of one core, and the slowest of 6,000 blocks 2.6 ms of its 2.7. In a browser, 80 changes of track while they played lost no sound, where a slow preset on purpose showed as 371 ms lost. Reading the preset list took 33 ms with 497 presets, so the page keeps it. The synth's editor is shown as it is, on a link of its own for each track, and none of the synth's code changed. Undo acts on the song in the notes and on the synth in its editor. Not measured: a phone.
 
 ### S5. Arrangement view
 Clips on a timeline: move, resize, split, duplicate and loop. Opening one shows it in the roll. Decide on shared undo.
