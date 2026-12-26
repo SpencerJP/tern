@@ -12,6 +12,8 @@ type Wasm = {
   song_output(): number;
   song_new(): number;
   song_open(): number;
+  song_open_midi(): number;
+  song_midi(): number;
   song_edit(): number;
   song_undo(): number;
   song_redo(): number;
@@ -80,6 +82,8 @@ export class Notes {
 
 export type SongState = {
   info: SongInfo;
+  /** How many songs have been opened before this one. IDs mean nothing in another. */
+  opened: number;
   /** The one being worked on. Only a song with no tracks has none. */
   track: TrackInfo | undefined;
   /** One of its clips, and the notes in that. */
@@ -87,10 +91,14 @@ export type SongState = {
   notes: Notes;
 };
 
-type Change = { tracks: number[]; info: SongInfo };
+/** `fresh` when it is another song, of which nothing is known. */
+type Change = { tracks: number[]; info: SongInfo; fresh: boolean };
+/** A song file, a MIDI file, or neither for a new song. */
+export type Opening = { song?: Uint8Array; midi?: Uint8Array };
 
 let wasm: Wasm | undefined;
 let state: SongState | undefined;
+let opened = -1;
 const listeners = new Set<() => void>();
 const followers = new Set<(change: Change) => void>();
 const encoder = new TextEncoder();
@@ -115,8 +123,7 @@ function loaded(): Wasm {
   return wasm;
 }
 
-function give(text: string) {
-  const bytes = encoder.encode(text);
+function give(bytes: Uint8Array) {
   const at = loaded().song_input(bytes.length);
   new Uint8Array(loaded().memory.buffer, at, bytes.length).set(bytes);
 }
@@ -179,7 +186,8 @@ function look(info: SongInfo, wanted = state?.track?.id, one = state?.clip?.id):
     const far = (c: ClipInfo) => Math.max(c.at - from, from - (c.at + c.length - 1), 0);
     for (const c of track.clips) if (!clip || far(c) < far(clip)) clip = c;
   }
-  return { info, track, clip, notes: clip ? notesOf(clip.id) : none };
+  const notes = clip ? notesOf(clip.id) : none;
+  return { info, opened: state?.opened ?? opened, track, clip, notes };
 }
 
 const tell = () => listeners.forEach((listener) => listener());
@@ -193,39 +201,46 @@ export function choose(track: number | null, clip?: number) {
 }
 
 /** Takes in the answer to a change. Throws if there was none. */
-function take(length: number): SongReply {
+function take(length: number, fresh = false): SongReply {
   const reply = JSON.parse(text(length)) as SongReply;
   if (reply.error !== null) throw new Error(reply.error);
   const info = reply.song;
   if (info) {
+    if (fresh) {
+      known.clear();
+      state = undefined;
+      opened += 1;
+    }
     forget(state?.info, reply.tracks);
     forget(info, reply.tracks);
     state = look(info);
-    for (const follower of followers) follower({ tracks: reply.tracks, info });
+    for (const follower of followers) follower({ tracks: reply.tracks, info, fresh });
     tell();
   }
   return reply;
 }
 
-/** Loads the song code and opens a saved song. Throws if it cannot be read, with a new one open. */
-export async function loadSong(saved: string | undefined) {
+/** Loads the song code. Call `openSong` next. */
+export async function loadCode() {
   const response = await fetch("./song.wasm");
   if (!response.ok) throw new Error(`part of the page is missing (${response.status})`);
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
   wasm = instance.exports as Wasm;
-  if (saved === undefined) return void take(wasm.song_new());
-  give(saved);
-  try {
-    take(wasm.song_open());
-  } catch (error) {
-    take(wasm.song_new());
-    throw error;
-  }
+}
+
+/** Opens another song. Returns what is not as it was in its file. Throws if it cannot be read, and
+ * leaves the one there was. */
+export function openSong({ song, midi }: Opening): string[] {
+  const wasm = loaded();
+  const file = song ?? midi;
+  if (file) give(file);
+  const length = song ? wasm.song_open() : midi ? wasm.song_open_midi() : wasm.song_new();
+  return take(length, true).warnings;
 }
 
 /** Returns the IDs of any notes or clips it made, or of the track. With `join`, it undoes together with the edit before. */
 export function edit(change: Edit, join = false): number[] {
-  give(JSON.stringify({ ...change, join }));
+  give(encoder.encode(JSON.stringify({ ...change, join })));
   return take(loaded().song_edit()).ids;
 }
 
@@ -239,9 +254,10 @@ export const undo = () => step(take(loaded().song_undo()));
 export const redo = () => step(take(loaded().song_redo()));
 
 /** The song as a file, without its patches. */
-export const songFile = () => text(loaded().song_file());
+export const songFile = () => new Uint8Array(said(loaded().song_file()));
+export const songMidi = () => new Uint8Array(said(loaded().song_midi()));
 /** The same with one of its tracks alone. */
-export const trackFile = (track: number) => text(loaded().song_track(track));
+export const trackFile = (track: number) => new Uint8Array(said(loaded().song_track(track)));
 
 /** What a track plays, for the player. */
 export const played = (track: number) => new Uint8Array(said(loaded().song_played(track)));

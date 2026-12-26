@@ -70,4 +70,8 @@ ids: Array<number>,
 /**
  * The tracks that are new or whose notes have changed, and have to be sent to the player again.
  */
-tracks: Array<number>, song: SongInfo | null, };
+tracks: Array<number>, 
+/**
+ * What will not be as it was in a file just opened.
+ */
+warnings: Array<string>, song: SongInfo | null, };

@@ -8,11 +8,12 @@ import { Presets } from "../Presets";
 import { type Actions, actions, attempt } from "./actions";
 import { barOf, type ClipActions, clipActions, describeClips } from "./clips";
 import type { ClipInfo } from "./generated/song";
-import { toggle, transport } from "./player";
+import { complaints, toggle, transport } from "./player";
 import { record, recording } from "./record";
 import { describe, Roll } from "./Roll";
 import { BAR, GRIDS, SNAPS, type Settings, set, settings, useSettings } from "./settings";
 import { choose, redo, song, undo } from "./song";
+import { Songs } from "./SongPanel";
 import { Timeline } from "./Timeline";
 import { Tracks } from "./Tracks";
 
@@ -359,6 +360,7 @@ function Tools(props: {
 
 export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const { connected, presets, patch, error } = useSyncExternalStore(store.subscribe, store.get);
+  const complaint = useSyncExternalStore(complaints.subscribe, complaints.get);
   const state = useSyncExternalStore(song.subscribe, song.get);
   const playing = useSyncExternalStore(transport.subscribe, transport.get);
   const armed = useSyncExternalStore(recording.subscribe, recording.get);
@@ -372,7 +374,9 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const rows = useRef<HTMLUListElement>(null);
   const shown = state?.track?.id;
   const open = state?.clip?.id;
-  useEffect(() => setChosen(new Set()), [shown, open]);
+  const opened = state?.opened;
+  useEffect(() => setChosen(new Set()), [shown, open, opened]);
+  useEffect(() => setPicked(new Set()), [opened]);
   useShortcuts(view);
   const synth = useRef<HTMLDivElement>(null);
   if (!state) return null;
@@ -397,7 +401,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           <Tools does={does} settings={prefs} any={notes.count > 0} clip={clip} bar={bar} />
           <div className="desk">
             <Roll
-              key={clip.id}
+              key={`${opened} ${clip.id}`}
               state={state}
               clip={clip}
               chosen={chosen}
@@ -436,7 +440,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
       />
       <div className="desk">
         <Timeline
-          key={roomy ? "beside" : "alone"}
+          key={`${opened} ${roomy}`}
           state={state}
           picked={picked}
           setPicked={setPicked}
@@ -459,7 +463,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           if (e.target instanceof Element && e.target.closest("[data-tab]")) synth.current!.scrollTop = 0;
         }}
       >
-        <App key={track.id} />
+        <App key={`${opened} ${track.id}`} />
       </div>
     ) : (
       <p>This version cannot play this track's instrument.</p>
@@ -471,6 +475,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           <Icon name="tern" />
           <span>Tern Studio</span>
         </h1>
+        {(roomy || view === "tracks") && <Songs />}
         <div className="transport">
           <button
             type="button"
@@ -549,13 +554,14 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           ))}
         </div>
         {(roomy ? view !== "sound" : view === "tracks") && (
-          <Presets key={shown} presets={presets} patch={patch} connected={connected} />
+          <Presets key={`${opened} ${shown}`} presets={presets} patch={patch} connected={connected} />
         )}
         {view !== "sound" && <MidiButton />}
       </header>
-      {error && view !== "sound" && (
+      {/* The synth's editor shows its own errors. */}
+      {(complaint || (error && view !== "sound")) && (
         <p className="toast error" role="alert">
-          {error}
+          {complaint || error}
         </p>
       )}
       <div className="rooms">

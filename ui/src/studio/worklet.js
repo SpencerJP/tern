@@ -9,7 +9,7 @@ const PART = 1 << 19;
 class Studio extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
     super();
-    const { bytes, presets, song, tracks, chosen, elsewhere } = processorOptions;
+    const { bytes, presets, first, elsewhere } = processorOptions;
     // The bytes, not a compiled module: not every browser can send one to this thread.
     const module = new WebAssembly.Module(bytes);
     this.wasm = new WebAssembly.Instance(module, {}).exports;
@@ -18,8 +18,6 @@ class Studio extends AudioWorkletProcessor {
     // Views of the two output buffers, made again only when the memory has moved.
     this.left = this.right = new Float32Array(0);
     this.moved = true;
-    this.tracks = tracks;
-    this.chosen = chosen;
     /** Whether anything was heard at the last look. */
     this.loud = false;
     /** Where imported things are unpacked (builder.js), and the results that have come. */
@@ -34,12 +32,19 @@ class Studio extends AudioWorkletProcessor {
       this.give(both);
       this.wasm.studio_keep(name.length);
     }
-    this.give(song);
-    this.tell(this.wasm.studio_open(), "warnings");
+    this.open(first);
     this.port.onmessage = ({ data }) => this.act(data);
   }
 
-  act({ to, track, bytes, start, end, bpm, tick, bars, on, gain, pan, mute, solo, port }) {
+  /** Plays another song from now on, and shows the editor of one of its tracks. */
+  open({ bytes, tracks, track }) {
+    this.tracks = tracks;
+    this.chosen = track;
+    this.give(bytes);
+    this.tell(this.wasm.studio_open(), "warnings");
+  }
+
+  act({ to, track, tracks, bytes, start, end, bpm, tick, bars, on, gain, pan, mute, solo, port }) {
     const { wasm } = this;
     if (to === "builder") {
       this.builder = port;
@@ -55,6 +60,10 @@ class Studio extends AudioWorkletProcessor {
       this.tell(wasm.studio_receive(track, currentTime * 1000), "messages", track);
       this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
       this.tell(wasm.studio_saves(), "presets");
+    } else if (to === "open") {
+      // Whatever it says after this is of the new one.
+      this.port.postMessage({ kind: "opened" });
+      this.open({ bytes, tracks, track });
     } else if (to === "notes") {
       this.give(bytes);
       wasm.studio_notes(track);
@@ -78,8 +87,11 @@ class Studio extends AudioWorkletProcessor {
     else if (to === "play") wasm.studio_play();
     else if (to === "stop") wasm.studio_stop();
     else if (to === "seek") wasm.studio_seek(tick);
-    // The page is being left.
-    else if (to === "flush") this.save((track) => wasm.studio_flush(track));
+    // The page or the song is being left.
+    else if (to === "flush") {
+      this.save((track) => wasm.studio_flush(track));
+      this.port.postMessage({ kind: "flushed" });
+    }
     this.moved = true;
     this.order();
   }

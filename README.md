@@ -395,8 +395,8 @@ The studio, a piano roll and arrangement view built on top of Tern, is being mad
 timeline of clips and a piano roll, which edits several tracks while they play, each with a synth
 of its own, and records what you play. It serves that to this computer at
 <http://127.0.0.1:5182/studio/>. It is also published, at
-<https://spencerjp.github.io/tern/studio/>. The studio can also play a song file
-into a WAV:
+<https://spencerjp.github.io/tern/studio/>. The song's name in its header opens the list of songs,
+and imports and exports them as files. The studio can also play a song file into a WAV:
 
 ```powershell
 cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o demo.wav
