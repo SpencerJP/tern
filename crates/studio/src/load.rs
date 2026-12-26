@@ -47,8 +47,19 @@ pub fn load(file: &File, rate: f32) -> Loaded {
     if let Some(meter) = song.meter.first() {
         player.set_meter(meter.beats, meter.unit);
     }
+    let (synths, warnings) = add(&mut player, file, rate);
+    Loaded {
+        player,
+        synths,
+        warnings,
+    }
+}
+
+/// Adds a file's tracks to a player, which must have the same `rate`. Returns their synths and
+/// what will not sound as it should, as in `Loaded`.
+pub fn add(player: &mut Player, file: &File, rate: f32) -> (Vec<(Id, Arc<Synth>)>, Vec<String>) {
     let (mut synths, mut warnings) = (Vec::new(), Vec::new());
-    for track in &song.tracks {
+    for track in &file.song.tracks {
         let strip = Strip {
             gain_db: track.gain_db,
             pan: track.pan,
@@ -72,11 +83,7 @@ pub fn load(file: &File, rate: f32) -> Loaded {
         }
         player.swap_notes(track.id, compile(track));
     }
-    Loaded {
-        player,
-        synths,
-        warnings,
-    }
+    (synths, warnings)
 }
 
 /// The whole song once, whatever its loop, and then what still rings. Returns the left and right

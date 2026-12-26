@@ -10,5 +10,5 @@ mod tempo;
 
 pub use compile::{MOST_NOTES, Played, compile};
 pub use document::*;
-pub use edit::{Done, Edit, Editor, NewNote};
+pub use edit::{Done, Edit, Editor, NewNote, Settings};
 pub use tempo::{Moment, TempoMap};

@@ -11,12 +11,14 @@ use tern_protocol::{InstanceInfo, Request, ServerMessage};
 use tern_session::{Connection, Kept, Session, edits, synth::Synth};
 use tern_song::{File, Id, Played, Tempo, TempoMap};
 
-use crate::{Player, load};
+use crate::{Player, Strip, add, load};
 
 /// The browser's block.
 const BLOCK: usize = 128;
 /// How long after the last edit a sound is saved, so that it is not in the middle of a drag.
 const QUIET: Duration = Duration::from_secs(1);
+/// Blocks for a removed track to fade out in, enough at any rate.
+const FADE: u32 = 10;
 /// Longest input: a song with patches, some with large wavetables.
 const LONGEST: usize = 1 << 26;
 
@@ -34,6 +36,8 @@ struct Page {
     rate: f32,
     player: Player,
     desks: Vec<Desk>,
+    /// Removed tracks that are fading out, and the blocks they have left.
+    leaving: Vec<(Id, u32)>,
     /// Saved presets, shared by every track.
     kept: Kept,
     input: Vec<u8>,
@@ -69,7 +73,30 @@ impl Page {
         let loaded = load(&file, self.rate);
         warnings.extend(loaded.warnings);
         self.player = loaded.player;
-        let desks = loaded.synths.into_iter().map(|(track, synth)| {
+        self.leaving.clear();
+        self.desks.clear();
+        self.seat(loaded.synths);
+        Ok(warnings)
+    }
+
+    /// Adds the tracks of a song file to those there are.
+    fn add(&mut self, text: &str) -> Result<Vec<String>, String> {
+        let (file, mut warnings) = File::parse(text)?;
+        for track in &file.song.tracks {
+            // Undo can bring one back before it has quite gone.
+            self.leaving.retain(|(id, _)| *id != track.id);
+            self.desks.retain(|d| d.track != track.id);
+            drop(self.player.remove_track(track.id));
+        }
+        let (synths, more) = add(&mut self.player, &file, self.rate);
+        warnings.extend(more);
+        self.seat(synths);
+        Ok(warnings)
+    }
+
+    /// Gives each synth a session for its editor.
+    fn seat(&mut self, synths: Vec<(Id, Arc<Synth>)>) {
+        let desks = synths.into_iter().map(|(track, synth)| {
             let presets = Box::new(self.kept.clone());
             let session = Session::new(info(track), Arc::clone(&synth) as _, Some(presets));
             let client = session.connect();
@@ -81,8 +108,19 @@ impl Page {
                 edited: None,
             }
         });
-        self.desks = desks.collect();
-        Ok(warnings)
+        self.desks.extend(desks);
+    }
+
+    /// Drops the removed tracks that have faded out.
+    fn see_out(&mut self) {
+        let player = &mut self.player;
+        self.leaving.retain_mut(|(track, blocks)| {
+            *blocks -= 1;
+            if *blocks == 0 {
+                drop(player.remove_track(*track));
+            }
+            *blocks > 0
+        });
     }
 
     fn say(&mut self, text: &str) -> usize {
@@ -125,6 +163,7 @@ pub extern "C" fn studio_start(rate: f32) {
         rate,
         player: Player::new(rate, TempoMap::new(&[])),
         desks: Vec::new(),
+        leaving: Vec::new(),
         kept: Kept::default(),
         input: Vec::new(),
         output: Vec::new(),
@@ -174,6 +213,75 @@ pub extern "C" fn studio_open() -> usize {
         let text = String::from_utf8_lossy(&page.input).into_owned();
         let warnings = page.open(&text).unwrap_or_else(|error| vec![error]);
         page.say(&warnings.join("\n"))
+    })
+}
+
+/// Adds the tracks of the song file in the input, which `song_track` makes. Returns as
+/// `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_add() -> usize {
+    with(|page| {
+        let text = String::from_utf8_lossy(&page.input).into_owned();
+        let warnings = page.add(&text).unwrap_or_else(|error| vec![error]);
+        page.say(&warnings.join("\n"))
+    })
+}
+
+/// Fades a track out and removes it. Ask for its unsaved sound first, with `studio_flush`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_remove(track: Id) {
+    with(|page| {
+        let gone = Strip {
+            gain_db: 0.0,
+            pan: 0.0,
+            mute: true,
+            solo: false,
+        };
+        if page.player.set_strip(track, gone) && page.leaving.iter().all(|(id, _)| *id != track) {
+            page.leaving.push((track, FADE));
+        }
+        page.desks.retain(|d| d.track != track);
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_strip(track: Id, gain_db: f32, pan: f32, mute: bool, solo: bool) {
+    with(|page| {
+        if gain_db.is_finite() && pan.is_finite() {
+            let strip = Strip {
+                gain_db,
+                pan,
+                mute,
+                solo,
+            };
+            page.player.set_strip(track, strip);
+        }
+    });
+}
+
+/// Makes ready for an editor to be opened on a track: it is told everything from the start.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_choose(track: Id) {
+    with(|page| {
+        if let Some(desk) = page.desks.iter_mut().find(|d| d.track == track) {
+            desk.client = desk.session.connect();
+        }
+    });
+}
+
+/// How loud each track has been since the last call, and then the whole mix as track 0. Each is
+/// three 32-bit numbers: the ID, and the peaks on the left and right as floats. Returns the length.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_levels() -> usize {
+    with(|page| {
+        let output = &mut page.output;
+        output.clear();
+        page.player.take_peaks(|track, [left, right]| {
+            for word in [track, left.to_bits(), right.to_bits()] {
+                output.extend_from_slice(&word.to_le_bytes());
+            }
+        });
+        output.len()
     })
 }
 
@@ -304,7 +412,10 @@ pub extern "C" fn studio_flush(track: Id) -> usize {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_render() {
-    with(|page| page.player.render(&mut page.left, &mut page.right));
+    with(|page| {
+        page.player.render(&mut page.left, &mut page.right);
+        page.see_out();
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -374,6 +485,77 @@ mod tests {
         assert_eq!(studio_beat(), 1.0);
         give(b"nonsense");
         assert!(said(studio_open()).contains("not a song file"));
+    }
+
+    /// Each track's ID and its peak on the left.
+    fn levels() -> Vec<(Id, f32)> {
+        let len = studio_levels();
+        with(|page| {
+            let (words, _) = page.output[..len].as_chunks::<4>();
+            let words: Vec<u32> = words.iter().map(|w| u32::from_le_bytes(*w)).collect();
+            let (rows, _) = words.as_chunks::<3>();
+            rows.iter().map(|r| (r[0], f32::from_bits(r[1]))).collect()
+        })
+    }
+
+    /// The largest step from one sample to the next, which is large where there is a click.
+    fn steepest(blocks: usize) -> f32 {
+        let mut last = with(|page| page.left[BLOCK - 1]);
+        let mut most = 0.0f32;
+        for _ in 0..blocks {
+            studio_render();
+            for s in with(|page| page.left.to_vec()) {
+                most = most.max((s - last).abs());
+                last = s;
+            }
+        }
+        most
+    }
+
+    #[test]
+    fn tracks_come_and_go_while_it_plays() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        studio_open();
+        studio_play();
+        let one = r#"{"song":{"format":1,"tempo":[{"at":0,"bpm":120}],"tracks":[
+            {"id":7,"instrument":{"kind":"tern","patch":"low"},"clips":[{"id":8,"at":0,
+            "length":3840,"content":{"kind":"notes","loop":3840,"notes":[
+            {"id":9,"at":0,"length":3840,"note":36,"velocity":1}]}}]}]},
+            "patches":{"low":{"format":1}}}"#;
+        give(one.as_bytes());
+        assert_eq!(said(studio_add()), "");
+        studio_seek(0);
+        let usual = steepest(100);
+        let now = levels();
+        assert_eq!(now.iter().map(|l| l.0).collect::<Vec<_>>(), [1, 2, 7, 0]);
+        assert!(now[0].1 == 0.0 && now[2].1 > 0.05, "{now:?}");
+        assert_eq!(now[2].1, now[3].1);
+
+        studio_strip(7, -20.0, 0.0, false, false);
+        steepest(10);
+        levels();
+        steepest(50);
+        assert!(levels()[2].1 < now[2].1 * 0.2);
+        studio_strip(7, 0.0, 0.0, false, false);
+        steepest(10);
+
+        studio_remove(7);
+        assert!(steepest(FADE as usize + 5) < usual * 1.2, "a click");
+        assert_eq!(levels().len(), 3);
+        assert_eq!(loudest(20), 0.0);
+        assert_eq!(ask(7, r#"{"seq":1,"type":"describe"}"#, 0.0), "");
+
+        // Back at once, as by undo, it is not taken away by the fade that was under way.
+        give(one.as_bytes());
+        studio_add();
+        studio_remove(7);
+        give(one.as_bytes());
+        studio_add();
+        steepest(FADE as usize + 5);
+        assert_eq!(levels().len(), 4);
+        studio_choose(7);
+        assert!(ask(7, r#"{"seq":1,"type":"describe"}"#, 0.0).contains("described"));
     }
 
     #[test]

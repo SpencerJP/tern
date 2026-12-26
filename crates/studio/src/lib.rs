@@ -7,6 +7,6 @@ pub mod page;
 mod player;
 mod track;
 
-pub use load::{Loaded, load, render};
+pub use load::{Loaded, add, load, render};
 pub use player::Player;
 pub use track::{Silence, Source, Strip};

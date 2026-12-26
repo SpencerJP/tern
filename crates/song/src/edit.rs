@@ -7,12 +7,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::document::{
-    Clip, Content, Cycle, FASTEST, Id, Instrument, LONGEST, Note, Pattern, SHORTEST_LOOP, SLOWEST,
-    Song,
+    Clip, Content, Cycle, FASTEST, Id, Instrument, LONGEST, LOUDEST, MOST_TRACKS, Note, Pattern,
+    QUIETEST, SHORTEST_LOOP, SLOWEST, Song, Track,
 };
 
 /// The most steps kept for undo.
 const STEPS: usize = 500;
+/// The most letters in a track's name.
+const LONGEST_NAME: usize = 60;
 
 /// A note that has no ID yet.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
@@ -21,6 +23,16 @@ pub struct NewNote {
     pub length: u32,
     pub note: u8,
     pub velocity: f32,
+}
+
+/// What a track's row in the mixer says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Settings {
+    pub name: String,
+    pub gain_db: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
 }
 
 /// One thing a person did. The page sends these.
@@ -39,6 +51,16 @@ pub enum Edit {
     /// The part that repeats.
     #[serde(rename = "loop")]
     Loop { start: u32, end: u32, on: bool },
+    /// A new track with an empty clip, under this one or at the bottom.
+    #[serde(rename = "track.add")]
+    AddTrack { after: Option<Id> },
+    #[serde(rename = "track.remove")]
+    RemoveTrack { track: Id },
+    /// `to` is its place in the list, from 0. Past the end is the bottom.
+    #[serde(rename = "track.move")]
+    MoveTrack { track: Id, to: u32 },
+    #[serde(rename = "track.set")]
+    SetTrack { track: Id, settings: Settings },
     /// Which stored patch a track plays. Not a step to undo: the synth has an undo of its own.
     #[serde(rename = "track.patch")]
     Patch { track: Id, patch: String },
@@ -61,6 +83,24 @@ enum Change {
         from: Option<Cycle>,
         to: Option<Cycle>,
     },
+    /// The track as it was put in, but with the patch it has now.
+    Added {
+        at: usize,
+        track: Box<Track>,
+    },
+    Removed {
+        at: usize,
+        track: Box<Track>,
+    },
+    Moved {
+        from: usize,
+        to: usize,
+    },
+    Set {
+        track: Id,
+        from: Settings,
+        to: Settings,
+    },
 }
 
 impl Change {
@@ -69,6 +109,9 @@ impl Change {
             Self::Notes { out, put, .. } => out.is_empty() && put.is_empty(),
             Self::Tempo { from, to } => from == to,
             Self::Loop { from, to } => from == to,
+            Self::Moved { from, to } => from == to,
+            Self::Set { from, to, .. } => from == to,
+            Self::Added { .. } | Self::Removed { .. } => false,
         }
     }
 
@@ -81,6 +124,14 @@ impl Change {
             },
             Self::Tempo { from, to } => Self::Tempo { from: to, to: from },
             Self::Loop { from, to } => Self::Loop { from: to, to: from },
+            Self::Added { at, track } => Self::Removed { at, track },
+            Self::Removed { at, track } => Self::Added { at, track },
+            Self::Moved { from, to } => Self::Moved { from: to, to: from },
+            Self::Set { track, from, to } => Self::Set {
+                track,
+                from: to,
+                to: from,
+            },
         }
     }
 }
@@ -94,9 +145,9 @@ struct Step {
 /// What the page needs to know after an edit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Done {
-    /// The notes it made, in the order they were asked for.
+    /// The notes it made, in the order they were asked for, or the track.
     pub ids: Vec<Id>,
-    /// The tracks whose notes are different now.
+    /// The tracks whose notes are different now, or that are new.
     pub tracks: Vec<Id>,
 }
 
@@ -116,6 +167,16 @@ fn check(note: &Note, pattern: &Pattern) -> Result<(), String> {
         return Err("the note is past the end of its clip".into());
     }
     Ok(())
+}
+
+fn settings(track: &Track) -> Settings {
+    Settings {
+        name: track.name.clone(),
+        gain_db: track.gain_db,
+        pan: track.pan,
+        mute: track.mute,
+        solo: track.solo,
+    }
 }
 
 impl Editor {
@@ -138,6 +199,43 @@ impl Editor {
 
     pub fn can_redo(&self) -> bool {
         !self.undone.is_empty()
+    }
+
+    /// Where a track is in the list.
+    fn place(&self, track: Id) -> Result<usize, String> {
+        let place = self.song.tracks.iter().position(|t| t.id == track);
+        place.ok_or_else(|| "there is no such track".into())
+    }
+
+    /// "Track 3" for the third, or the first number after it that is free.
+    fn new_name(&self) -> String {
+        let tracks = &self.song.tracks;
+        let mut names = (tracks.len() + 1..).map(|n| format!("Track {n}"));
+        let free = |name: &String| tracks.iter().all(|t| t.name != *name);
+        names.find(free).unwrap_or_default()
+    }
+
+    /// Has a track play another patch, also where undo or redo would bring the track back.
+    fn set_patch(&mut self, track: Id, patch: &str) -> Result<(), String> {
+        let steps = self.done.iter_mut().chain(&mut self.undone);
+        let kept = steps.filter_map(|step| match &mut step.change {
+            Change::Added { track, .. } | Change::Removed { track, .. } => Some(&mut **track),
+            _ => None,
+        });
+        let mut found = false;
+        for t in self.song.tracks.iter_mut().chain(kept) {
+            if t.id == track
+                && let Instrument::Tern { patch: key } = &mut t.instrument
+            {
+                patch.clone_into(key);
+                found = true;
+            }
+        }
+        if found {
+            Ok(())
+        } else {
+            Err("there is no such synth".into())
+        }
     }
 
     fn pattern(&mut self, clip: Id) -> Option<(Id, &mut Pattern)> {
@@ -208,12 +306,51 @@ impl Editor {
                 }
             }
             Edit::Patch { track, patch } => {
-                let track = self.song.tracks.iter_mut().find(|t| t.id == track);
-                let Some(Instrument::Tern { patch: key }) = track.map(|t| &mut t.instrument) else {
-                    return Err("there is no such synth".into());
-                };
-                *key = patch;
+                self.set_patch(track, &patch)?;
                 return Ok(Done::default());
+            }
+            Edit::AddTrack { after } => {
+                let at = match after {
+                    Some(track) => self.place(track)? + 1,
+                    None => self.song.tracks.len(),
+                };
+                if self.song.tracks.len() >= MOST_TRACKS {
+                    return Err(format!("a song has at most {MOST_TRACKS} tracks"));
+                }
+                let id = self.song.next_id;
+                let after = id.checked_add(2).ok_or("the song has run out of IDs")?;
+                let track = Box::new(Track::new(id, id + 1, self.new_name()));
+                self.song.next_id = after;
+                ids.push(id);
+                Change::Added { at, track }
+            }
+            Edit::RemoveTrack { track } => {
+                let at = self.place(track)?;
+                let track = Box::new(self.song.tracks[at].clone());
+                Change::Removed { at, track }
+            }
+            Edit::MoveTrack { track, to } => {
+                let last = self.song.tracks.len().saturating_sub(1);
+                Change::Moved {
+                    from: self.place(track)?,
+                    to: usize::try_from(to).unwrap_or(last).min(last),
+                }
+            }
+            Edit::SetTrack {
+                track,
+                settings: to,
+            } => {
+                let from = settings(&self.song.tracks[self.place(track)?]);
+                if !to.gain_db.is_finite() || !to.pan.is_finite() {
+                    return Err("that is not a number".into());
+                }
+                let to = Settings {
+                    name: to.name.trim().chars().take(LONGEST_NAME).collect(),
+                    gain_db: to.gain_db.clamp(QUIETEST, LOUDEST),
+                    pan: to.pan.clamp(-1.0, 1.0),
+                    ..to
+                };
+                Change::Set { track, from, to }
             }
         };
         let mut done = Done {
@@ -223,6 +360,23 @@ impl Editor {
         if !change.is_empty() {
             done.tracks = self.apply(&change);
             self.undone.clear();
+            // A slider sends every place it passes. Only where it ends is worth keeping.
+            if joined
+                && let Change::Set { track, to, .. } = &change
+                && let Some(Step {
+                    change:
+                        Change::Set {
+                            track: same,
+                            to: end,
+                            ..
+                        },
+                    ..
+                }) = self.done.back_mut()
+                && same == track
+            {
+                end.clone_from(to);
+                return Ok(done);
+            }
             if self.done.len() == STEPS {
                 self.done.pop_front();
                 // Not the end of a step without its beginning.
@@ -290,6 +444,23 @@ impl Editor {
             }
             Change::Tempo { to, .. } => self.song.tempo[0].bpm = *to,
             Change::Loop { to, .. } => self.song.cycle = *to,
+            Change::Added { at, track } => {
+                let at = (*at).min(self.song.tracks.len());
+                self.song.tracks.insert(at, (**track).clone());
+                return vec![track.id];
+            }
+            Change::Removed { track, .. } => self.song.tracks.retain(|t| t.id != track.id),
+            Change::Moved { from, to } => {
+                let track = self.song.tracks.remove(*from);
+                self.song.tracks.insert(*to, track);
+            }
+            Change::Set { track, to, .. } => {
+                let mut tracks = self.song.tracks.iter_mut();
+                if let Some(t) = tracks.find(|t| t.id == *track) {
+                    t.name.clone_from(&to.name);
+                    (t.gain_db, t.pan, t.mute, t.solo) = (to.gain_db, to.pan, to.mute, to.solo);
+                }
+            }
         }
         Vec::new()
     }
@@ -436,6 +607,16 @@ mod tests {
                 track: 9,
                 patch: "a".into(),
             },
+            Edit::AddTrack { after: Some(9) },
+            Edit::RemoveTrack { track: 9 },
+            Edit::MoveTrack { track: 9, to: 0 },
+            Edit::SetTrack {
+                track: 1,
+                settings: Settings {
+                    pan: f32::NAN,
+                    ..settings(&before.tracks[0])
+                },
+            },
         ] {
             assert!(editor.edit(edit.clone()).is_err(), "{edit:?}");
             assert_eq!(*editor.song(), before, "{edit:?}");
@@ -460,7 +641,27 @@ mod tests {
             for _ in 0..30 {
                 let here = notes(&editor);
                 let some: Vec<Note> = here.iter().filter(|_| dice(3) == 0).copied().collect();
-                let edit = match dice(6) {
+                // The track with the clip stays; any other can go.
+                let tracks = &editor.song().tracks;
+                let any = tracks[dice(tracks.len() as u32) as usize].clone();
+                let edit = match dice(10) {
+                    6 => Edit::AddTrack {
+                        after: (dice(2) == 0).then_some(any.id),
+                    },
+                    7 if any.id != 1 => Edit::RemoveTrack { track: any.id },
+                    8 => Edit::MoveTrack {
+                        track: any.id,
+                        to: dice(5),
+                    },
+                    9 => Edit::SetTrack {
+                        track: any.id,
+                        settings: Settings {
+                            name: format!("Name {}", dice(3)),
+                            gain_db: dice(100) as f32 - 80.0,
+                            mute: dice(2) == 0,
+                            ..settings(&any)
+                        },
+                    },
                     0..=2 => Edit::AddNotes {
                         clip: CLIP,
                         notes: (0..=dice(3))
@@ -548,6 +749,65 @@ mod tests {
         while editor.can_undo() {
             editor.undo();
         }
+    }
+
+    #[test]
+    fn a_track_comes_back_with_the_sound_it_had_last() {
+        let mut editor = editor();
+        let patch = |track, patch: &str| Edit::Patch {
+            track,
+            patch: patch.into(),
+        };
+        let sound = |editor: &Editor, at: usize| match &editor.song().tracks[at].instrument {
+            Instrument::Tern { patch } => patch.clone(),
+            Instrument::Unknown(_) => unreachable!(),
+        };
+        let id = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
+        editor.edit(patch(id, "mine")).unwrap();
+        editor.undo();
+        assert_eq!(editor.redo().tracks, [id]);
+        assert_eq!(sound(&editor, 1), "mine");
+        editor.edit(Edit::RemoveTrack { track: id }).unwrap();
+        // The last edit to its sound can arrive when it has gone.
+        editor.edit(patch(id, "newer")).unwrap();
+        editor.undo();
+        assert_eq!(sound(&editor, 1), "newer");
+        assert_eq!(sound(&editor, 0), "factory/Rubber Band");
+    }
+
+    #[test]
+    fn a_slider_is_one_step_and_new_tracks_have_names_of_their_own() {
+        let mut editor = editor();
+        let gain = |editor: &Editor| editor.song().tracks[0].gain_db;
+        let to = |editor: &Editor, gain_db| Edit::SetTrack {
+            track: 1,
+            settings: Settings {
+                gain_db,
+                ..settings(&editor.song().tracks[0])
+            },
+        };
+        add(&mut editor, &[new(0, 10, 60)]);
+        let edit = to(&editor, -1.0);
+        editor.edit(edit).unwrap();
+        for i in 0..2 * STEPS {
+            let edit = to(&editor, -2.0 - i as f32 / 100.0);
+            editor.join(edit).unwrap();
+        }
+        let edit = to(&editor, 99.0);
+        editor.join(edit).unwrap();
+        assert_eq!(gain(&editor), LOUDEST);
+        editor.undo();
+        assert_eq!((gain(&editor), places(&editor).len()), (0.0, 1));
+        editor.redo();
+        assert_eq!(gain(&editor), LOUDEST);
+
+        for _ in 0..2 {
+            editor.edit(Edit::AddTrack { after: Some(1) }).unwrap();
+        }
+        editor.edit(Edit::RemoveTrack { track: 1 }).unwrap();
+        editor.edit(Edit::AddTrack { after: None }).unwrap();
+        let names: Vec<_> = editor.song().tracks.iter().map(|t| &t.name).collect();
+        assert_eq!(names, ["Track 3", "Track 2", "Track 4"]);
     }
 
     #[test]

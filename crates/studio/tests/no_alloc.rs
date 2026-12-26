@@ -78,6 +78,8 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     let old_tempo = player.swap_tempo(slower);
     player.set_strip(1, strip);
     play(&mut player);
+    let mut heard = 0.0f32;
+    player.take_peaks(|_, [left, _]| heard = heard.max(left));
     player.stop();
     play(&mut player);
     player.set_metronome(true);
@@ -86,7 +88,7 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     play(&mut player);
     FORBIDDEN.with(|f| f.set(false));
 
-    assert!(peak > 0.01, "{peak}");
+    assert!(peak > 0.01 && heard > 0.01, "{peak} {heard}");
     assert_eq!(old_notes, notes);
     drop(old_tempo);
 }

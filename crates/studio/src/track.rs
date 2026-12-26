@@ -129,6 +129,13 @@ pub struct Track {
     sounding: [Sounding; 128],
     count: usize,
     gains: [LinearSmoother; 2],
+    /// The loudest it has been on each side since someone last asked.
+    peaks: [f32; 2],
+}
+
+/// The largest of these samples and what came before.
+pub fn loudest(before: f32, side: &[f32]) -> f32 {
+    side.iter().fold(before, |most, s| most.max(s.abs()))
 }
 
 /// The first note on or after a sample. `notes` are by time.
@@ -155,11 +162,17 @@ impl Track {
             }; 128],
             count: 0,
             gains,
+            peaks: [0.0; 2],
         }
     }
 
     pub fn asleep(&self) -> bool {
         self.instrument.asleep()
+    }
+
+    /// How loud it has been on each side since the last call.
+    pub fn take_peaks(&mut self) -> [f32; 2] {
+        std::mem::take(&mut self.peaks)
     }
 
     /// How many notes it has started and not ended.
@@ -316,13 +329,15 @@ impl Track {
         self.instrument.end();
 
         let sides = [&mut self.left[..frames], &mut self.right[..frames]];
-        for (side, gain) in sides.into_iter().zip(&mut self.gains) {
+        let settings = self.gains.iter_mut().zip(&mut self.peaks);
+        for (side, (gain, peak)) in sides.into_iter().zip(settings) {
             if gain.current() == gain.target() {
                 let gain = gain.target();
                 side.iter_mut().for_each(|s| *s *= gain);
             } else {
                 side.iter_mut().for_each(|s| *s *= gain.advance(1));
             }
+            *peak = loudest(*peak, side);
         }
     }
 }

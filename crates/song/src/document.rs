@@ -23,7 +23,9 @@ pub const FASTEST: f64 = 999.0;
 /// The range of a track's volume, in dB.
 pub const QUIETEST: f32 = -70.0;
 pub const LOUDEST: f32 = 12.0;
-const MOST_TRACKS: usize = 256;
+pub(crate) const MOST_TRACKS: usize = 256;
+/// How long the clip of a new track is: four bars.
+const FIRST_CLIP: u32 = 4 * 4 * TICKS;
 
 pub type Id = u32;
 
@@ -186,29 +188,6 @@ impl File {
 impl Song {
     /// A new song: one track with an empty clip of four bars, which repeats.
     pub fn start() -> Self {
-        let length = 4 * 4 * TICKS;
-        let clip = Clip {
-            id: 2,
-            at: 0,
-            length,
-            content: Content::Notes(Pattern {
-                cycle: length,
-                offset: 0,
-                notes: Vec::new(),
-            }),
-        };
-        let track = Track {
-            id: 1,
-            name: "Track 1".into(),
-            gain_db: 0.0,
-            pan: 0.0,
-            mute: false,
-            solo: false,
-            instrument: Instrument::Tern {
-                patch: "factory/Rubber Band".into(),
-            },
-            clips: vec![clip],
-        };
         Self {
             format: FORMAT,
             next_id: 3,
@@ -216,10 +195,10 @@ impl Song {
             meter: four_four(),
             cycle: Some(Cycle {
                 start: 0,
-                end: length,
+                end: FIRST_CLIP,
                 on: true,
             }),
-            tracks: vec![track],
+            tracks: vec![Track::new(1, 2, "Track 1".into())],
         }
     }
 
@@ -300,6 +279,32 @@ fn unknown(value: &Value, known: &str, what: &str) -> Result<String, String> {
 }
 
 impl Track {
+    /// One with an empty clip of four bars.
+    pub(crate) fn new(id: Id, clip: Id, name: String) -> Self {
+        let clip = Clip {
+            id: clip,
+            at: 0,
+            length: FIRST_CLIP,
+            content: Content::Notes(Pattern {
+                cycle: FIRST_CLIP,
+                offset: 0,
+                notes: Vec::new(),
+            }),
+        };
+        Self {
+            id,
+            name,
+            gain_db: 0.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            instrument: Instrument::Tern {
+                patch: "factory/Rubber Band".into(),
+            },
+            clips: vec![clip],
+        }
+    }
+
     fn settle(&mut self, ids: &mut Ids, warnings: &mut Vec<String>) -> Result<(), String> {
         ids.add(self.id)?;
         let limit = |value: f32, low: f32, high: f32| {

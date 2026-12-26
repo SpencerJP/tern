@@ -16,7 +16,9 @@ note: number,
  */
 velocity: number, };
 
-export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "tempo", bpm: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.patch", track: number, patch: string, };
+export type Settings = { name: string, gain_db: number, pan: number, mute: boolean, solo: boolean, };
+
+export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "tempo", bpm: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, };
 
 export type LoopInfo = { start: number, end: number, on: boolean, };
 
@@ -30,7 +32,7 @@ export type TrackInfo = { id: number, name: string,
 /**
  * The key of its patch, if its instrument is one this version has.
  */
-patch: string | null, clips: Array<ClipInfo>, };
+patch: string | null, gain_db: number, pan: number, mute: boolean, solo: boolean, clips: Array<ClipInfo>, };
 
 export type SongInfo = { bpm: number, 
 /**
@@ -44,10 +46,10 @@ export type SongReply = {
  */
 error: string | null, 
 /**
- * The notes an edit made.
+ * The notes an edit made, or the track.
  */
 ids: Array<number>, 
 /**
- * The tracks whose notes have changed, and have to be sent to the player again.
+ * The tracks that are new or whose notes have changed, and have to be sent to the player again.
  */
 tracks: Array<number>, song: SongInfo | null, };

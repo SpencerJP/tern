@@ -7,7 +7,7 @@ use tern_song::{Id, Moment, Played, TICKS, TempoMap};
 
 use crate::{
     click::Click,
-    track::{Clock, FRAMES, Source, Strip, Track},
+    track::{Clock, FRAMES, Source, Strip, Track, loudest},
 };
 
 pub struct Player {
@@ -26,6 +26,8 @@ pub struct Player {
     meter: (u32, u32),
     /// Samples to count in before the song moves: those gone by, and all of them.
     count: (u64, u64),
+    /// The loudest the whole mix has been on each side since someone last asked.
+    peaks: [f32; 2],
 }
 
 /// Borrows only what it needs, so that tracks can be changed meanwhile.
@@ -57,6 +59,7 @@ impl Player {
             clicking: false,
             meter: (TICKS, 4),
             count: (0, 0),
+            peaks: [0.0; 2],
         }
     }
 
@@ -188,6 +191,15 @@ impl Player {
         wait / self.rate * self.moment().bpm / 60.0
     }
 
+    /// Tells how loud each track, and at last the whole mix as 0, has been on each side since the
+    /// last call.
+    pub fn take_peaks(&mut self, mut tell: impl FnMut(Id, [f32; 2])) {
+        for track in &mut self.tracks {
+            tell(track.id, track.take_peaks());
+        }
+        tell(0, std::mem::take(&mut self.peaks));
+    }
+
     /// How many notes the song has started and not ended.
     pub fn sounding(&self) -> usize {
         self.tracks.iter().map(Track::sounding).sum()
@@ -254,6 +266,7 @@ impl Player {
                 }
             }
             self.at = clock.at;
+            self.peaks = [loudest(self.peaks[0], left), loudest(self.peaks[1], right)];
             from += frames;
         }
     }

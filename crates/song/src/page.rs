@@ -33,9 +33,9 @@ thread_local! {
 pub struct SongReply {
     /// Why nothing was done.
     error: Option<String>,
-    /// The notes an edit made.
+    /// The notes an edit made, or the track.
     ids: Vec<Id>,
-    /// The tracks whose notes have changed, and have to be sent to the player again.
+    /// The tracks that are new or whose notes have changed, and have to be sent to the player again.
     tracks: Vec<Id>,
     song: Option<SongInfo>,
 }
@@ -67,6 +67,10 @@ pub struct TrackInfo {
     name: String,
     /// The key of its patch, if its instrument is one this version has.
     patch: Option<String>,
+    gain_db: f32,
+    pan: f32,
+    mute: bool,
+    solo: bool,
     clips: Vec<ClipInfo>,
 }
 
@@ -86,6 +90,7 @@ pub fn typescript() -> String {
     let types = [
         crate::NewNote::decl(&config),
         Note::decl(&config),
+        crate::Settings::decl(&config),
         Edit::decl(&config),
         LoopInfo::decl(&config),
         ClipInfo::decl(&config),
@@ -110,6 +115,10 @@ fn info(editor: &Editor) -> SongInfo {
             Instrument::Tern { patch } => Some(patch.clone()),
             Instrument::Unknown(_) => None,
         },
+        gain_db: track.gain_db,
+        pan: track.pan,
+        mute: track.mute,
+        solo: track.solo,
         clips: track
             .clips
             .iter()
@@ -255,6 +264,28 @@ pub extern "C" fn song_file() -> usize {
     })
 }
 
+/// Says a song file with one of the tracks alone, for `studio_add`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_track(track: Id) -> usize {
+    with(|page| {
+        let song = page.editor.as_ref().map(Editor::song);
+        let alone = song.and_then(|song| {
+            let track = song.tracks.iter().find(|t| t.id == track)?;
+            let song = Song {
+                format: song.format,
+                next_id: song.next_id,
+                tempo: song.tempo.clone(),
+                meter: song.meter.clone(),
+                cycle: song.cycle,
+                tracks: vec![track.clone()],
+            };
+            let patches = Default::default();
+            Some(File { song, patches }.to_json().into_bytes())
+        });
+        page.say(alone.unwrap_or_default())
+    })
+}
+
 /// Says a clip's notes by time, each as five 32-bit numbers: ID, start, length, note, and velocity
 /// as a float.
 #[unsafe(no_mangle)]
@@ -320,6 +351,11 @@ mod tests {
         give(&file);
         assert!(said(song_open()).contains(r#""error":null"#));
         assert_eq!(song_notes(2), 20);
+        give(r#"{"type":"track.add","after":null}"#);
+        assert!(said(song_edit()).contains(r#""ids":[4],"tracks":[4]"#));
+        let (alone, _) = File::parse(&said(song_track(4))).unwrap();
+        assert_eq!(alone.song.tracks[0].name, "Track 2");
+        assert_eq!((alone.song.tracks.len(), song_track(9)), (1, 0));
         give("nonsense");
         assert!(said(song_open()).contains("not a song file"));
         assert_eq!(song_notes(2), 20, "what was open stays");
