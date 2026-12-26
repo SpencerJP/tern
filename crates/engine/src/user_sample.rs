@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// About eleven seconds at 44.1 kHz. Anything longer is cut short.
 pub const MAX_SAMPLES: usize = 480_000;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSample {
     pub name: String,
     /// Samples a second.

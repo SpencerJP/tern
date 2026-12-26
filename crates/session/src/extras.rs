@@ -44,28 +44,66 @@ enum Used {
 /// What an oscillator's imported table looks like, thinned out enough to draw.
 pub type Picture = Vec<Vec<f32>>;
 
-/// A table that is being built away from here.
+/// Something imported to be unpacked into what the engine reads, which takes a while.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Job {
+    Table(Arc<UserTable>),
+    Sample(Arc<UserSample>),
+}
+
+impl Job {
+    /// Does it, on any thread but the audio thread. The result is for `Extras::finish`.
+    pub fn run(&self) -> Result<Vec<f32>, String> {
+        match self {
+            Self::Table(table) => Ok(table.build()?.into_data()),
+            Self::Sample(sample) => {
+                let Sample {
+                    mut left, right, ..
+                } = *sample.build()?;
+                left.extend(right);
+                Ok(left)
+            }
+        }
+    }
+}
+
+/// Where the result of a job goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    /// By oscillator, from 0.
+    Table(usize),
+    Sample,
+}
+
+/// A job that is being done away from here.
 struct Waiting {
     id: u64,
-    /// Whether anyone has been asked to build it.
+    /// Whether anyone has been asked to do it.
     asked: bool,
 }
 
-struct State {
-    /// Whether the host builds tables, so that nothing here takes long.
-    elsewhere: bool,
-    /// By oscillator. The audio thread takes in nothing new until there are none.
-    waiting: BTreeMap<usize, Waiting>,
-    last_id: u64,
-    held: Arc<AtomicBool>,
-    pictures: BTreeMap<usize, Picture>,
+/// Everything here that belongs to the sound, as it was at some moment. Imported things can be
+/// megabytes, so they are shared, not copied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Contents {
     /// By oscillator, from 0.
-    tables: BTreeMap<usize, UserTable>,
-    sample: Option<UserSample>,
+    tables: BTreeMap<usize, Arc<UserTable>>,
+    sample: Option<Arc<UserSample>>,
     routes: Vec<Route>,
     lfos: Lfos,
     /// Empty means the usual order.
     fx_order: Vec<String>,
+}
+
+struct State {
+    /// Whether the host does the jobs, so that nothing here takes long.
+    elsewhere: bool,
+    /// The audio thread takes in nothing new until there are none.
+    waiting: BTreeMap<Place, Waiting>,
+    last_id: u64,
+    held: Arc<AtomicBool>,
+    pictures: BTreeMap<usize, Picture>,
+    now: Contents,
     changes: Producer<Change>,
     used: Consumer<Used>,
 }
@@ -100,11 +138,7 @@ pub fn extras() -> (Extras, ExtrasReceiver) {
         last_id: 0,
         held: held.clone(),
         pictures: BTreeMap::new(),
-        tables: BTreeMap::new(),
-        sample: None,
-        routes: Vec::new(),
-        lfos: Lfos::new(),
-        fx_order: Vec::new(),
+        now: Contents::default(),
         changes,
         used,
     };
@@ -131,19 +165,17 @@ impl State {
             .map_err(|_| "audio is not running, so no more changes can wait".into())
     }
 
-    fn send_table(&mut self, osc: usize, table: Option<UserTable>) -> Result<(), String> {
+    fn send_table(&mut self, osc: usize, table: Option<Arc<UserTable>>) -> Result<(), String> {
         if self.elsewhere && table.is_some() {
-            self.last_id += 1;
-            let (id, asked) = (self.last_id, false);
-            self.waiting.insert(osc, Waiting { id, asked });
+            self.wait_for(Place::Table(osc));
             self.pictures.remove(&osc);
         } else {
-            let built = table.as_ref().map(UserTable::build).transpose()?;
+            let built = table.as_ref().map(|t| t.build()).transpose()?;
             self.send_built(osc, built)?;
         }
         match table {
-            Some(table) => self.tables.insert(osc, table),
-            None => self.tables.remove(&osc),
+            Some(table) => self.now.tables.insert(osc, table),
+            None => self.now.tables.remove(&osc),
         };
         self.hold();
         Ok(())
@@ -152,7 +184,7 @@ impl State {
     fn send_built(&mut self, osc: usize, table: Option<Box<Table>>) -> Result<(), String> {
         let picture = table.as_deref().map(osc::picture);
         self.send(Change::Table(osc, table))?;
-        self.waiting.remove(&osc);
+        self.waiting.remove(&Place::Table(osc));
         match picture {
             Some(picture) => self.pictures.insert(osc, picture),
             None => self.pictures.remove(&osc),
@@ -160,14 +192,44 @@ impl State {
         Ok(())
     }
 
+    fn wait_for(&mut self, place: Place) {
+        self.last_id += 1;
+        let (id, asked) = (self.last_id, false);
+        self.waiting.insert(place, Waiting { id, asked });
+    }
+
+    /// What a place should have, if it should have anything.
+    fn job(&self, place: Place) -> Option<Job> {
+        match place {
+            Place::Table(osc) => self.now.tables.get(&osc).cloned().map(Job::Table),
+            Place::Sample => self.now.sample.clone().map(Job::Sample),
+        }
+    }
+
+    /// Leaves a place with nothing.
+    fn empty(&mut self, place: Place) {
+        self.waiting.remove(&place);
+        // Only a full queue could stop either, and then there is no audio to change.
+        let _ = match place {
+            Place::Table(osc) => self.send_table(osc, None),
+            Place::Sample => self.send_sample(None),
+        };
+    }
+
     fn hold(&self) {
         self.held.store(!self.waiting.is_empty(), Ordering::Release);
     }
 
-    fn send_sample(&mut self, sample: Option<UserSample>) -> Result<(), String> {
-        let built = sample.as_ref().map(UserSample::build).transpose()?;
-        self.send(Change::Sample(built))?;
-        self.sample = sample;
+    fn send_sample(&mut self, sample: Option<Arc<UserSample>>) -> Result<(), String> {
+        if self.elsewhere && sample.is_some() {
+            self.wait_for(Place::Sample);
+        } else {
+            let built = sample.as_ref().map(|s| s.build()).transpose()?;
+            self.send(Change::Sample(built))?;
+            self.waiting.remove(&Place::Sample);
+        }
+        self.now.sample = sample;
+        self.hold();
         Ok(())
     }
 
@@ -176,7 +238,7 @@ impl State {
     fn send_routes(&mut self, routes: Vec<Route>) -> Result<Vec<String>, String> {
         let (table, warnings) = ModTable::build(&routes);
         self.send(Change::Mods(table))?;
-        self.routes = routes;
+        self.now.routes = routes;
         Ok(warnings)
     }
 
@@ -184,7 +246,7 @@ impl State {
         let (order, warnings) = FxOrder::from_names(&names);
         self.send(Change::Order(order))?;
         // The usual order is not worth saving.
-        self.fx_order = if order == FxOrder::default() {
+        self.now.fx_order = if order == FxOrder::default() {
             Vec::new()
         } else {
             order.names().into_iter().map(str::to_owned).collect()
@@ -197,8 +259,8 @@ impl State {
         let shape = points.as_deref().map(LfoShape::from_points).transpose()?;
         self.send(Change::Shape(source, shape))?;
         match points {
-            Some(points) => self.lfos.insert(name.to_owned(), points),
-            None => self.lfos.remove(name),
+            Some(points) => self.now.lfos.insert(name.to_owned(), points),
+            None => self.now.lfos.remove(name),
         };
         Ok(())
     }
@@ -227,32 +289,36 @@ impl Extras {
 
     /// Gives oscillator `osc`, from 0, a table, or takes it away.
     pub fn load_table(&self, osc: usize, table: Option<UserTable>) -> Result<(), String> {
-        self.state().send_table(osc, table)?;
+        self.state().send_table(osc, table.map(Arc::new))?;
         self.changed();
         Ok(())
     }
 
-    /// Leaves the building of tables to the host, for one that has only the audio thread to run this
-    /// on. The host takes each job from `next_job` and hands the result to `finish`. Until then the
-    /// audio thread keeps to the sound it has, so that the new one arrives all at once.
+    /// Leaves the slow work to the host, for one that has only the audio thread to run this on. The
+    /// host takes each job from `next_job` and hands the result to `finish`. Until then the audio
+    /// thread keeps to the sound it has, so that the new one arrives all at once.
     pub fn build_elsewhere(&self) {
         self.state().elsewhere = true;
     }
 
-    /// The reverse, for when the host cannot do it after all. Builds what it still owes. Returns a
+    /// The reverse, for when the host cannot do it after all. Does what it still owes. Returns a
     /// warning for each failure.
     pub fn build_here(&self) -> Vec<String> {
         let mut state = self.state();
         state.elsewhere = false;
-        let owed: Vec<usize> = state.waiting.keys().copied().collect();
+        let owed: Vec<Place> = state.waiting.keys().copied().collect();
         let mut warnings = Vec::new();
-        for osc in owed {
-            let table = state.tables.get(&osc).cloned();
-            if let Err(e) = state.send_table(osc, table) {
+        for place in owed {
+            let done = match state.job(place) {
+                Some(Job::Table(table)) if let Place::Table(osc) = place => {
+                    state.send_table(osc, Some(table))
+                }
+                Some(Job::Sample(sample)) => state.send_sample(Some(sample)),
+                _ => Ok(()),
+            };
+            if let Err(e) = done {
                 warnings.push(e);
-                state.tables.remove(&osc);
-                state.waiting.remove(&osc);
-                let _ = state.send_built(osc, None);
+                state.empty(place);
             }
         }
         state.hold();
@@ -261,41 +327,50 @@ impl Extras {
         warnings
     }
 
-    /// A table for the host to build, and the number to give with it. Each is given once.
-    pub fn next_job(&self) -> Option<(u64, UserTable)> {
+    /// A job for the host, and the number to give with its result. Each is given once.
+    pub fn next_job(&self) -> Option<(u64, Job)> {
         let mut state = self.state();
-        let State {
-            waiting, tables, ..
-        } = &mut *state;
-        let (osc, job) = waiting.iter_mut().find(|(_, job)| !job.asked)?;
-        job.asked = true;
-        Some((job.id, tables.get(osc)?.clone()))
+        let (place, waiting) = state.waiting.iter_mut().find(|(_, w)| !w.asked)?;
+        waiting.asked = true;
+        let (place, id) = (*place, waiting.id);
+        Some((id, state.job(place)?))
     }
 
-    /// Whether the host has yet to finish any table.
+    /// Whether the host has yet to finish any job.
     pub fn waiting(&self) -> bool {
         !self.state().waiting.is_empty()
     }
 
-    /// Takes a table the host has built, or `None` if it could not. One that has been replaced
-    /// since is dropped.
-    pub fn finish(&self, id: u64, table: Option<Box<Table>>) -> Result<(), String> {
+    /// Takes what `Job::run` made, or nothing at all if it failed. The result of a job that has been
+    /// replaced since is dropped.
+    pub fn finish(&self, id: u64, mut data: Vec<f32>) -> Result<(), String> {
         let mut state = self.state();
         let mut jobs = state.waiting.iter();
-        let Some(osc) = jobs.find(|(_, job)| job.id == id).map(|(osc, _)| *osc) else {
+        let Some(place) = jobs.find(|(_, w)| w.id == id).map(|(place, _)| *place) else {
             return Ok(());
         };
-        let bad = table.is_none().then(|| state.tables.remove(&osc)).flatten();
-        let sent = state.send_built(osc, table);
-        state.waiting.remove(&osc);
+        let sent = match (place, state.job(place)) {
+            (Place::Table(osc), Some(Job::Table(table))) => match Table::from_data(data) {
+                Some(built) => state.send_built(osc, Some(Box::new(built))),
+                None => Err(format!("wavetable \"{}\" is damaged", table.name)),
+            },
+            (Place::Sample, Some(Job::Sample(sample))) if !data.is_empty() => {
+                let right = data.split_off(data.len() / 2);
+                let (rate, left) = (sample.rate as f32, data);
+                let built = Sample { rate, left, right };
+                state.send(Change::Sample(Some(Box::new(built))))
+            }
+            (_, Some(Job::Sample(sample))) => Err(format!("sample \"{}\" is damaged", sample.name)),
+            _ => Ok(()),
+        };
+        state.waiting.remove(&place);
+        if sent.is_err() {
+            state.empty(place);
+        }
         state.hold();
         drop(state);
         self.changed();
-        sent?;
-        match bad {
-            Some(table) => Err(format!("wavetable \"{}\" is damaged", table.name)),
-            None => Ok(()),
-        }
+        sent
     }
 
     /// What to draw for an oscillator's imported table, if it has one that is ready.
@@ -303,27 +378,27 @@ impl Extras {
         self.state().pictures.get(&osc).cloned()
     }
 
-    pub fn tables(&self) -> BTreeMap<usize, UserTable> {
-        self.state().tables.clone()
+    pub fn tables(&self) -> BTreeMap<usize, Arc<UserTable>> {
+        self.state().now.tables.clone()
     }
 
     /// Gives the noise a recording, or takes it away.
     pub fn load_sample(&self, sample: Option<UserSample>) -> Result<(), String> {
-        self.state().send_sample(sample)?;
+        self.state().send_sample(sample.map(Arc::new))?;
         self.changed();
         Ok(())
     }
 
-    pub fn sample(&self) -> Option<UserSample> {
-        self.state().sample.clone()
+    pub fn sample(&self) -> Option<Arc<UserSample>> {
+        self.state().now.sample.clone()
     }
 
     pub fn routes(&self) -> Vec<Route> {
-        self.state().routes.clone()
+        self.state().now.routes.clone()
     }
 
     pub fn lfos(&self) -> Lfos {
-        self.state().lfos.clone()
+        self.state().now.lfos.clone()
     }
 
     /// Replaces the matrix. Nothing changes if any route is unusable.
@@ -346,7 +421,7 @@ impl Extras {
 
     /// The effects that have been moved, first to last, or nothing for the usual order.
     pub fn fx_order(&self) -> Vec<String> {
-        self.state().fx_order.clone()
+        self.state().now.fx_order.clone()
     }
 
     /// Effects left out go at the end. Nothing changes if a name is unknown or repeated.
@@ -363,12 +438,35 @@ impl Extras {
     /// Takes exactly these, as when a patch is opened. Returns a warning for each failure.
     pub fn replace(
         &self,
-        mut tables: BTreeMap<usize, UserTable>,
+        tables: BTreeMap<usize, UserTable>,
         sample: Option<UserSample>,
         routes: Vec<Route>,
         lfos: Lfos,
         fx_order: Vec<String>,
     ) -> Vec<String> {
+        let tables = tables.into_iter().map(|(osc, t)| (osc, Arc::new(t)));
+        self.put_back(Contents {
+            tables: tables.collect(),
+            sample: sample.map(Arc::new),
+            routes,
+            lfos,
+            fx_order,
+        })
+    }
+
+    pub fn contents(&self) -> Contents {
+        self.state().now.clone()
+    }
+
+    /// As `replace`, with what `contents` gave.
+    pub fn put_back(&self, contents: Contents) -> Vec<String> {
+        let Contents {
+            mut tables,
+            sample,
+            routes,
+            lfos,
+            fx_order,
+        } = contents;
         let mut warnings = self.replace_tables(&mut tables);
         warnings.extend(self.replace_sample(sample));
         warnings.extend(self.replace_routes(routes));
@@ -377,15 +475,21 @@ impl Extras {
         warnings
     }
 
-    fn replace_tables(&self, wanted: &mut BTreeMap<usize, UserTable>) -> Vec<String> {
+    fn replace_tables(&self, wanted: &mut BTreeMap<usize, Arc<UserTable>>) -> Vec<String> {
         let mut state = self.state();
-        let mut slots: Vec<usize> = state.tables.keys().chain(wanted.keys()).copied().collect();
+        let mut slots: Vec<usize> = state
+            .now
+            .tables
+            .keys()
+            .chain(wanted.keys())
+            .copied()
+            .collect();
         slots.sort_unstable();
         slots.dedup();
         let mut warnings = Vec::new();
         for osc in slots {
             let table = wanted.remove(&osc);
-            if state.tables.get(&osc) != table.as_ref() {
+            if state.now.tables.get(&osc) != table.as_ref() {
                 warnings.extend(state.send_table(osc, table).err());
                 self.changed();
             }
@@ -393,9 +497,9 @@ impl Extras {
         warnings
     }
 
-    fn replace_sample(&self, sample: Option<UserSample>) -> Vec<String> {
+    fn replace_sample(&self, sample: Option<Arc<UserSample>>) -> Vec<String> {
         let mut state = self.state();
-        if state.sample == sample {
+        if state.now.sample == sample {
             return Vec::new();
         }
         let warnings = state.send_sample(sample).err().into_iter().collect();
@@ -405,7 +509,7 @@ impl Extras {
 
     fn replace_routes(&self, routes: Vec<Route>) -> Vec<String> {
         let mut state = self.state();
-        if state.routes == routes {
+        if state.now.routes == routes {
             return Vec::new();
         }
         let warnings = state.send_routes(routes).unwrap_or_else(|e| vec![e]);
@@ -415,13 +519,19 @@ impl Extras {
 
     fn replace_lfos(&self, mut wanted: Lfos) -> Vec<String> {
         let mut state = self.state();
-        let mut names: Vec<String> = state.lfos.keys().chain(wanted.keys()).cloned().collect();
+        let mut names: Vec<String> = state
+            .now
+            .lfos
+            .keys()
+            .chain(wanted.keys())
+            .cloned()
+            .collect();
         names.sort_unstable();
         names.dedup();
         let mut warnings = Vec::new();
         for name in names {
             let points = wanted.remove(&name);
-            if state.lfos.get(&name) != points.as_ref() {
+            if state.now.lfos.get(&name) != points.as_ref() {
                 warnings.extend(state.send_lfo(&name, points).err());
                 self.changed();
             }
@@ -431,9 +541,9 @@ impl Extras {
 
     fn replace_order(&self, names: Vec<String>) -> Vec<String> {
         let mut state = self.state();
-        let before = state.fx_order.clone();
+        let before = state.now.fx_order.clone();
         let warnings = state.send_order(names).unwrap_or_else(|e| vec![e]);
-        if state.fx_order != before {
+        if state.now.fx_order != before {
             self.changed();
         }
         warnings
@@ -443,29 +553,30 @@ impl Extras {
     pub fn resend(&self) {
         let mut state = self.state();
         // It all worked before, so only a full queue could stop it.
-        for (osc, table) in state.tables.clone() {
+        for (osc, table) in state.now.tables.clone() {
             let _ = state.send_table(osc, Some(table));
         }
-        let sample = state.sample.clone();
+        let sample = state.now.sample.clone();
         let _ = state.send_sample(sample);
-        let routes = state.routes.clone();
+        let routes = state.now.routes.clone();
         let _ = state.send_routes(routes);
-        for (name, points) in state.lfos.clone() {
+        for (name, points) in state.now.lfos.clone() {
             let _ = state.send_lfo(&name, Some(points));
         }
-        let order = state.fx_order.clone();
+        let order = state.now.fx_order.clone();
         let _ = state.send_order(order);
     }
 
     /// The tables, routes, shapes, effect order and sample, each as text for storing in a Live set.
     pub fn to_json(&self) -> [String; 5] {
-        let state = self.state();
+        let now = self.contents();
+        let tables = now.tables.iter().map(|(osc, table)| (osc, &**table));
         [
-            serde_json::to_string(&state.tables),
-            serde_json::to_string(&state.routes),
-            serde_json::to_string(&state.lfos),
-            serde_json::to_string(&state.fx_order),
-            serde_json::to_string(&state.sample),
+            serde_json::to_string(&tables.collect::<BTreeMap<_, _>>()),
+            serde_json::to_string(&now.routes),
+            serde_json::to_string(&now.lfos),
+            serde_json::to_string(&now.fx_order),
+            serde_json::to_string(&now.sample.as_deref()),
         ]
         .map(Result::unwrap_or_default)
     }
@@ -508,8 +619,8 @@ impl ExtrasReceiver {
         }
     }
 
-    /// Whether to leave everything as it is for now, parameters too, because a table that goes with
-    /// them is still being built elsewhere. Real-time safe.
+    /// Whether to leave everything as it is for now, parameters too, because something that goes
+    /// with them is still being unpacked elsewhere. Real-time safe.
     pub fn held(&self) -> bool {
         self.held.load(Ordering::Acquire)
     }

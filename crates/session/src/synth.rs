@@ -242,7 +242,7 @@ impl Audio {
 
 #[cfg(test)]
 mod tests {
-    use tern_engine::UserTable;
+    use tern_engine::{UserSample, UserTable};
 
     use super::*;
 
@@ -354,7 +354,7 @@ mod tests {
 
         let (again, _audio) = new();
         assert!(again.load(&store.patch_json()).unwrap().is_empty());
-        assert_eq!(again.extras.tables().get(&0), Some(&table));
+        assert_eq!(again.extras.tables().get(&0).map(|t| &**t), Some(&table));
         // Opening a patch without one takes it away.
         again.load(r#"{"format":1}"#).unwrap();
         assert!(again.extras.tables().is_empty());
@@ -381,13 +381,12 @@ mod tests {
         store.extras.load_table(0, Some(second)).unwrap();
         let (id, job) = store.extras.next_job().unwrap();
         // One that is no longer wanted changes nothing.
-        store.extras.finish(old, None).unwrap();
+        store.extras.finish(old, Vec::new()).unwrap();
         assert!(store.extras.waiting());
         audio.fill(&mut out, 2);
         assert!(peak(&out) > before * 0.5, "it plays on as it was");
 
-        let built = job.build().unwrap();
-        store.extras.finish(id, Some(built)).unwrap();
+        store.extras.finish(id, job.run().unwrap()).unwrap();
         assert!(!store.extras.waiting() && store.extras.picture(0).is_some());
         audio.fill(&mut out, 2);
         audio.fill(&mut out, 2);
@@ -408,7 +407,7 @@ mod tests {
         };
         extras.load_table(0, Some(bad.clone())).unwrap();
         let (id, _) = extras.next_job().unwrap();
-        assert!(extras.finish(id, None).is_err());
+        assert!(extras.finish(id, Vec::new()).is_err());
         assert!(!extras.waiting() && extras.tables().is_empty());
 
         extras.load_table(0, Some(good)).unwrap();
@@ -420,6 +419,58 @@ mod tests {
         extras.build_elsewhere();
         extras.load_table(0, None).unwrap();
         assert!(!extras.waiting());
+    }
+
+    #[test]
+    fn what_was_there_before_is_shared_not_copied() {
+        let (store, _audio) = new();
+        let table = UserTable::from_samples("mine", &[0.0, 1.0, 0.0, -1.0]).unwrap();
+        store.extras.load_table(0, Some(table)).unwrap();
+        let before = store.extras.contents();
+        let held = store.extras.tables();
+        store.extras.load_table(0, None).unwrap();
+        assert!(store.extras.contents() != before);
+        assert!(store.extras.put_back(before.clone()).is_empty());
+        assert!(store.extras.contents() == before);
+        assert!(Arc::ptr_eq(&store.extras.tables()[&0], &held[&0]));
+    }
+
+    #[test]
+    fn a_recording_unpacked_elsewhere_sounds_as_one_unpacked_here() {
+        let play = |elsewhere: bool| {
+            let (store, mut audio) = new();
+            if elsewhere {
+                store.extras.build_elsewhere();
+            }
+            audio.prepare(48_000.0);
+            let left: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.05).sin()).collect();
+            let right: Vec<f32> = (0..4000).map(|i| (i as f32 * 0.09).sin()).collect();
+            let hit = UserSample::from_channels("hit", 44_100, &left, &right).unwrap();
+            store.extras.load_sample(Some(hit)).unwrap();
+            store.set("osc1.on", 0.0).unwrap();
+            store.set("noise.on", 1.0).unwrap();
+            let sampled = store.params().into_iter().find(|p| p.id == "noise.type");
+            store.set("noise.type", sampled.unwrap().max).unwrap();
+            while let Some((id, job)) = store.extras.next_job() {
+                assert!(store.extras.waiting());
+                store.extras.finish(id, job.run().unwrap()).unwrap();
+            }
+            assert!(!store.extras.waiting());
+            store.note(60, Some(1.0)).unwrap();
+            let mut out = vec![0.0f32; 6000];
+            audio.fill(&mut out, 2);
+            out
+        };
+        assert!(peak(&play(true)) > 0.01);
+        assert_eq!(play(true), play(false));
+
+        let (store, _audio) = new();
+        store.extras.build_elsewhere();
+        let hit = UserSample::from_channels("hit", 44_100, &[0.5; 8], &[0.5; 8]).unwrap();
+        store.extras.load_sample(Some(hit)).unwrap();
+        let (id, _) = store.extras.next_job().unwrap();
+        assert!(store.extras.finish(id, Vec::new()).is_err());
+        assert!(!store.extras.waiting() && store.extras.sample().is_none());
     }
 
     #[test]

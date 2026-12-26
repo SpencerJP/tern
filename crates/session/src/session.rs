@@ -19,7 +19,8 @@ use tern_protocol::{
 
 use crate::{
     Extras,
-    history::{Edit, ExtrasText, Group, History},
+    extras::Contents,
+    history::{Edit, Group, History},
     presets::{self, Store},
 };
 
@@ -265,7 +266,7 @@ pub fn capture(target: &dyn Target, name: &str) -> Patch {
         for (osc, table) in extras.tables() {
             patch.set_table(osc, &table);
         }
-        patch.set_sample(extras.sample().as_ref());
+        patch.set_sample(extras.sample().as_deref());
         patch.set_routes(&extras.routes());
         patch.set_lfos(&extras.lfos());
         patch.set_fx_order(&extras.fx_order());
@@ -276,9 +277,9 @@ pub fn capture(target: &dyn Target, name: &str) -> Patch {
 /// What a command is about to change.
 enum Watch {
     Param(String, f32, f32),
-    Extras(ExtrasText),
+    Extras(Contents),
     /// A whole patch: the parameters, extras and name.
-    All(Vec<(String, f32)>, Option<ExtrasText>, String),
+    All(Vec<(String, f32)>, Option<Contents>, String),
 }
 
 /// Notes what `command` may change, and which earlier edits it belongs with.
@@ -286,7 +287,7 @@ fn watch(session: &Session, command: &Command) -> Option<(Watch, Group)> {
     let target = &session.target;
     let alone = || Group::Gesture(session.serial.fetch_add(1, Ordering::Relaxed));
     let kind = |name: String| Group::Kind(name);
-    let extras = || target.extras().map(|e| Watch::Extras(e.to_json()));
+    let extras = || target.extras().map(|e| Watch::Extras(e.contents()));
     Some(match command {
         Command::Set { id, value } => {
             let before = target.value(id)?;
@@ -306,7 +307,7 @@ fn watch(session: &Session, command: &Command) -> Option<(Watch, Group)> {
             let values = params
                 .filter_map(|p| Some((p.id.clone(), target.value(&p.id)?)))
                 .collect();
-            let extras = target.extras().map(Extras::to_json);
+            let extras = target.extras().map(Extras::contents);
             (Watch::All(values, extras, target.patch_name()), alone())
         }
         _ => return None,
@@ -316,8 +317,8 @@ fn watch(session: &Session, command: &Command) -> Option<(Watch, Group)> {
 /// The difference between what `watch` saw and what there is now.
 fn edit_since(session: &Session, watch: Watch) -> Edit {
     let target = &session.target;
-    let extras_now = |before: ExtrasText| {
-        let now = target.extras()?.to_json();
+    let extras_now = |before: Contents| {
+        let now = target.extras()?.contents();
         (now != before).then(|| Box::new((before, now)))
     };
     let mut edit = Edit::default();
@@ -352,7 +353,7 @@ fn restore(session: &Session, edit: &Edit, redo: bool) -> Vec<String> {
     // Extras first: an Imported oscillator needs its table.
     if let (Some(both), Some(extras)) = (&edit.extras, target.extras()) {
         let side = if redo { &both.1 } else { &both.0 };
-        problems.extend(extras.restore(side.each_ref().map(String::as_str)));
+        problems.extend(extras.put_back(side.clone()));
     }
     for (id, &(before, after)) in &edit.params {
         if before != after {
@@ -426,7 +427,7 @@ fn editable(session: &Session, slot: &str) -> Result<(usize, UserTable), String>
     if kind as usize == imported_type() {
         let found = extras_of(session)?.tables().remove(&number);
         return found
-            .map(|table| (number, table))
+            .map(|table| (number, UserTable::clone(&table)))
             .ok_or_else(|| format!("{slot} has no imported wavetable yet"));
     }
     let samples = osc::built_in(kind, value("basic.shape"), value("wt.table"));

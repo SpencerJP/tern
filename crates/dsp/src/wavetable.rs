@@ -143,6 +143,10 @@ impl Wavetable {
         &self.data
     }
 
+    pub fn into_data(self) -> Vec<f32> {
+        self.data
+    }
+
     /// A table built somewhere else, such as on another thread that shares no memory with this one.
     /// `None` if this is not what `data` gives. Quick: it copies nothing.
     pub fn from_data(data: Vec<f32>) -> Option<Self> {

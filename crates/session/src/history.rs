@@ -3,19 +3,18 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
+use crate::extras::Contents;
+
 /// Edits of the same kind closer together than this are one step, such as turns of a wheel.
 const JOIN: Duration = Duration::from_millis(600);
 /// The most steps kept.
 const DEPTH: usize = 200;
 
-/// The wavetables, routes, LFO shapes and effect order, as `Extras::to_json` gives them.
-pub type ExtrasText = [String; 5];
-
 /// What one edit changed, each as (before, after).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Edit {
     pub params: BTreeMap<String, (f32, f32)>,
-    pub extras: Option<Box<(ExtrasText, ExtrasText)>>,
+    pub extras: Option<Box<(Contents, Contents)>>,
     pub name: Option<(String, String)>,
 }
 

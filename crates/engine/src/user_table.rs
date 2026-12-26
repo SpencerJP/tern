@@ -9,7 +9,7 @@ use tern_dsp::{FRAME, MAX_FRAMES, Wavetable};
 /// Bytes of 16-bit audio in the largest table.
 const MAX_BYTES: usize = FRAME * MAX_FRAMES * 2;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserTable {
     pub name: String,
     /// Frames of 2048 samples: 16-bit, deflated, then base64.
