@@ -13,7 +13,7 @@ pub use crossover::{Crossover, CrossoverCoefficients};
 pub use delay::DelayLine;
 pub use denormals::FlushToZero;
 pub use eq::{EqBand, EqCoefficients, EqKind};
-pub use fft::fft;
+pub use fft::{Fft, fft};
 pub use filter::{Filter, FilterKind, FilterSettings, MorphCoefficients, MorphFilter, soft_clip};
 pub use halfband::HalfBand;
 pub use random::Random;

@@ -3,7 +3,7 @@
 //! Building one allocates and runs many FFTs, so do it off the audio thread. Reading is
 //! real-time safe.
 
-use crate::fft;
+use crate::Fft;
 
 /// Samples in one cycle.
 pub const FRAME: usize = 2048;
@@ -13,6 +13,8 @@ pub const MAX_FRAMES: usize = 256;
 const GUARD: usize = 3;
 /// Samples read side by side in `Reader::render`.
 const LANES: usize = 8;
+/// Samples in the longest copy of a cycle.
+const LONGEST: usize = 8192;
 
 /// Amplitudes of harmonic number `h`: `(sine, cosine)`.
 pub type Harmonics = Box<dyn Fn(usize) -> (f64, f64)>;
@@ -49,6 +51,18 @@ fn level_tops() -> Vec<usize> {
     tops
 }
 
+/// The copies kept of so many frames, and the samples in them all.
+fn levels(frames: usize) -> (Vec<Level>, usize) {
+    let mut size = 0;
+    let level = |top: usize| {
+        let len = (top * 16).next_power_of_two().clamp(512, LONGEST);
+        let start = size;
+        size += (len + GUARD) * frames;
+        Level { top, len, start }
+    };
+    (level_tops().into_iter().map(level).collect(), size)
+}
+
 impl Wavetable {
     /// One frame for each description of its harmonics.
     pub fn from_harmonics(frames: &[Harmonics]) -> Self {
@@ -67,11 +81,12 @@ impl Wavetable {
 
     /// Cycles of `FRAME` samples. Shorter ones are padded and extra ones ignored.
     pub fn from_frames<F: AsRef<[f32]>>(frames: &[F]) -> Self {
+        let transform = Fft::new(FRAME);
         let spectra = frames.iter().take(MAX_FRAMES).map(|frame| {
             let mut real: Vec<f64> = frame.as_ref().iter().map(|v| f64::from(*v)).collect();
             real.resize(FRAME, 0.0);
             let mut imaginary = vec![0.0; FRAME];
-            fft(&mut real, &mut imaginary);
+            transform.run(&mut real, &mut imaginary);
             (real, imaginary)
         });
         Self::build(spectra.collect())
@@ -83,33 +98,36 @@ impl Wavetable {
             spectra.push((vec![0.0; FRAME], vec![0.0; FRAME]));
         }
         let frames = spectra.len();
-        let mut size = 0;
-        let levels: Vec<Level> = level_tops()
-            .into_iter()
-            .map(|top| {
-                let len = (top * 16).next_power_of_two().clamp(512, 8192);
-                let start = size;
-                size += (len + GUARD) * frames;
-                Level { top, len, start }
-            })
-            .collect();
+        let (levels, size) = levels(frames);
+        let transform = Fft::new(LONGEST);
         let mut data = vec![0.0; size];
         for &Level { top, len, start } in &levels {
-            let copies = data[start..].chunks_exact_mut(len + GUARD);
-            for ((spectrum_real, spectrum_imaginary), copy) in spectra.iter().zip(copies) {
+            let size = (len + GUARD) * frames;
+            // Cycles have no imaginary part, so one transform makes two: the second in that part.
+            let copies = data[start..start + size].chunks_mut((len + GUARD) * 2);
+            for (pair, copies) in spectra.chunks(2).zip(copies) {
                 // An inverse transform is a forward one of the conjugate.
                 let mut real = vec![0.0; len];
                 let mut imaginary = vec![0.0; len];
                 for h in 1..=top {
-                    real[h] = spectrum_real[h];
-                    imaginary[h] = -spectrum_imaginary[h];
-                    real[len - h] = spectrum_real[h];
-                    imaginary[len - h] = spectrum_imaginary[h];
+                    let (re, im) = (pair[0].0[h], pair[0].1[h]);
+                    real[h] = re;
+                    imaginary[h] = -im;
+                    real[len - h] = re;
+                    imaginary[len - h] = im;
+                    if let Some((re, im)) = pair.get(1).map(|second| (second.0[h], second.1[h])) {
+                        real[h] += im;
+                        imaginary[h] += re;
+                        real[len - h] -= im;
+                        imaginary[len - h] += re;
+                    }
                 }
-                fft(&mut real, &mut imaginary);
-                for (i, out) in copy.iter_mut().enumerate() {
-                    // The spectrum was measured over `FRAME` samples.
-                    *out = (real[(i + len - 1) % len] / FRAME as f64) as f32;
+                transform.run(&mut real, &mut imaginary);
+                for (cycle, copy) in [real, imaginary].iter().zip(copies.chunks_mut(len + GUARD)) {
+                    for (i, out) in copy.iter_mut().enumerate() {
+                        // The spectrum was measured over `FRAME` samples.
+                        *out = (cycle[(i + len - 1) % len] / FRAME as f64) as f32;
+                    }
                 }
             }
         }
@@ -118,6 +136,23 @@ impl Wavetable {
             levels,
             data,
         }
+    }
+
+    /// Everything in the table, for `from_data` to make the same one from.
+    pub fn data(&self) -> &[f32] {
+        &self.data
+    }
+
+    /// A table built somewhere else, such as on another thread that shares no memory with this one.
+    /// `None` if this is not what `data` gives. Quick: it copies nothing.
+    pub fn from_data(data: Vec<f32>) -> Option<Self> {
+        let frames = data.len() / levels(1).1;
+        let (levels, size) = levels(frames);
+        ((1..=MAX_FRAMES).contains(&frames) && size == data.len()).then_some(Self {
+            frames,
+            levels,
+            data,
+        })
     }
 
     /// Scales the whole table so that its loudest sample is 1.
@@ -301,5 +336,55 @@ impl Reader<'_> {
         let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
         let c3 = 0.5 * (d - a) + 1.5 * (b - c);
         ((c3 * t + c2) * t + c1) * t + b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use super::*;
+
+    /// Harmonics that differ from frame to frame, in both phases.
+    fn harmonic(frame: usize, h: usize) -> (f64, f64) {
+        let size = 1.0 / (h + frame) as f64;
+        let odd = !h.is_multiple_of(frame + 2);
+        (size, if odd { -0.3 * size } else { size })
+    }
+
+    #[test]
+    fn every_copy_is_the_sum_of_its_harmonics() {
+        // An odd number, so that one is transformed alone.
+        let frames: Vec<Harmonics> = (0..3)
+            .map(|frame| Box::new(move |h| harmonic(frame, h)) as Harmonics)
+            .collect();
+        let table = Wavetable::from_harmonics(&frames);
+        for level in &table.levels {
+            for frame in 0..3 {
+                for i in [0, 1, level.len / 3, level.len + GUARD - 1] {
+                    let phase = (i as f64 - 1.0) / level.len as f64;
+                    let wanted: f64 = (1..=level.top)
+                        .map(|h| {
+                            let (sine, cosine) = harmonic(frame, h);
+                            let (sin, cos) = (TAU * phase * h as f64).sin_cos();
+                            sine * sin + cosine * cos
+                        })
+                        .sum();
+                    let got = table.data[level.start + frame * (level.len + GUARD) + i];
+                    assert!((f64::from(got) - wanted).abs() < 1e-5, "{got} {wanted}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_table_can_be_taken_apart_and_put_together() {
+        let table = Wavetable::from_frames(&[[0.5f32; 100], [-0.5; 100]]);
+        let same = Wavetable::from_data(table.data().to_vec()).unwrap();
+        assert_eq!((same.frames(), same.data()), (2, table.data()));
+        let read = |t: &Wavetable| t.reader(0.01).sample(0.3, 0.6);
+        assert_eq!(read(&same), read(&table));
+        assert!(Wavetable::from_data(Vec::new()).is_none());
+        assert!(Wavetable::from_data(table.data()[1..].to_vec()).is_none());
     }
 }

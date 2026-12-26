@@ -1,37 +1,70 @@
-/// In-place radix-2 FFT. Both slices must have the same length, a power of two.
-pub fn fft(real: &mut [f64], imaginary: &mut [f64]) {
-    let n = real.len();
-    assert!(n.is_power_of_two() && imaginary.len() == n);
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            real.swap(i, j);
-            imaginary.swap(i, j);
+/// An in-place radix-2 FFT with its sines worked out beforehand, which is most of the work. Making
+/// one allocates; running it does not.
+pub struct Fft {
+    /// The cosine and sine of each step of half a turn backwards.
+    turns: Vec<(f64, f64)>,
+}
+
+impl Fft {
+    /// For lengths up to `longest`, a power of two.
+    pub fn new(longest: usize) -> Self {
+        assert!(longest.is_power_of_two());
+        let turn = -std::f64::consts::TAU / longest as f64;
+        let turns = (0..longest / 2).map(|k| {
+            let (sin, cos) = (turn * k as f64).sin_cos();
+            (cos, sin)
+        });
+        Self {
+            turns: turns.collect(),
         }
     }
-    let mut size = 2;
-    while size <= n {
-        let angle = -std::f64::consts::TAU / size as f64;
-        for start in (0..n).step_by(size) {
-            for k in 0..size / 2 {
-                let (sin, cos) = (angle * k as f64).sin_cos();
-                let (a, b) = (start + k, start + k + size / 2);
-                let re = real[b] * cos - imaginary[b] * sin;
-                let im = real[b] * sin + imaginary[b] * cos;
-                real[b] = real[a] - re;
-                imaginary[b] = imaginary[a] - im;
-                real[a] += re;
-                imaginary[a] += im;
+
+    /// Both slices must have the same length, a power of two no longer than `longest`.
+    pub fn run(&self, real: &mut [f64], imaginary: &mut [f64]) {
+        let n = real.len();
+        assert!(n.is_power_of_two() && imaginary.len() == n && n / 2 <= self.turns.len());
+        let mut j = 0;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            if i < j {
+                real.swap(i, j);
+                imaginary.swap(i, j);
             }
         }
-        size *= 2;
+        let mut half = 1;
+        while half < n {
+            let step = self.turns.len() / half;
+            let pairs = real.chunks_exact_mut(half * 2);
+            for (real, imaginary) in pairs.zip(imaginary.chunks_exact_mut(half * 2)) {
+                let (real_a, real_b) = real.split_at_mut(half);
+                let (imaginary_a, imaginary_b) = imaginary.split_at_mut(half);
+                let a = real_a.iter_mut().zip(imaginary_a);
+                let b = real_b.iter_mut().zip(imaginary_b);
+                let turns = self.turns.iter().step_by(step);
+                for (((real_a, imaginary_a), (real_b, imaginary_b)), (cos, sin)) in
+                    a.zip(b).zip(turns)
+                {
+                    let re = *real_b * cos - *imaginary_b * sin;
+                    let im = *real_b * sin + *imaginary_b * cos;
+                    *real_b = *real_a - re;
+                    *imaginary_b = *imaginary_a - im;
+                    *real_a += re;
+                    *imaginary_a += im;
+                }
+            }
+            half *= 2;
+        }
     }
+}
+
+/// One transform. For several, keep an `Fft`.
+pub fn fft(real: &mut [f64], imaginary: &mut [f64]) {
+    Fft::new(real.len()).run(real, imaginary);
 }
 
 #[cfg(test)]
