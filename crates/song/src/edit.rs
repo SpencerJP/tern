@@ -2,6 +2,7 @@
 //! in, so its size depends on the edit and not on the song.
 
 mod clips;
+mod lanes;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -9,13 +10,15 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::document::{
-    Clip, Content, Cycle, FASTEST, Id, Instrument, LONGEST, LOUDEST, MOST_TRACKS, Note, Pattern,
-    QUIETEST, SHORTEST_LOOP, SLOWEST, Song, Track,
+    Clip, Content, Cycle, FASTEST, Id, Instrument, LONGEST, LOUDEST, Lane, MOST_TEMPOS,
+    MOST_TRACKS, Note, Pattern, Point, QUIETEST, SHORTEST_LOOP, SLOWEST, Song, Target, Tempo,
+    Track,
 };
 pub use clips::{NewClip, Place, Span};
 
 /// The most steps kept for undo.
 const STEPS: usize = 500;
+const NO_TEMPO: &str = "there is no such tempo change, or it is the first";
 /// The most letters in a track's name.
 pub(crate) const LONGEST_NAME: usize = 60;
 
@@ -71,8 +74,14 @@ pub enum Edit {
         cycle: u32,
         fill: bool,
     },
-    #[serde(rename = "tempo")]
-    Tempo { bpm: f64 },
+    /// The tempo from a time on, until the next change.
+    #[serde(rename = "tempo.set")]
+    SetTempo { at: u32, bpm: f64 },
+    #[serde(rename = "tempo.move")]
+    MoveTempo { from: u32, to: u32 },
+    /// The one before it goes on. The first cannot be removed or moved.
+    #[serde(rename = "tempo.remove")]
+    RemoveTempo { at: u32 },
     /// The part that repeats.
     #[serde(rename = "loop")]
     Loop { start: u32, end: u32, on: bool },
@@ -84,6 +93,24 @@ pub enum Edit {
     /// `to` is its place in the list, from 0. Past the end is the bottom.
     #[serde(rename = "track.move")]
     MoveTrack { track: Id, to: u32 },
+    /// Automates one more thing.
+    #[serde(rename = "lane.add")]
+    AddLane {
+        track: Id,
+        target: Target,
+        points: Vec<Point>,
+    },
+    #[serde(rename = "lane.remove")]
+    RemoveLane { lane: Id },
+    /// Puts `points`, by time, in place of those from `start` to `end`, both included. A lane that
+    /// has none left is removed.
+    #[serde(rename = "lane.draw")]
+    DrawLane {
+        lane: Id,
+        start: u32,
+        end: u32,
+        points: Vec<Point>,
+    },
     #[serde(rename = "track.set")]
     SetTrack { track: Id, settings: Settings },
     /// Which stored patch a track plays. Not a step to undo: the synth has an undo of its own.
@@ -101,9 +128,24 @@ enum Change {
         put: Vec<Note>,
     },
     Clips(clips::Clips),
+    /// The whole list, which is short.
     Tempo {
-        from: f64,
-        to: f64,
+        from: Vec<Tempo>,
+        to: Vec<Tempo>,
+    },
+    /// A lane that was taken out of a track or put in, and its place there.
+    Lane {
+        track: Id,
+        at: usize,
+        out: Option<Box<Lane>>,
+        put: Option<Box<Lane>>,
+    },
+    /// The points that were there between two times, and those there now.
+    Points {
+        lane: Id,
+        span: (u32, u32),
+        out: Vec<Point>,
+        put: Vec<Point>,
     },
     Loop {
         from: Option<Cycle>,
@@ -138,7 +180,8 @@ impl Change {
             Self::Loop { from, to } => from == to,
             Self::Moved { from, to } => from == to,
             Self::Set { from, to, .. } => from == to,
-            Self::Added { .. } | Self::Removed { .. } => false,
+            Self::Points { out, put, .. } => out == put,
+            Self::Added { .. } | Self::Removed { .. } | Self::Lane { .. } => false,
         }
     }
 
@@ -152,6 +195,28 @@ impl Change {
             Self::Clips(clips) => Self::Clips(clips.reversed()),
             Self::Tempo { from, to } => Self::Tempo { from: to, to: from },
             Self::Loop { from, to } => Self::Loop { from: to, to: from },
+            Self::Lane {
+                track,
+                at,
+                out,
+                put,
+            } => Self::Lane {
+                track,
+                at,
+                out: put,
+                put: out,
+            },
+            Self::Points {
+                lane,
+                span,
+                out,
+                put,
+            } => Self::Points {
+                lane,
+                span,
+                out: put,
+                put: out,
+            },
             Self::Added { at, track } => Self::Removed { at, track },
             Self::Removed { at, track } => Self::Added { at, track },
             Self::Moved { from, to } => Self::Moved { from: to, to: from },
@@ -173,10 +238,12 @@ struct Step {
 /// What the page needs to know after an edit.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Done {
-    /// The notes or clips it made, in the order they were asked for, or the track.
+    /// The notes or clips it made, in the order they were asked for, or the track or the lane.
     pub ids: Vec<Id>,
     /// The tracks whose notes are different now, or that are new.
     pub tracks: Vec<Id>,
+    /// The tracks whose automation is different now.
+    pub lanes: Vec<Id>,
 }
 
 /// A song being worked on. It always keeps the rules a song read from a file does.
@@ -195,6 +262,12 @@ fn check(note: &Note, pattern: &Pattern) -> Result<(), String> {
         return Err("the note is past the end of its clip".into());
     }
     Ok(())
+}
+
+/// The places in the list of the points from `start` to `end`, both included.
+fn point_in(points: &[Point], start: u32, end: u32) -> std::ops::Range<usize> {
+    let from = points.partition_point(|p| p.at < start);
+    from..points.partition_point(|p| p.at <= end).max(from)
 }
 
 fn settings(track: &Track) -> Settings {
@@ -334,15 +407,29 @@ impl Editor {
             Edit::TrimClips { clips } => self.trim_clips(&clips)?,
             Edit::RemoveClips { clips } => self.remove_clips(&clips)?,
             Edit::LoopClip { clip, cycle, fill } => self.loop_clip(clip, cycle, fill)?,
-            Edit::Tempo { bpm } => {
-                if !bpm.is_finite() {
-                    return Err("the tempo is not a number".into());
-                }
-                Change::Tempo {
-                    from: self.song.tempo[0].bpm,
-                    to: bpm.clamp(SLOWEST, FASTEST),
-                }
+            Edit::SetTempo { at, bpm } => self.set_tempo(None, at, Some(bpm))?,
+            Edit::MoveTempo { from, to } => {
+                let tempo = self.song.tempo.iter().find(|t| t.at == from);
+                let bpm = tempo.ok_or(NO_TEMPO)?.bpm;
+                self.set_tempo(Some(from), to, Some(bpm))?
             }
+            Edit::RemoveTempo { at } => self.set_tempo(Some(at), at, None)?,
+            Edit::AddLane {
+                track,
+                target,
+                points,
+            } => {
+                let (change, lane) = self.add_lane(track, target, points)?;
+                ids.push(lane);
+                change
+            }
+            Edit::RemoveLane { lane } => self.remove_lane(lane)?,
+            Edit::DrawLane {
+                lane,
+                start,
+                end,
+                points,
+            } => self.draw_lane(lane, (start, end), points)?,
             Edit::Loop { start, end, on } => {
                 if end > LONGEST || end.saturating_sub(start) < SHORTEST_LOOP {
                     return Err("the loop must end after it starts".into());
@@ -402,10 +489,10 @@ impl Editor {
         };
         let mut done = Done {
             ids,
-            tracks: Vec::new(),
+            ..Done::default()
         };
         if !change.is_empty() {
-            done.tracks = self.apply(&change);
+            self.apply(&change, &mut done);
             self.undone.clear();
             // A slider sends every place it passes. Only where it ends is worth keeping.
             if joined
@@ -435,6 +522,31 @@ impl Editor {
             self.done.push_back(Step { change, joined });
         }
         Ok(done)
+    }
+
+    /// Takes out the change at `out`, and puts one at `at` if there is a `bpm`.
+    fn set_tempo(&self, out: Option<u32>, at: u32, bpm: Option<f64>) -> Result<Change, String> {
+        let from = self.song.tempo.clone();
+        let mut to = from.clone();
+        if let Some(out) = out {
+            // Without the first there would be no tempo at the start.
+            if out == 0 || at == 0 || !from.iter().any(|t| t.at == out) {
+                return Err(NO_TEMPO.into());
+            }
+            to.retain(|t| t.at != out);
+        }
+        if let Some(bpm) = bpm {
+            if !bpm.is_finite() || at > LONGEST {
+                return Err("that is not a tempo".into());
+            }
+            to.retain(|t| t.at != at);
+            let bpm = bpm.clamp(SLOWEST, FASTEST);
+            to.insert(to.partition_point(|t| t.at < at), Tempo { at, bpm });
+        }
+        if to.len() > MOST_TEMPOS {
+            return Err(format!("a song has at most {MOST_TEMPOS} tempo changes"));
+        }
+        Ok(Change::Tempo { from, to })
     }
 
     /// Works out what it takes to put `new` in place of the notes in `old`, all of which must be
@@ -476,26 +588,58 @@ impl Editor {
         })
     }
 
-    /// Returns the tracks whose notes it changed.
-    fn apply(&mut self, change: &Change) -> Vec<Id> {
+    /// Adds the tracks whose notes or automation it changed.
+    fn apply(&mut self, change: &Change, done: &mut Done) {
         match change {
             Change::Notes { clip, out, put } => {
                 let Some((track, pattern)) = self.pattern(*clip) else {
-                    return Vec::new();
+                    return;
                 };
                 let out: HashSet<Id> = out.iter().map(|n| n.id).collect();
                 pattern.notes.retain(|n| !out.contains(&n.id));
                 pattern.notes.extend(put);
                 pattern.settle();
-                return vec![track];
+                done.tracks.push(track);
             }
-            Change::Clips(clips) => return clips.apply(&mut self.song.tracks),
-            Change::Tempo { to, .. } => self.song.tempo[0].bpm = *to,
+            Change::Clips(clips) => done.tracks.extend(clips.apply(&mut self.song.tracks)),
+            Change::Tempo { to, .. } => self.song.tempo.clone_from(to),
+            Change::Lane {
+                track,
+                at,
+                out,
+                put,
+            } => {
+                let mut tracks = self.song.tracks.iter_mut();
+                let Some(t) = tracks.find(|t| t.id == *track) else {
+                    return;
+                };
+                if let Some(out) = out {
+                    t.lanes.retain(|l| l.id != out.id);
+                }
+                if let Some(put) = put {
+                    t.lanes.insert((*at).min(t.lanes.len()), (**put).clone());
+                }
+                done.lanes.push(*track);
+            }
+            Change::Points {
+                lane,
+                span: (start, end),
+                put,
+                ..
+            } => {
+                if let Ok((track, at)) = self.find_lane(*lane) {
+                    let track = &mut self.song.tracks[track];
+                    let points = &mut track.lanes[at].points;
+                    let range = point_in(points, *start, *end);
+                    points.splice(range, put.iter().copied());
+                    done.lanes.push(track.id);
+                }
+            }
             Change::Loop { to, .. } => self.song.cycle = *to,
             Change::Added { at, track } => {
                 let at = (*at).min(self.song.tracks.len());
                 self.song.tracks.insert(at, (**track).clone());
-                return vec![track.id];
+                done.tracks.push(track.id);
             }
             Change::Removed { track, .. } => self.song.tracks.retain(|t| t.id != track.id),
             Change::Moved { from, to } => {
@@ -510,42 +654,40 @@ impl Editor {
                 }
             }
         }
-        Vec::new()
     }
 
     /// Does nothing if there is nothing to undo.
     pub fn undo(&mut self) -> Done {
-        let mut tracks = Vec::new();
+        let mut done = Done::default();
         while let Some(step) = self.done.pop_back() {
-            tracks.extend(self.apply(&step.change.clone().reversed()));
+            self.apply(&step.change.clone().reversed(), &mut done);
             let more = step.joined;
             self.undone.push(step);
             if !more {
                 break;
             }
         }
-        Self::changed(tracks)
+        Self::changed(done)
     }
 
     pub fn redo(&mut self) -> Done {
-        let mut tracks = Vec::new();
+        let mut done = Done::default();
         while let Some(step) = self.undone.pop() {
-            tracks.extend(self.apply(&step.change));
+            self.apply(&step.change, &mut done);
             self.done.push_back(step);
             if !self.undone.last().is_some_and(|s| s.joined) {
                 break;
             }
         }
-        Self::changed(tracks)
+        Self::changed(done)
     }
 
-    fn changed(mut tracks: Vec<Id>) -> Done {
-        tracks.sort_unstable();
-        tracks.dedup();
-        Done {
-            ids: Vec::new(),
-            tracks,
+    fn changed(mut done: Done) -> Done {
+        for tracks in [&mut done.tracks, &mut done.lanes] {
+            tracks.sort_unstable();
+            tracks.dedup();
         }
+        done
     }
 
     pub fn clip(&self, id: Id) -> Option<&Clip> {
@@ -617,6 +759,84 @@ mod tests {
         assert_eq!(places(&editor), [(0, 960, 60), (1920, 240, 60)]);
     }
 
+    fn point(at: u32, value: f32) -> Point {
+        Point { at, value }
+    }
+
+    fn lane(points: Vec<Point>) -> Edit {
+        Edit::AddLane {
+            track: 1,
+            target: Target::Volume,
+            points,
+        }
+    }
+
+    fn drawn(editor: &Editor) -> Vec<(u32, f32)> {
+        let lanes = editor.song().tracks[0].lanes.iter();
+        let points = lanes.flat_map(|l| &l.points);
+        points.map(|p| (p.at, p.value)).collect()
+    }
+
+    #[test]
+    fn a_lane_is_drawn_a_stretch_at_a_time() {
+        let mut editor = editor();
+        let first = lane(vec![point(0, 0.0), point(960, 1.0)]);
+        let done = editor.edit(first).unwrap();
+        let id = done.ids[0];
+        assert_eq!((done.tracks, done.lanes), (vec![], vec![1]));
+        assert!(editor.edit(lane(vec![point(0, 0.0)])).is_err(), "twice");
+        let draw = |editor: &mut Editor, start, end, points: &[Point]| {
+            let points = points.to_vec();
+            editor.edit(Edit::DrawLane {
+                lane: id,
+                start,
+                end,
+                points,
+            })
+        };
+        // The last is moved to the middle, past nothing.
+        draw(&mut editor, 480, 960, &[point(480, 0.5)]).unwrap();
+        // A jump after it, and then the first is taken away.
+        draw(&mut editor, 700, 700, &[point(700, 0.6), point(700, 0.1)]).unwrap();
+        draw(&mut editor, 0, 0, &[]).unwrap();
+        assert_eq!(drawn(&editor), [(480, 0.5), (700, 0.6), (700, 0.1)]);
+        assert!(draw(&mut editor, 0, 10, &[point(11, 0.5)]).is_err());
+        assert_eq!(editor.undo().lanes, [1]);
+        editor.undo();
+        assert_eq!(drawn(&editor), [(0, 0.0), (480, 0.5)]);
+        // One with nothing left is gone, and comes back whole.
+        draw(&mut editor, 0, 9999, &[]).unwrap();
+        assert!(editor.song().tracks[0].lanes.is_empty());
+        editor.undo();
+        assert_eq!(editor.song().tracks[0].lanes[0].id, id);
+        assert_eq!(drawn(&editor), [(0, 0.0), (480, 0.5)]);
+    }
+
+    #[test]
+    fn the_tempo_changes_along_the_song() {
+        let mut editor = editor();
+        let tempos = |editor: &Editor| -> Vec<_> {
+            let tempos = editor.song().tempo.iter();
+            tempos.map(|t| (t.at, t.bpm)).collect()
+        };
+        for (at, bpm) in [(3840, 90.0), (0, 100.0), (1920, 5000.0), (3840, 80.0)] {
+            editor.edit(Edit::SetTempo { at, bpm }).unwrap();
+        }
+        let all = [(0, 100.0), (1920, FASTEST), (3840, 80.0)];
+        assert_eq!(tempos(&editor), all);
+        // Onto another, which it takes the place of.
+        let onto = Edit::MoveTempo {
+            from: 1920,
+            to: 3840,
+        };
+        editor.edit(onto).unwrap();
+        assert_eq!(tempos(&editor), [(0, 100.0), (3840, FASTEST)]);
+        editor.undo();
+        assert_eq!(tempos(&editor), all);
+        editor.edit(Edit::RemoveTempo { at: 1920 }).unwrap();
+        assert_eq!(tempos(&editor), [(0, 100.0), (3840, 80.0)]);
+    }
+
     #[test]
     fn a_wrong_edit_changes_nothing() {
         let mut editor = editor();
@@ -645,7 +865,29 @@ mod tests {
                 clip: CLIP,
                 ids: vec![ids[0], 999],
             },
-            Edit::Tempo { bpm: f64::NAN },
+            Edit::SetTempo {
+                at: 0,
+                bpm: f64::NAN,
+            },
+            Edit::MoveTempo { from: 0, to: 9 },
+            Edit::MoveTempo { from: 5, to: 9 },
+            Edit::RemoveTempo { at: 0 },
+            lane(vec![]),
+            lane(vec![point(0, f32::NAN)]),
+            lane(vec![point(9, 0.5), point(0, 0.5)]),
+            lane(vec![point(LONGEST + 1, 0.5)]),
+            Edit::AddLane {
+                track: 1,
+                target: Target::Unknown(serde_json::json!({ "kind": "x" })),
+                points: vec![point(0, 0.5)],
+            },
+            Edit::RemoveLane { lane: 1 },
+            Edit::DrawLane {
+                lane: 1,
+                start: 0,
+                end: 9,
+                points: vec![],
+            },
             Edit::Loop {
                 start: 10,
                 end: 5,
@@ -692,7 +934,30 @@ mod tests {
                 // The track with the clip stays; any other can go.
                 let tracks = &editor.song().tracks;
                 let any = tracks[dice(tracks.len() as u32) as usize].clone();
-                let edit = match dice(10) {
+                let lanes: Vec<Id> = any.lanes.iter().map(|l| l.id).collect();
+                let edit = match dice(14) {
+                    10 | 11 if lanes.is_empty() => Edit::AddLane {
+                        track: any.id,
+                        target: Target::Param {
+                            param: format!("p{}", dice(2)),
+                        },
+                        points: vec![point(dice(9), 0.5), point(9, 0.25)],
+                    },
+                    10 | 11 => {
+                        let start = dice(12);
+                        let end = start + dice(6);
+                        Edit::DrawLane {
+                            lane: lanes[0],
+                            start,
+                            end,
+                            points: (0..dice(3)).map(|i| point(end, i as f32 / 4.0)).collect(),
+                        }
+                    }
+                    12 if !lanes.is_empty() => Edit::RemoveLane { lane: lanes[0] },
+                    13 => Edit::SetTempo {
+                        at: dice(5),
+                        bpm: f64::from(20 + dice(200)),
+                    },
                     6 => Edit::AddTrack {
                         after: (dice(2) == 0).then_some(any.id),
                     },
@@ -731,7 +996,8 @@ mod tests {
                         clip: CLIP,
                         ids: some.iter().map(|n| n.id).collect(),
                     },
-                    _ => Edit::Tempo {
+                    _ => Edit::SetTempo {
+                        at: 0,
                         bpm: f64::from(20 + dice(200)),
                     },
                 };
@@ -760,10 +1026,11 @@ mod tests {
     #[test]
     fn a_new_edit_forgets_what_was_undone_and_no_change_is_no_step() {
         let mut editor = editor();
-        editor.edit(Edit::Tempo { bpm: 90.0 }).unwrap();
+        let tempo = |bpm| Edit::SetTempo { at: 0, bpm };
+        editor.edit(tempo(90.0)).unwrap();
         editor.undo();
-        let tempo = editor.song().tempo[0].bpm;
-        editor.edit(Edit::Tempo { bpm: tempo }).unwrap();
+        let before = editor.song().tempo[0].bpm;
+        editor.edit(tempo(before)).unwrap();
         assert!(!editor.can_undo() && editor.can_redo());
         add(&mut editor, &[new(0, 10, 60)]);
         assert!(editor.can_undo() && !editor.can_redo());

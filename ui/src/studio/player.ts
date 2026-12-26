@@ -8,10 +8,22 @@ import type { Patches } from "./files";
 import { changed, keepSound, library, save } from "./saving";
 import { settings } from "./settings";
 import type { SongInfo, TrackInfo } from "./generated/song";
-import { edit, follow, played, song, songFile, TICKS, trackFile } from "./song";
+import { forgetLanes, keyOf, showLane } from "./lanes";
+import {
+  automation,
+  beatsIn,
+  edit,
+  follow,
+  played,
+  song,
+  songFile,
+  TICKS,
+  tempos,
+  trackFile,
+} from "./song";
 
 type FromWorklet =
-  | { kind: "presets" | "warnings" | "levels"; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: "presets" | "warnings" | "levels" | "taken"; bytes: Uint8Array<ArrayBuffer> }
   | { kind: "messages" | "sound"; track: number; bytes: Uint8Array<ArrayBuffer> }
   | { kind: "opened" }
   | { kind: "flushed" }
@@ -74,6 +86,9 @@ function open(track: number) {
         }
         if (type !== "preset.load") presetList = undefined;
       } else if (text.includes('"type":"note.')) to = aim(text, track);
+      else if (text.includes('"type":"gesture.begin"')) {
+        showLane(track, (JSON.parse(text) as { id: string }).id);
+      }
       post({ to: "synth", track: to, bytes: encoder.encode(text) });
     },
     close() {},
@@ -190,6 +205,29 @@ export function seek(tick: number) {
 /** Where playing starts, in ticks. */
 export const mark = () => from;
 
+/** Where the song is while it plays, or would start from, in ticks. */
+export const here = () => (playing ? playhead() : from);
+
+let taken: ReadonlySet<number> = new Set();
+const watching = new Set<() => void>();
+
+/** The lanes whose controls someone has moved by hand, which leaves the lanes without effect. */
+export const takenOver = {
+  subscribe(listener: () => void) {
+    watching.add(listener);
+    return () => void watching.delete(listener);
+  },
+  get: () => taken,
+};
+
+function setTaken(lanes: Iterable<number>) {
+  taken = new Set(lanes);
+  for (const listener of watching) listener();
+}
+
+/** Has automation move everything again. Playing does too. */
+export const backToLanes = () => post({ to: "give back" });
+
 /** The end of the last clip, in ticks. */
 function end() {
   const tracks = song.get()?.info.tracks ?? [];
@@ -212,8 +250,8 @@ export function heard(at = performance.now()): number {
 function placeAt(time: number) {
   const place = places.findLast((p) => p.time <= time) ?? places[0];
   if (!place?.playing) return undefined;
-  const { bpm } = song.get()!.info;
-  return { place, since: (Math.max(0, time - place.time) * bpm) / 60 };
+  const { tempo } = song.get()!.info;
+  return { place, since: beatsIn(tempo, place.beat, Math.max(0, time - place.time), place.wait) };
 }
 
 /** Where the song is as it is heard, in ticks. */
@@ -221,7 +259,7 @@ export function playhead(time = heard()): number {
   const found = playing ? placeAt(time) : undefined;
   if (!found) return from;
   const { place, since } = found;
-  const tick = (place.beat + since) * TICKS;
+  const tick = (place.beat + Math.max(0, since - place.wait)) * TICKS;
   const loop = song.get()?.info.loop;
   if (loop?.on && place.beat * TICKS < loop.end && tick >= loop.end) {
     return loop.start + ((tick - loop.end) % (loop.end - loop.start));
@@ -280,6 +318,8 @@ function take(message: FromWorklet) {
     return;
   }
   if (message.kind === "levels") return takeLevels(message.bytes);
+  // How many there are, and then each.
+  if (message.kind === "taken") return setTaken(new Uint32Array(message.bytes.buffer).subarray(1));
   const text = decoder.decode(message.bytes);
   if (message.kind === "sound") {
     const kept = keep(message.track, text).catch(couldNotSave);
@@ -414,6 +454,8 @@ const metronome = () => post({ to: "metronome", on: settings.get().metronome });
 function sendWhole(tracks: readonly TrackInfo[]) {
   from = 0;
   places = [];
+  setTaken([]);
+  forgetLanes();
   peaks.clear();
   holding.clear();
   const track = song.get()?.track?.id ?? 0;
@@ -432,7 +474,7 @@ export function followSong() {
     const track = song.get()?.track?.id ?? 0;
     if (track !== link.track) show(track);
   });
-  follow(({ tracks, info, fresh: other }) => {
+  follow(({ tracks, lanes, info, fresh: other }) => {
     if (other) {
       sent = info;
       return sendWhole(info.tracks);
@@ -448,6 +490,10 @@ export function followSong() {
         post({ to: "add", track: id, bytes: whole(trackFile(id), [track]) });
       } else if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
         post({ to: "strip", track: id, gain, pan, mute, solo });
+        // The player will say the same. Until then the slider would jump back to the lane.
+        const moved = [gain !== was.gain_db && "volume", pan !== was.pan && "pan"];
+        const mine = track.lanes.filter((l) => moved.includes(keyOf(l.target)));
+        if (node && mine.length) setTaken([...taken, ...mine.map((l) => l.id)]);
       }
     }
     for (const track of before.keys()) post({ to: "remove", track });
@@ -456,7 +502,13 @@ export function followSong() {
       const bytes = played(track);
       node?.port.postMessage({ to: "notes", track, bytes }, [bytes.buffer]);
     }
-    if (info.bpm !== sent?.bpm) post({ to: "tempo", bpm: info.bpm });
+    for (const track of lanes) {
+      if (!fresh.has(track) && info.tracks.some((t) => t.id === track)) {
+        post({ to: "lanes", track, bytes: automation(track) });
+      }
+    }
+    const changes = (song?: SongInfo) => JSON.stringify(song?.tempo);
+    if (changes(info) !== changes(sent)) post({ to: "tempo", bytes: tempos() });
     const { start, end, on } = info.loop ?? { start: 0, end: 0, on: false };
     const loop = sent?.loop;
     if (start !== loop?.start || end !== loop.end || on !== loop.on) {

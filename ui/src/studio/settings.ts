@@ -30,6 +30,8 @@ export type Settings = {
   snap: number;
   grid: number;
   metronome: boolean;
+  /** Whether the timeline shows automation, to draw it, in place of the clips. */
+  automation: boolean;
   /** Whether the velocities are on show under the notes. */
   velocity: boolean;
 };
@@ -37,7 +39,14 @@ export type Settings = {
 const KEY = "tern-studio";
 
 const roomy = window.matchMedia("(min-height: 640px) and (min-width: 720px)").matches;
-const usual: Settings = { tool: "draw", snap: 240, grid: BAR, metronome: false, velocity: roomy };
+const usual: Settings = {
+  tool: "draw",
+  snap: 240,
+  grid: BAR,
+  metronome: false,
+  automation: false,
+  velocity: roomy,
+};
 
 function read(): Settings {
   try {

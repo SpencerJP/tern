@@ -9,7 +9,10 @@ mod midi;
 pub mod page;
 mod tempo;
 
-pub use compile::{MOST_NOTES, Played, compile};
+pub use compile::{
+    MOST_NOTES, Played, compile, lanes_from_bytes, lanes_to_bytes, tempos_from_bytes,
+    tempos_to_bytes,
+};
 pub use document::*;
 pub use edit::{Done, Edit, Editor, NewClip, NewNote, Place, Settings, Span};
 pub use midi::{from_midi, to_midi};

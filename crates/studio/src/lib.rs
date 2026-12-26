@@ -4,11 +4,13 @@
 pub mod bounce;
 pub mod builder;
 mod click;
+mod lane;
 mod load;
 pub mod page;
 mod player;
 mod track;
 
-pub use load::{Loaded, add, load, open, render};
+pub use lane::{Lane, Target};
+pub use load::{Loaded, add, lanes, load, open, render};
 pub use player::Player;
 pub use track::{Silence, Source, Strip};

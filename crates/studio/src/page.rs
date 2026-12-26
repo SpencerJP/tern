@@ -8,11 +8,12 @@
 
 use std::{cell::RefCell, sync::Arc, time::Duration};
 
-use tern_protocol::{Command, InstanceInfo, Request, ServerMessage};
+use tern_engine::layout;
+use tern_protocol::{Command, InstanceInfo, LiveValue, Request, ServerMessage};
 use tern_session::{Connection, Extras, Kept, Session, Target, edits, synth::Synth};
-use tern_song::{File, Id, Played, Tempo, TempoMap};
+use tern_song::{File, Id, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
 
-use crate::{Player, Strip, add, builder, open};
+use crate::{Lane, Player, Strip, Target as Moved, add, builder, lanes, open};
 
 /// The browser's block.
 const BLOCK: usize = 128;
@@ -20,6 +21,9 @@ const BLOCK: usize = 128;
 const QUIET: Duration = Duration::from_secs(1);
 /// Blocks for a removed track to fade out in, enough at any rate.
 const FADE: u32 = 10;
+/// Looks for news between two times that automated knobs are told their numbers. Their dials move
+/// at every look; the numbers have the whole editor drawn again.
+const NUMBERS_EVERY: u32 = 8;
 /// Longest input: a song with patches, some with large wavetables.
 const LONGEST: usize = 1 << 26;
 
@@ -33,6 +37,75 @@ struct Desk {
     edited: Option<Duration>,
     /// Requests to see a table that is still being built.
     looks: Vec<String>,
+    shown: Shown,
+}
+
+/// What the editor has been told of automation.
+#[derive(Default)]
+struct Shown {
+    /// Where the synth last said modulation has its knobs.
+    live: Vec<LiveValue>,
+    /// Where automation has them, by parameter: as dials, and as numbers.
+    dials: Vec<(usize, f32)>,
+    numbers: Vec<(usize, f32)>,
+    looks: u32,
+}
+
+impl Shown {
+    /// Has the editor's knobs follow automation. `now` is where it has each parameter that it
+    /// moves, and `own` the value that a parameter has without it.
+    fn follow(
+        &mut self,
+        news: &mut Vec<ServerMessage>,
+        now: Vec<(usize, f32)>,
+        own: impl Fn(&str) -> Option<f32>,
+    ) {
+        let id = |index: usize| layout().params.get(index).map(|p| p.id.clone());
+        let mut moved = now != self.dials;
+        news.retain(|message| match message {
+            ServerMessage::Live { values } => {
+                self.live.clone_from(values);
+                moved = true;
+                false
+            }
+            _ => true,
+        });
+        if moved {
+            let mut values = self.live.clone();
+            for (index, value) in &now {
+                // Modulation starts from where automation is, so it knows better.
+                if let Some(id) = id(*index)
+                    && !values.iter().any(|v| v.id == id)
+                {
+                    values.push(LiveValue { id, value: *value });
+                }
+            }
+            news.push(ServerMessage::Live { values });
+        }
+        for (index, _) in &self.numbers {
+            // Its own again.
+            if !now.iter().any(|(i, _)| i == index)
+                && let Some(id) = id(*index)
+                && let Some(value) = own(&id)
+            {
+                news.push(ServerMessage::Changed { id, value });
+            }
+        }
+        self.numbers
+            .retain(|(i, _)| now.iter().any(|(n, _)| n == i));
+        self.looks += 1;
+        if self.looks >= NUMBERS_EVERY {
+            self.looks = 0;
+            for (index, value) in now.iter().filter(|n| !self.numbers.contains(n)) {
+                if let Some(id) = id(*index) {
+                    let value = *value;
+                    news.push(ServerMessage::Changed { id, value });
+                }
+            }
+            self.numbers.clone_from(&now);
+        }
+        self.dials = now;
+    }
 }
 
 impl Desk {
@@ -69,6 +142,8 @@ struct Page {
     jobs: Vec<Job>,
     last_job: u32,
     arriving: Option<Arriving>,
+    /// The lanes that the page knows someone has taken over from.
+    taken: Vec<Id>,
     input: Vec<u8>,
     output: Vec<u8>,
     left: [f32; BLOCK],
@@ -150,6 +225,7 @@ impl Page {
                 client,
                 edited: None,
                 looks: Vec::new(),
+                shown: Shown::default(),
             }
         });
         self.desks.extend(desks);
@@ -213,6 +289,7 @@ pub extern "C" fn studio_start(rate: f32) {
         jobs: Vec::new(),
         last_job: 0,
         arriving: None,
+        taken: Vec::new(),
         input: Vec::new(),
         output: Vec::new(),
         left: [0.0; BLOCK],
@@ -348,13 +425,7 @@ pub extern "C" fn studio_add() -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_remove(track: Id) {
     with(|page| {
-        let gone = Strip {
-            gain_db: 0.0,
-            pan: 0.0,
-            mute: true,
-            solo: false,
-        };
-        if page.player.set_strip(track, gone) && page.leaving.iter().all(|(id, _)| *id != track) {
+        if page.player.silence(track) && page.leaving.iter().all(|(id, _)| *id != track) {
             page.leaving.push((track, FADE));
         }
         page.forget(track);
@@ -383,6 +454,7 @@ pub extern "C" fn studio_choose(track: Id) {
         if let Some(desk) = page.desks.iter_mut().find(|d| d.track == track) {
             desk.client = desk.session.connect();
             desk.looks.clear();
+            desk.shown = Shown::default();
         }
     });
 }
@@ -412,14 +484,49 @@ pub extern "C" fn studio_notes(track: Id) {
     });
 }
 
+/// Gives a track the automation in the input, as `song_lanes` says it. Returns as `studio_open`.
 #[unsafe(no_mangle)]
-pub extern "C" fn studio_tempo(bpm: f64) {
+pub extern "C" fn studio_lanes(track: Id) -> usize {
     with(|page| {
-        if bpm.is_finite() {
-            let map = TempoMap::new(&[Tempo { at: 0, bpm }]);
-            drop(page.player.swap_tempo(map));
-        }
+        let (lanes, warnings) = lanes(&lanes_from_bytes(&page.input));
+        drop(page.player.swap_lanes(track, lanes));
+        page.say(&warnings.join("\n"))
+    })
+}
+
+/// Gives the song the tempos in the input, as `song_tempo` says them.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_tempo() {
+    with(|page| {
+        let mut tempos = tempos_from_bytes(&page.input);
+        tempos.retain(|t| t.bpm.is_finite());
+        drop(page.player.swap_tempo(TempoMap::new(&tempos)));
     });
+}
+
+/// Has automation move again what was taken over from it by hand. Playing does too.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_give_back() {
+    with(|page| page.player.give_back());
+}
+
+/// The lanes that someone has taken over from, if they are others than at the last call: how many,
+/// and then their IDs, as 32-bit numbers. Returns the length.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_taken() -> usize {
+    with(|page| {
+        if page.player.taken().eq(page.taken.iter().copied()) {
+            return 0;
+        }
+        page.taken.clear();
+        page.taken.extend(page.player.taken());
+        page.output.clear();
+        let count = page.taken.len() as u32;
+        for word in std::iter::once(&count).chain(&page.taken) {
+            page.output.extend_from_slice(&word.to_le_bytes());
+        }
+        page.output.len()
+    })
 }
 
 /// The part to repeat, in ticks. The same number twice for none.
@@ -489,6 +596,11 @@ pub extern "C" fn studio_receive(track: Id, now_ms: f64) -> usize {
         let reply = desk.session.receive(&mut desk.client, &text, now);
         if command.is_some_and(edits) && !matches!(reply, ServerMessage::Error { .. }) {
             desk.edited = Some(now);
+            if let Some(Command::Set { id, .. }) = command
+                && let Some(index) = layout().index_of(id)
+            {
+                page.player.take_over(track, Moved::Param(index));
+            }
         }
         page.tell(&[reply])
     })
@@ -510,6 +622,10 @@ pub extern "C" fn studio_changes(track: Id) -> usize {
                 news.push(reply);
             }
         }
+        let lanes = page.player.lanes(track).iter();
+        let now = lanes.filter(|l| !l.taken).filter_map(Lane::param).collect();
+        let synth = &desk.synth;
+        desk.shown.follow(&mut news, now, |id| synth.value(id));
         page.tell(&news)
     })
 }
@@ -689,6 +805,88 @@ mod tests {
         assert_eq!(studio_beat(), 1.0);
         give(b"nonsense");
         assert!(said(studio_open()).contains("not a song file"));
+    }
+
+    #[test]
+    fn a_knob_follows_automation_until_it_is_turned() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        studio_open();
+        studio_choose(2);
+        let lane = tern_song::Lane {
+            id: 40,
+            target: tern_song::Target::Param {
+                param: "master.gain".into(),
+            },
+            points: [(0, 0.0), (1920, 0.5)]
+                .map(|(at, value)| tern_song::Point { at, value })
+                .to_vec(),
+        };
+        give(&tern_song::lanes_to_bytes(&[lane]));
+        assert_eq!(studio_lanes(2), 0);
+        assert_eq!(studio_taken(), 0);
+        studio_play();
+        let mut news = String::new();
+        let mut look = |blocks: usize| {
+            loudest(blocks);
+            news = said(studio_changes(2));
+            news.clone()
+        };
+        let first = look(6);
+        assert!(first.contains(r#""type":"live""#) && first.contains("master.gain"));
+        assert!(!first.contains(r#""type":"changed""#), "{first}");
+        let numbers: usize = (0..16)
+            .map(|_| look(6).matches(r#""type":"changed""#).count())
+            .sum();
+        assert_eq!(numbers, 2);
+
+        let turn = r#"{"seq":2,"type":"set","id":"master.gain","value":-3}"#;
+        ask(2, turn, 0.0);
+        assert_eq!(studio_taken(), 8);
+        assert_eq!(studio_taken(), 0, "said once");
+        let after = look(6);
+        assert!(
+            after.contains(r#""id":"master.gain","value":-3.0"#),
+            "{after}"
+        );
+        assert!(after.contains(r#""type":"live","values":[]"#), "{after}");
+        assert_eq!(look(6), "");
+        // The sound that is kept is the one that was set by hand.
+        assert!(said(studio_flush(2)).contains(r#""master.gain": -3.0"#));
+        studio_give_back();
+        assert_eq!(studio_taken(), 4);
+        assert!(look(6).contains("master.gain"));
+    }
+
+    #[test]
+    fn a_track_that_goes_is_faded_even_where_a_lane_had_it_quiet() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        studio_open();
+        studio_strip(2, -60.0, 0.0, false, false);
+        ask(
+            2,
+            r#"{"seq":1,"type":"note.on","note":60,"velocity":1}"#,
+            0.0,
+        );
+        loudest(20);
+        let quiet = loudest(20);
+        studio_remove(2);
+        assert!(quiet > 0.0 && loudest(FADE as usize) <= quiet * 1.5);
+    }
+
+    #[test]
+    fn the_tempo_can_change_along_the_song() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        studio_open();
+        let tempos = [(0, 120.0), (960, 60.0)].map(|(at, bpm)| tern_song::Tempo { at, bpm });
+        give(&tern_song::tempos_to_bytes(&tempos));
+        studio_tempo();
+        studio_play();
+        // A second: half of it for the first beat, and half of the second.
+        loudest(375);
+        assert!((studio_beat() - 1.5).abs() < 1e-9);
     }
 
     /// Each track's ID and its peak on the left.

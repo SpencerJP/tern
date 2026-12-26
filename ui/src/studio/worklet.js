@@ -44,7 +44,7 @@ class Studio extends AudioWorkletProcessor {
     this.tell(this.wasm.studio_open(), "warnings");
   }
 
-  act({ to, track, tracks, bytes, start, end, bpm, tick, bars, on, gain, pan, mute, solo, port }) {
+  act({ to, track, tracks, bytes, start, end, tick, bars, on, gain, pan, mute, solo, port }) {
     const { wasm } = this;
     if (to === "builder") {
       this.builder = port;
@@ -67,7 +67,14 @@ class Studio extends AudioWorkletProcessor {
     } else if (to === "notes") {
       this.give(bytes);
       wasm.studio_notes(track);
-    } else if (to === "strip") wasm.studio_strip(track, gain, pan, mute, solo);
+    } else if (to === "lanes") {
+      this.give(bytes);
+      this.tell(wasm.studio_lanes(track), "warnings");
+    } else if (to === "tempo") {
+      this.give(bytes);
+      wasm.studio_tempo();
+    } else if (to === "give back") wasm.studio_give_back();
+    else if (to === "strip") wasm.studio_strip(track, gain, pan, mute, solo);
     else if (to === "choose") {
       this.chosen = track;
       wasm.studio_choose(track);
@@ -80,8 +87,7 @@ class Studio extends AudioWorkletProcessor {
       this.tell(wasm.studio_flush(track), "sound", track);
       wasm.studio_remove(track);
       this.tracks = this.tracks.filter((t) => t !== track);
-    } else if (to === "tempo") wasm.studio_tempo(bpm);
-    else if (to === "loop") wasm.studio_loop(start, end);
+    } else if (to === "loop") wasm.studio_loop(start, end);
     else if (to === "metronome") wasm.studio_metronome(on);
     else if (to === "play" && bars) wasm.studio_count_in(bars);
     else if (to === "play") wasm.studio_play();
@@ -172,6 +178,7 @@ class Studio extends AudioWorkletProcessor {
     output[1]?.set(this.right);
     if (look) {
       this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
+      this.tell(wasm.studio_taken(), "taken");
       this.meter();
       this.save((track) => wasm.studio_autosave(track, currentTime * 1000));
     }

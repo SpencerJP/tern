@@ -12,8 +12,8 @@ use ts_rs::TS;
 /// Ticks in a quarter note. It divides evenly into triplets and 128th notes.
 pub const TICKS: u32 = 960;
 /// The version this code writes. A later one is refused, as saving it again would lose whatever
-/// this code does not know of.
-pub const FORMAT: u32 = 1;
+/// this code does not know of. 2 added automation and tempo changes, and all of 1 is still read.
+pub const FORMAT: u32 = 2;
 /// The latest a song can reach: more than a day at 120 beats a minute.
 pub const LONGEST: u32 = 1 << 28;
 /// The shortest loop, a 128th note. Shorter ones would only buzz.
@@ -24,6 +24,9 @@ pub const FASTEST: f64 = 999.0;
 pub const QUIETEST: f32 = -70.0;
 pub const LOUDEST: f32 = 12.0;
 pub(crate) const MOST_TRACKS: usize = 256;
+/// Far more than anyone would draw or a MIDI file has, so that undo stays small.
+pub(crate) const MOST_TEMPOS: usize = 1000;
+pub(crate) const MOST_POINTS: usize = 1 << 16;
 /// How long the clip of a new track is: four bars.
 const FIRST_CLIP: u32 = 4 * 4 * TICKS;
 
@@ -45,7 +48,7 @@ pub struct Song {
     /// Higher than every ID in use.
     #[serde(default)]
     pub next_id: Id,
-    /// By time. One entry, at 0, until tempo changes are supported.
+    /// By time, the first at 0. Each holds until the next.
     pub tempo: Vec<Tempo>,
     #[serde(default = "four_four")]
     pub meter: Vec<Meter>,
@@ -55,7 +58,7 @@ pub struct Song {
     pub tracks: Vec<Track>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 pub struct Tempo {
     pub at: u32,
     /// Quarter notes a minute.
@@ -96,6 +99,61 @@ pub struct Track {
     /// By time, never overlapping.
     #[serde(default)]
     pub clips: Vec<Clip>,
+    /// Automation. No two move the same thing, and none is empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lanes: Vec<Lane>,
+}
+
+/// How something changes along the song: in straight lines from point to point, and level before
+/// the first and after the last.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Lane {
+    pub id: Id,
+    pub target: Target,
+    /// By time. Two at one time are a jump, and there are never more.
+    pub points: Vec<Point>,
+}
+
+/// What a lane moves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Target {
+    /// The track's, from `QUIETEST` to `LOUDEST` in even steps of dB.
+    Volume,
+    /// The track's, from left to right.
+    Pan,
+    /// One of the synth's, by its permanent ID.
+    Param { param: String },
+    /// As for instruments.
+    #[serde(untagged)]
+    #[ts(skip)]
+    Unknown(Value),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct Point {
+    pub at: u32,
+    /// How far along the knob's travel, 0 to 1. Lines between points are straight there, as in
+    /// Live, so a sweep of a filter sounds even.
+    pub value: f32,
+}
+
+/// Puts points in order, and leaves the first and last of those at one time.
+pub(crate) fn settle_points(points: &mut Vec<Point>) {
+    points.sort_by_key(|p| p.at);
+    let mut kept: Vec<Point> = Vec::with_capacity(points.len());
+    for point in points.drain(..) {
+        if let [.., a, b] = kept[..]
+            && a.at == point.at
+            && b.at == point.at
+        {
+            kept.pop();
+        }
+        kept.push(point);
+    }
+    // A jump to where it was is no jump.
+    kept.dedup();
+    *points = kept;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -213,19 +271,26 @@ impl Song {
                 self.format
             ));
         }
-        let [tempo] = &mut self.tempo[..] else {
-            return Err("a song must have one tempo".into());
-        };
+        self.format = FORMAT;
+        if self.tempo.is_empty() || self.tempo.len() > MOST_TEMPOS {
+            return Err("a song must have a tempo, and not too many".into());
+        }
+        // Of two at one time, the later one in the file.
+        self.tempo.reverse();
+        self.tempo.sort_by_key(|t| t.at);
+        self.tempo.dedup_by_key(|t| t.at);
         let [meter] = &self.meter[..] else {
             return Err("a song must have one time signature".into());
         };
-        if tempo.at != 0 || meter.at != 0 {
+        if self.tempo[0].at != 0 || meter.at != 0 {
             return Err("the tempo and time signature must start at 0".into());
         }
-        if !tempo.bpm.is_finite() {
-            return Err("the tempo is not a number".into());
+        for tempo in &mut self.tempo {
+            if !tempo.bpm.is_finite() || tempo.at > LONGEST {
+                return Err("a tempo is not a number, or too late".into());
+            }
+            tempo.bpm = tempo.bpm.clamp(SLOWEST, FASTEST);
         }
-        tempo.bpm = tempo.bpm.clamp(SLOWEST, FASTEST);
         if !(1..=32).contains(&meter.beats) || ![1, 2, 4, 8, 16, 32].contains(&meter.unit) {
             return Err(format!(
                 "{}/{} is not a time signature",
@@ -269,10 +334,10 @@ impl Ids {
 }
 
 /// Of something this version should know, and yet could not read.
-fn unknown(value: &Value, known: &str, what: &str) -> Result<String, String> {
+fn unknown(value: &Value, known: &[&str], what: &str, so: &str) -> Result<String, String> {
     match value["kind"].as_str() {
-        Some(kind) if kind != known => Ok(format!(
-            "{what} \"{kind}\" needs a newer version of Tern and is silent"
+        Some(kind) if !known.contains(&kind) => Ok(format!(
+            "{what} \"{kind}\" needs a newer version of Tern and {so}"
         )),
         _ => Err(format!("a damaged {what}")),
     }
@@ -302,6 +367,7 @@ impl Track {
                 patch: "factory/Rubber Band".into(),
             },
             clips: vec![clip],
+            lanes: Vec::new(),
         }
     }
 
@@ -317,7 +383,7 @@ impl Track {
         self.gain_db = limit(self.gain_db, QUIETEST, LOUDEST);
         self.pan = limit(self.pan, -1.0, 1.0);
         if let Instrument::Unknown(value) = &self.instrument {
-            warnings.push(unknown(value, "tern", "instrument")?);
+            warnings.push(unknown(value, &["tern"], "instrument", "is silent")?);
         }
         for clip in &mut self.clips {
             ids.add(clip.id)?;
@@ -330,7 +396,7 @@ impl Track {
                     pattern.settle();
                 }
                 Content::Unknown(value) => {
-                    warnings.push(unknown(value, "notes", "clip")?);
+                    warnings.push(unknown(value, &["notes"], "clip", "is silent")?);
                 }
             }
         }
@@ -341,6 +407,32 @@ impl Track {
             clip.length = clip.length.min(next - clip.at);
         }
         self.clips.retain(|c| c.length > 0);
+
+        for lane in &mut self.lanes {
+            ids.add(lane.id)?;
+            if let Target::Unknown(value) = &lane.target {
+                let known = ["volume", "pan", "param"];
+                warnings.push(unknown(value, &known, "automation", "does nothing")?);
+            }
+            if lane.points.len() > MOST_POINTS || lane.points.iter().any(|p| p.at > LONGEST) {
+                return Err(format!("automation {} is too long", lane.id));
+            }
+            for point in &mut lane.points {
+                point.value = limit(point.value, 0.0, 1.0);
+            }
+            settle_points(&mut lane.points);
+        }
+        self.lanes.retain(|l| !l.points.is_empty());
+        for i in (1..self.lanes.len()).rev() {
+            let (before, after) = self.lanes.split_at(i);
+            if before.iter().any(|l| l.target == after[0].target) {
+                self.lanes.remove(i);
+                warnings.push(format!(
+                    "{}: one thing is automated twice, and the first is used",
+                    self.name
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -383,13 +475,17 @@ impl Pattern {
 mod tests {
     use super::*;
 
-    const SONG: &str = r#"{"song":{"format":1,"next_id":9,"tempo":[{"at":0,"bpm":128.0}],
+    const SONG: &str = r#"{"song":{"format":2,"next_id":12,
+        "tempo":[{"at":0,"bpm":128.0},{"at":960,"bpm":90.0}],
         "meter":[{"at":0,"beats":4,"unit":4}],"loop":{"start":0,"end":3840,"on":true},"tracks":[
         {"id":1,"name":"Bass","gain_db":-3.0,"pan":0.5,"mute":false,"solo":false,
          "instrument":{"kind":"tern","patch":"a"},"clips":[{"id":2,"at":0,"length":7680,
          "content":{"kind":"notes","loop":3840,"offset":0,"notes":[
          {"id":3,"at":0,"length":480,"note":36,"velocity":0.8},
-         {"id":4,"at":960,"length":480,"note":38,"velocity":0.5}]}}]},
+         {"id":4,"at":960,"length":480,"note":38,"velocity":0.5}]}}],"lanes":[
+         {"id":7,"target":{"kind":"volume"},"points":[{"at":0,"value":0.5},{"at":0,"value":0.75}]},
+         {"id":8,"target":{"kind":"param","param":"filter1.cutoff"},"points":[{"at":9,"value":1.0}]},
+         {"id":9,"target":{"kind":"swing"},"points":[{"at":0,"value":0.25}]}]},
         {"id":5,"name":"Later","gain_db":0.0,"pan":0.0,"mute":false,"solo":false,
          "instrument":{"kind":"sampler","slices":[1,2]},"clips":[{"id":6,"at":0,"length":960,
          "content":{"kind":"audio","file":"x"}}]}]},"patches":{"a":{"format":1}}}"#;
@@ -416,7 +512,7 @@ mod tests {
     #[test]
     fn a_file_comes_back_the_same_with_what_it_does_not_know() {
         let (file, warnings) = File::parse(SONG).unwrap();
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
         let text = file.to_json();
         assert_eq!(File::parse(&text).unwrap().0, file);
         let same: Value = serde_json::from_str(SONG).unwrap();
@@ -438,21 +534,23 @@ mod tests {
     fn a_clip_gives_way_to_the_next() {
         let text = SONG.replace(
             r#"{"id":6,"at":0"#,
-            r#"{"id":7,"at":500,"length":10,"content":{"kind":"x"}},{"id":6,"at":0"#,
+            r#"{"id":11,"at":500,"length":10,"content":{"kind":"x"}},{"id":6,"at":0"#,
         );
         let (file, _) = File::parse(&text).unwrap();
         let clips = &file.song.tracks[1].clips;
         assert_eq!((clips[0].id, clips[0].length), (6, 500));
-        assert_eq!((clips[1].id, clips[1].length), (7, 10));
+        assert_eq!((clips[1].id, clips[1].length), (11, 10));
     }
 
     #[test]
     fn a_wrong_file_is_refused() {
         for (from, to) in [
-            (r#""format":1,"next"#, r#""format":0,"next"#),
-            (r#""format":1,"next"#, r#""format":2,"next"#),
+            (r#""format":2,"next"#, r#""format":0,"next"#),
+            (r#""format":2,"next"#, r#""format":3,"next"#),
             (r#""bpm":128.0"#, r#""bpm":null"#),
-            (r#"{"at":0,"bpm":128.0}"#, ""),
+            (r#"{"at":0,"bpm":128.0},{"at":960,"bpm":90.0}"#, ""),
+            (r#"{"at":0,"bpm":128.0},"#, ""),
+            (r#""at":960,"bpm""#, r#""at":4294967295,"bpm""#),
             (r#""unit":4"#, r#""unit":5"#),
             (r#""end":3840"#, r#""end":0"#),
             (r#""id":4"#, r#""id":3"#),
@@ -465,6 +563,9 @@ mod tests {
             // Known, but damaged, which is not the same as unknown.
             (r#""patch":"a""#, r#""patch":3"#),
             (r#""kind":"notes""#, r#""kind":"notes","notes":3"#),
+            (r#""param":"filter1.cutoff""#, r#""param":3"#),
+            (r#""id":7"#, r#""id":8"#),
+            (r#""at":9,"value""#, r#""at":4294967295,"value""#),
         ] {
             let text = SONG.replacen(from, to, 1);
             assert_ne!(text, SONG, "{from}");
@@ -477,11 +578,45 @@ mod tests {
         let text = SONG
             .replace("128.0", "5000")
             .replace("-3.0", "1e99")
-            .replace(r#""next_id":9"#, r#""next_id":2"#);
+            .replace(r#""value":1.0"#, r#""value":7"#)
+            .replace(r#""next_id":12"#, r#""next_id":2"#);
         let (file, _) = File::parse(&text).unwrap();
         assert_eq!(file.song.tempo[0].bpm, FASTEST);
         assert_eq!(file.song.tracks[0].gain_db, LOUDEST);
-        assert_eq!(file.song.next_id, 7);
+        assert_eq!(file.song.tracks[0].lanes[1].points[0].value, 1.0);
+        assert_eq!(file.song.next_id, 10);
+    }
+
+    #[test]
+    fn a_song_from_before_automation_opens() {
+        let old = r#"{"song":{"format":1,"tempo":[{"at":0,"bpm":99}],"tracks":[{"id":1,
+            "instrument":{"kind":"tern","patch":"a"}}]}}"#;
+        let (file, warnings) = File::parse(old).unwrap();
+        assert!(warnings.is_empty() && file.song.tracks[0].lanes.is_empty());
+        assert_eq!((file.song.format, file.song.tempo.len()), (FORMAT, 1));
+    }
+
+    #[test]
+    fn a_lane_is_put_in_order_with_at_most_a_jump_at_one_time() {
+        let text = SONG
+            .replace(
+                r#"{"at":9,"value":1.0}"#,
+                r#"{"at":9,"value":1},{"at":5,"value":0.1},{"at":9,"value":0.2},{"at":9,"value":0.3},
+                   {"at":20,"value":0.4},{"at":20,"value":0.4}"#,
+            )
+            .replace(r#"{"kind":"swing"}"#, r#"{"kind":"volume"}"#)
+            .replace(
+                r#"{"at":960,"bpm":90.0}"#,
+                r#"{"at":960,"bpm":50},{"at":4,"bpm":60},{"at":960,"bpm":70}"#,
+            );
+        let (file, warnings) = File::parse(&text).unwrap();
+        assert!(warnings.iter().any(|w| w.contains("twice")), "{warnings:?}");
+        let lanes = &file.song.tracks[0].lanes;
+        assert_eq!(lanes.iter().map(|l| l.id).collect::<Vec<_>>(), [7, 8]);
+        let points: Vec<_> = lanes[1].points.iter().map(|p| (p.at, p.value)).collect();
+        assert_eq!(points, [(5, 0.1), (9, 1.0), (9, 0.3), (20, 0.4)]);
+        let tempo: Vec<_> = file.song.tempo.iter().map(|t| (t.at, t.bpm)).collect();
+        assert_eq!(tempo, [(0, 128.0), (4, 60.0), (960, 70.0)]);
     }
 
     #[test]

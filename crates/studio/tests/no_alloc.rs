@@ -47,13 +47,22 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
          "clips":[{"id":2,"at":0,"length":7680,"content":{"kind":"notes","loop":480,"notes":[
          {"id":3,"at":0,"length":400,"note":36,"velocity":1},
          {"id":4,"at":240,"length":240,"note":48,"velocity":1}]}}]},
-        {"id":5,"instrument":{"kind":"sampler"}}]}}"#;
-    let (file, _) = File::parse(song).unwrap();
+        {"id":5,"instrument":{"kind":"sampler"}}]}}"#
+        .replace(
+            r#""instrument":{"kind":"tern""#,
+            r#""lanes":[{"id":7,"target":{"kind":"param","param":"filter1.cutoff"},
+            "points":[{"at":0,"value":0.1},{"at":960,"value":1}]},{"id":8,"target":{"kind":"volume"},
+            "points":[{"at":0,"value":0.8},{"at":99,"value":0.8},{"at":99,"value":0.7}]}],
+            "instrument":{"kind":"tern""#,
+        );
+    let (file, _) = File::parse(&song).unwrap();
     let mut player = load(&file, 48_000.0).player;
     let notes = compile(&file.song.tracks[0]);
     let mut fewer = notes.clone();
     fewer.remove(0);
-    let slower = TempoMap::new(&[tern_song::Tempo { at: 0, bpm: 90.0 }]);
+    let tempos = [(0, 90.0), (300, 140.0)].map(|(at, bpm)| tern_song::Tempo { at, bpm });
+    let slower = TempoMap::new(&tempos);
+    let fewer_lanes = tern_studio::lanes(&file.song.tracks[0].lanes[1..]).0;
     let strip = Strip {
         gain_db: -6.0,
         pan: 0.3,
@@ -76,6 +85,14 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     let old_notes = player.swap_notes(1, fewer);
     play(&mut player);
     let old_tempo = player.swap_tempo(slower);
+    let cutoff = tern_engine::layout()
+        .index_of("filter1.cutoff")
+        .unwrap_or(0);
+    assert!(player.take_over(1, tern_studio::Target::Param(cutoff)));
+    play(&mut player);
+    player.give_back();
+    play(&mut player);
+    let old_lanes = player.swap_lanes(1, fewer_lanes);
     player.set_strip(1, strip);
     play(&mut player);
     let mut heard = 0.0f32;
@@ -91,4 +108,5 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     assert!(peak > 0.01 && heard > 0.01, "{peak} {heard}");
     assert_eq!(old_notes, notes);
     drop(old_tempo);
+    assert_eq!(old_lanes.len(), 2);
 }

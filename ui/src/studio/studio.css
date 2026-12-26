@@ -349,9 +349,9 @@
   margin-right: auto;
 }
 
-/* As tall as the timeline's ruler. */
+/* As tall as what is above the timeline's rows, which the page says. */
 .output {
-  flex: 0 0 32px;
+  flex: none;
   padding: 0 var(--space-2);
   display: grid;
   grid-template-columns: auto 1fr;
@@ -482,6 +482,16 @@
   color: var(--on-accent);
 }
 
+/* As lit as in Live, because what is heard is not what is drawn. */
+.back {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.tools .lane {
+  max-width: 180px;
+}
+
 /* One row, which scrolls sideways where there is more. */
 .tools {
   display: flex;
@@ -605,6 +615,10 @@
 
   .tools select {
     width: 72px;
+  }
+
+  .tools .lane {
+    width: 120px;
   }
 
   .songs {

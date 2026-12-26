@@ -3,7 +3,7 @@
 
 import { attempt, SHORTEST } from "./actions";
 import { barOf } from "./clips";
-import { choose, clipAt, follow, inClip, song, TICKS } from "./song";
+import { beatsIn, choose, clipAt, follow, inClip, song, TICKS } from "./song";
 import { heard, hearKeys, mark, play, playhead, transport, waiting } from "./player";
 
 /** Bars of metronome before a recording that starts the song. */
@@ -81,8 +81,8 @@ function end(note: number, time: number) {
   open.delete(note);
   if (!from) return;
   const { track, at, velocity } = from;
-  const { bpm } = song.get()!.info;
-  const long = Math.round(((time - from.begun) * bpm * TICKS) / 60);
+  const { tempo } = song.get()!.info;
+  const long = Math.round(beatsIn(tempo, at / TICKS, time - from.begun) * TICKS);
   const find = () => {
     const now = song.get()!.info.tracks.find((t) => t.id === track);
     return now && clipAt(now, at);

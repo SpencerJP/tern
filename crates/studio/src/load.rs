@@ -10,6 +10,7 @@ use tern_song::{File, Id, Instrument, TempoMap, compile};
 
 use crate::{
     bounce::Bounce,
+    lane::Lane,
     player::Player,
     track::{Silence, Strip},
 };
@@ -92,8 +93,27 @@ pub fn add(
             Instrument::Unknown(_) => player.add_track(track.id, Box::new(Silence), strip),
         }
         player.swap_notes(track.id, compile(track));
+        let (lanes, more) = lanes(&track.lanes);
+        warnings.extend(more.iter().map(|w| format!("{}: {w}", track.name)));
+        player.swap_lanes(track.id, lanes);
     }
     (synths, warnings)
+}
+
+/// Lanes as the player has them, and a warning for each that it cannot follow.
+pub fn lanes(lanes: &[tern_song::Lane]) -> (Vec<Lane>, Vec<String>) {
+    let (mut found, mut warnings) = (Vec::new(), Vec::new());
+    for lane in lanes {
+        match (Lane::new(lane), &lane.target) {
+            (Some(lane), _) => found.push(lane),
+            (None, tern_song::Target::Param { param }) => {
+                warnings.push(format!("there is no knob \"{param}\" to automate"));
+            }
+            // The song has said so.
+            _ => {}
+        }
+    }
+    (found, warnings)
 }
 
 /// The whole song once, whatever its loop, and then what still rings. Returns the left and right

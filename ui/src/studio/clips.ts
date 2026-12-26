@@ -139,6 +139,12 @@ export function clipActions(
   };
 }
 
+/** A time as a bar and a beat of it, both from 1. */
+export function placeOf(info: SongInfo, tick: number) {
+  const bar = barOf(info);
+  return `${Math.floor(tick / bar) + 1}.${Math.floor(((tick % bar) * info.beats) / bar) + 1}`;
+}
+
 /** What is picked, in words. */
 export function describeClips(info: SongInfo, all: readonly Picked[]) {
   if (all.length > 1) return `${all.length} clips chosen`;
@@ -146,10 +152,8 @@ export function describeClips(info: SongInfo, all: readonly Picked[]) {
   if (!one) return "";
   const { clip, row } = one;
   const bar = barOf(info);
-  const beat = bar / info.beats;
   const count = (ticks: number) => Math.round((ticks / bar) * 100) / 100;
   const bars = (ticks: number) => `${count(ticks)} bar${count(ticks) === 1 ? "" : "s"}`;
-  const at = `${Math.floor(clip.at / bar) + 1}.${Math.floor((clip.at % bar) / beat) + 1}`;
   const loop = clip.loop > 0 && clip.loop < clip.length ? `, repeating ${bars(clip.loop)}` : "";
-  return `Clip of ${info.tracks[row]?.name || "the track"} at ${at}, ${bars(clip.length)} long${loop}`;
+  return `Clip of ${info.tracks[row]?.name || "the track"} at ${placeOf(info, clip.at)}, ${bars(clip.length)} long${loop}`;
 }

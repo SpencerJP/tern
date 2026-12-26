@@ -4,8 +4,8 @@
 use crate::{
     compile::{MOST_NOTES, compile},
     document::{
-        Clip, Content, Cycle, FASTEST, FORMAT, Id, LONGEST, MOST_TRACKS, Meter, Note, Pattern,
-        SHORTEST_LOOP, SLOWEST, Song, TICKS, Tempo, Track,
+        Clip, Content, Cycle, FASTEST, FORMAT, Id, LONGEST, MOST_TEMPOS, MOST_TRACKS, Meter, Note,
+        Pattern, SHORTEST_LOOP, SLOWEST, Song, TICKS, Tempo, Track,
     },
     edit::LONGEST_NAME,
 };
@@ -32,7 +32,12 @@ fn number(out: &mut Vec<u8>, value: u32) {
 }
 
 fn meta(out: &mut Vec<u8>, kind: u8, data: &[u8]) {
-    out.extend_from_slice(&[0, 0xff, kind]);
+    meta_after(out, 0, kind, data);
+}
+
+fn meta_after(out: &mut Vec<u8>, wait: u32, kind: u8, data: &[u8]) {
+    number(out, wait);
+    out.extend_from_slice(&[0xff, kind]);
     number(out, data.len() as u32);
     out.extend_from_slice(data);
 }
@@ -49,14 +54,18 @@ pub fn to_midi(song: &Song) -> Vec<u8> {
     chunk(&mut out, *b"MThd", &head);
 
     let mut time = Vec::new();
+    let beat = |tempo: &Tempo| ((60_000_000.0 / tempo.bpm).round() as u32).to_be_bytes();
     if let Some(tempo) = song.tempo.first() {
-        let beat = (60_000_000.0 / tempo.bpm).round() as u32;
-        meta(&mut time, TEMPO, &beat.to_be_bytes()[1..]);
+        meta(&mut time, TEMPO, &beat(tempo)[1..]);
     }
     if let Some(meter) = song.meter.first() {
         // The unit as a power of two, then clicks and 32nd notes, which are as everyone has them.
         let unit = meter.unit.trailing_zeros() as u8;
         meta(&mut time, METER, &[meter.beats as u8, unit, 24, 8]);
+    }
+    for (before, tempo) in song.tempo.iter().zip(song.tempo.iter().skip(1)) {
+        let wait = (tempo.at - before.at).min(LONGEST_WAIT);
+        meta_after(&mut time, wait, TEMPO, &beat(tempo)[1..]);
     }
     meta(&mut time, END, &[]);
     chunk(&mut out, *b"MTrk", &time);
@@ -302,13 +311,27 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
         found.cut,
         "part of the MIDI file is damaged, and is missing",
     );
-    let one = "the tempo changes in the MIDI file, and the song has only the first";
-    warn(found.tempos.len() > 1, one);
     let one = "the time signature changes in the MIDI file, and the song has only the first";
     warn(found.meters.len() > 1, one);
     warn(found.pedal, "the MIDI file's sustain pedal was left out");
 
-    let beat = found.tempos.first().map_or(500_000, |t| t.1).max(1);
+    // Until it says one, the tempo is 120.
+    let mut tempo = vec![Tempo { at: 0, bpm: 120.0 }];
+    for (at, beat) in found.tempos {
+        let at = (at.saturating_mul(TICKS.into()) + division / 2) / division;
+        let Some(at) = u32::try_from(at).ok().filter(|at| *at <= LONGEST) else {
+            break;
+        };
+        // They are by time, and of two at one time the last counts.
+        if tempo.last().is_some_and(|t| t.at == at) {
+            tempo.pop();
+        }
+        let bpm = (60_000_000.0 / f64::from(beat.max(1))).clamp(SLOWEST, FASTEST);
+        tempo.push(Tempo { at, bpm });
+    }
+    let many = "the tempo changes too often in the MIDI file, and the last changes were left out";
+    warn(tempo.len() > MOST_TEMPOS, many);
+    tempo.truncate(MOST_TEMPOS);
     let usual = Meter {
         at: 0,
         beats: 4,
@@ -360,10 +383,7 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
     let mut song = Song {
         format: FORMAT,
         next_id: 0,
-        tempo: vec![Tempo {
-            at: 0,
-            bpm: (60_000_000.0 / f64::from(beat)).clamp(SLOWEST, FASTEST),
-        }],
+        tempo,
         meter: vec![meter],
         cycle: Some(Cycle {
             start: 0,
@@ -408,7 +428,9 @@ mod tests {
             clip(other, 5 * BAR, BAR, 700),
         ];
         editor.edit(Edit::AddClips { clips }).unwrap();
-        editor.edit(Edit::Tempo { bpm: 133.0 }).unwrap();
+        for (at, bpm) in [(0, 133.0), (BAR, 90.0), (BAR + 1, 91.0)] {
+            editor.edit(Edit::SetTempo { at, bpm }).unwrap();
+        }
         editor.song().clone()
     }
 
@@ -422,7 +444,11 @@ mod tests {
         let (again, warnings) = from_midi(&to_midi(&song)).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(again.tracks[1].name, "Track 2");
-        assert!((again.tempo[0].bpm - 133.0).abs() < 0.001);
+        assert_eq!(again.tempo.len(), 3);
+        for (now, then) in again.tempo.iter().zip(&song.tempo) {
+            assert_eq!(now.at, then.at);
+            assert!((now.bpm - then.bpm).abs() < 0.001);
+        }
         assert_eq!(again.meter, song.meter);
         for (now, then) in played(&again).iter().zip(played(&song)) {
             assert_eq!(now.len(), then.len());
@@ -491,13 +517,13 @@ mod tests {
     #[test]
     fn what_a_song_cannot_have_is_said() {
         let events = [
-            &[0, 0xff, 0x51, 3, 7, 0xa1, 0x20, 0, 0x90, 60, 100][..],
-            &[96, 0xff, 0x51, 3, 6, 0xa1, 0x20, 0, 0x80, 60, 0],
+            &[0, 0xff, 0x58, 4, 4, 2, 24, 8, 0, 0x90, 60, 100][..],
+            &[96, 0xff, 0x58, 4, 3, 2, 24, 8, 0, 0x80, 60, 0],
         ];
         let (_, warnings) = from_midi(&file(&events.concat())).unwrap();
         // The end was left out, which is no damage.
         assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("tempo changes"));
+        assert!(warnings[0].contains("time signature changes"));
         let error = |bytes: &[u8]| from_midi(bytes).unwrap_err();
         assert!(error(b"RIFF").contains("not a MIDI file"));
         assert!(error(&file(&[0, 0xff, 0x2f, 0])).contains("no notes"));

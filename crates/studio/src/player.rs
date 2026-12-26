@@ -7,6 +7,7 @@ use tern_song::{Id, Moment, Played, TICKS, TempoMap};
 
 use crate::{
     click::Click,
+    lane::{Lane, Target},
     track::{Clock, FRAMES, Source, Strip, Track, loudest},
 };
 
@@ -84,9 +85,57 @@ impl Player {
         let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) else {
             return false;
         };
+        // Moving a control by hand takes it from a lane, as in Live.
+        if strip.gain_db != track.strip.gain_db {
+            track.take_over(Target::Volume);
+        }
+        if strip.pan != track.strip.pan {
+            track.take_over(Target::Pan);
+        }
         track.strip = strip;
         self.mix();
         true
+    }
+
+    /// Fades a track out, whatever its volume. False if there is no such track.
+    pub fn silence(&mut self, id: Id) -> bool {
+        let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        (track.strip.mute, track.strip.solo) = (true, false);
+        self.mix();
+        true
+    }
+
+    /// Gives a track its automation. Returns the old, or this if there is no such track.
+    pub fn swap_lanes(&mut self, id: Id, lanes: Vec<Lane>) -> Vec<Lane> {
+        match self.tracks.iter_mut().find(|t| t.id == id) {
+            Some(track) => track.swap_lanes(lanes),
+            None => lanes,
+        }
+    }
+
+    /// A track's automation, or none if there is no such track.
+    pub fn lanes(&self, id: Id) -> &[Lane] {
+        let track = self.tracks.iter().find(|t| t.id == id);
+        track.map_or(&[], Track::lanes)
+    }
+
+    /// Lets someone move by hand what a lane moves, until `give_back` or `play`. False if none does.
+    pub fn take_over(&mut self, id: Id, target: Target) -> bool {
+        let track = self.tracks.iter_mut().find(|t| t.id == id);
+        track.is_some_and(|t| t.take_over(target))
+    }
+
+    /// Has the lanes move everything again.
+    pub fn give_back(&mut self) {
+        self.tracks.iter_mut().for_each(Track::give_back);
+    }
+
+    /// The lanes that someone has taken over from.
+    pub fn taken(&self) -> impl Iterator<Item = Id> + '_ {
+        let lanes = self.tracks.iter().flat_map(Track::lanes);
+        lanes.filter(|l| l.taken).map(|l| l.id)
     }
 
     /// One track's solo silences the others.
@@ -124,6 +173,7 @@ impl Player {
     pub fn play(&mut self) {
         if !self.playing {
             self.playing = true;
+            self.give_back();
             self.settle();
         }
     }

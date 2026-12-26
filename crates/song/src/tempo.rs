@@ -66,6 +66,15 @@ impl TempoMap {
         (self.seconds(f64::from(tick)) * rate).round() as u64
     }
 
+    /// The first sample after this one that is at another tempo.
+    pub fn next_change(&self, sample: u64, rate: f64) -> Option<u64> {
+        let seconds = sample as f64 / rate;
+        let next = self.0.partition_point(|s| s.seconds <= seconds).max(1);
+        let begins = (self.0.get(next)?.seconds * rate).ceil() as u64;
+        // Rounding could say that it is here already.
+        Some(begins.max(sample + 1))
+    }
+
     pub fn moment(&self, sample: u64, rate: f64) -> Moment {
         let seconds = sample as f64 / rate;
         let stretch = self.stretch(|s| s.seconds <= seconds);
@@ -108,5 +117,28 @@ mod tests {
         let moment = map.moment(5 * 48_000, 48_000.0);
         assert_eq!((moment.beats, moment.bpm), (6.0, 120.0));
         assert_eq!(map.moment(48_000, 48_000.0).beats, 1.0);
+        assert_eq!(map.next_change(9, 48_000.0), Some(4 * 48_000));
+        assert_eq!(map.next_change(4 * 48_000, 48_000.0), None);
+    }
+
+    #[test]
+    fn the_sample_a_change_is_on_has_the_new_tempo() {
+        let tempos: Vec<Tempo> = (0..200)
+            .map(|i| Tempo {
+                at: i * 777,
+                bpm: 60.0 + f64::from(i * 37 % 100) + 0.3,
+            })
+            .collect();
+        let map = TempoMap::new(&tempos);
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            let mut at = 0;
+            for pair in tempos.windows(2) {
+                let next = map.next_change(at, rate).unwrap();
+                assert_eq!(map.moment(next - 1, rate).bpm, pair[0].bpm);
+                assert_eq!(map.moment(next, rate).bpm, pair[1].bpm);
+                at = next;
+            }
+            assert_eq!(map.next_change(at, rate), None);
+        }
     }
 }

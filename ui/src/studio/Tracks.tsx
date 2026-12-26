@@ -1,12 +1,14 @@
 // The list of tracks, which is also the mixer.
 
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon, type IconName } from "../Icon";
 import { attempt } from "./actions";
 import type { Settings, TrackInfo } from "./generated/song";
 import { hueOf } from "./drawSong";
-import { takePeaks } from "./player";
+import { panAt, showLane, side, valueAt, volumeAt } from "./lanes";
+import { takenOver, takePeaks } from "./player";
 import { choose } from "./song";
+import { useAt } from "./useAt";
 
 /** The ends of a volume slider in dB. The low one stands for silence. */
 const LOW = -60;
@@ -19,11 +21,6 @@ const FALL = 40;
 const place = (db: number) => Math.max(0, Math.min(1, (db - LOW) / (HIGH - LOW)));
 
 const loudness = (db: number) => (db <= LOW ? "-inf" : db.toFixed(1));
-
-function side(pan: number) {
-  const by = Math.round(Math.abs(pan) * 50);
-  return by ? `${by} ${pan < 0 ? "left" : "right"}` : "centre";
-}
 
 /** Draws every meter there is, without React: they change at every frame. */
 function useMeters(list: { current: HTMLElement | null }) {
@@ -68,11 +65,15 @@ function Slider(props: {
   range: readonly [low: number, high: number, step: number];
   usual: number;
   className: string;
+  onBegin: () => void;
   onChange: (value: number, join: boolean) => void;
 }) {
-  const { says, value, shown, range, usual, className, onChange } = props;
+  const { says, value, shown, range, usual, className, onBegin, onChange } = props;
   const begun = useRef(false);
-  const begin = () => (begun.current = false);
+  const begin = () => {
+    begun.current = false;
+    onBegin();
+  };
   return (
     <input
       type="range"
@@ -134,10 +135,20 @@ function Name({ track, chosen, onName }: { track: TrackInfo; chosen: boolean; on
   );
 }
 
+/** Where automation has one of a track's sliders, or null if nothing moves it. */
+function useMoved(track: TrackInfo, kind: "volume" | "pan") {
+  const taken = useSyncExternalStore(takenOver.subscribe, takenOver.get);
+  const lane = track.lanes.find((l) => l.target.kind === kind);
+  return useAt((tick) => (lane && !taken.has(lane.id) ? (valueAt(lane.points, tick) ?? null) : null));
+}
+
 function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: string }) {
-  const { id, name, gain_db, pan, mute, solo } = track;
+  const { id, name, mute, solo } = track;
+  const [volume, across] = [useMoved(track, "volume"), useMoved(track, "pan")];
+  const gain_db = volume === null ? track.gain_db : volumeAt(volume);
+  const pan = across === null ? track.pan : panAt(across);
   const set = (change: Partial<Settings>, join = false) => {
-    const settings = { name, gain_db, pan, mute, solo, ...change };
+    const settings = { name, gain_db: track.gain_db, pan: track.pan, mute, solo, ...change };
     attempt({ type: "track.set", track: id, settings }, join);
   };
   return (
@@ -176,6 +187,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
             shown={`${loudness(gain_db)} dB`}
             range={[LOW, HIGH, 0.5]}
             usual={0}
+            onBegin={() => showLane(id, "volume")}
             onChange={(db, join) => set({ gain_db: db <= LOW ? SILENT : db }, join)}
           />
         </div>
@@ -187,6 +199,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
           shown={side(pan)}
           range={[-1, 1, 0.02]}
           usual={0}
+          onBegin={() => showLane(id, "pan")}
           // Close to the middle is the middle.
           onChange={(to, join) => set({ pan: Math.abs(to) < 0.05 ? 0 : to }, join)}
         />
@@ -200,10 +213,12 @@ type Props = {
   chosen: number;
   /** The list, which the timeline scrolls along with. */
   rows: RefObject<HTMLUListElement | null>;
+  /** How much is above the timeline's rows, in pixels. */
+  roof: number;
 };
 
 /** What is above the rows is as tall as what is above the timeline's, so that they line up. */
-export function Tracks({ tracks, chosen, rows }: Props) {
+export function Tracks({ tracks, chosen, rows, roof }: Props) {
   const list = useRef<HTMLElement>(null);
   useMeters(list);
   const at = tracks.findIndex((t) => t.id === chosen);
@@ -241,7 +256,11 @@ export function Tracks({ tracks, chosen, rows }: Props) {
           attempt({ type: "track.remove", track: chosen }),
         )}
       </div>
-      <div className="output" title="Everything together. Red is too loud: turn some tracks down.">
+      <div
+        className="output"
+        style={{ flexBasis: roof }}
+        title="Everything together. Red is too loud: turn some tracks down."
+      >
         Output
         <Meter track={0} />
       </div>

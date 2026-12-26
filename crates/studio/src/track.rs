@@ -6,7 +6,9 @@
 use tern_dsp::{LinearSmoother, db_to_gain};
 use tern_engine::{Event, Position, Transport};
 use tern_session::synth::Audio;
-use tern_song::{Id, Played, TempoMap};
+use tern_song::{Id, Played, TICKS, TempoMap};
+
+use crate::lane::{Lane, Move, Now, STEP, Target, pan_at, real, volume_at};
 
 /// The most samples rendered in one go.
 pub const FRAMES: usize = 1024;
@@ -21,6 +23,11 @@ pub trait Source: Send {
     fn play(&mut self, event: Event);
     fn render(&mut self, out: [&mut [f32]; 2], transport: &Transport);
     fn end(&mut self) {}
+    /// Moves a parameter, by its place in the synth's `layout`, to a value in exactly this many
+    /// samples, or at once for 0. It is automation's from then on, until `release`.
+    fn automate(&mut self, _param: usize, _value: f32, _samples: u32) {}
+    /// Gives a parameter back to whoever sets it by hand.
+    fn release(&mut self, _param: usize) {}
     /// Whether it is silent and will stay so until a note starts.
     fn asleep(&self) -> bool;
 }
@@ -40,6 +47,14 @@ impl Source for Audio {
 
     fn end(&mut self) {
         Audio::end(self);
+    }
+
+    fn automate(&mut self, param: usize, value: f32, samples: u32) {
+        Audio::automate(self, param, value, samples);
+    }
+
+    fn release(&mut self, param: usize) {
+        Audio::release(self, param);
     }
 
     fn asleep(&self) -> bool {
@@ -107,6 +122,15 @@ pub struct Strip {
     pub solo: bool,
 }
 
+impl Strip {
+    /// The gain on the left and on the right.
+    fn levels(self) -> [f32; 2] {
+        let gain = db_to_gain(self.gain_db);
+        // Turning one side down and never the other up, so a centred track is as it was made.
+        [(1.0 - self.pan).min(1.0), (1.0 + self.pan).min(1.0)].map(|side| gain * side)
+    }
+}
+
 /// A note this track has started and not yet ended.
 #[derive(Clone, Copy)]
 struct Sounding {
@@ -128,7 +152,16 @@ pub struct Track {
     /// At most one for each pitch.
     sounding: [Sounding; 128],
     count: usize,
+    /// The volume on each side, by the strip or by lanes.
     gains: [LinearSmoother; 2],
+    /// 1, or 0 where a switch silences it.
+    heard: LinearSmoother,
+    lanes: Vec<Lane>,
+    /// How far it is into a step of the lanes. The synth counts its own steps in the same way, so
+    /// the two begin together and the lanes give it no more to do.
+    since: u32,
+    /// The lanes have to start afresh: the playhead or the lanes themselves are elsewhere now.
+    jump: bool,
     /// The loudest it has been on each side since someone last asked.
     peaks: [f32; 2],
 }
@@ -147,6 +180,8 @@ impl Track {
     pub fn new(id: Id, instrument: Box<dyn Source>, strip: Strip, rate: f32) -> Self {
         let mut gains = [LinearSmoother::new(0.0), LinearSmoother::new(0.0)];
         gains.iter_mut().for_each(|g| g.prepare(rate, FADE_MS));
+        let mut heard = LinearSmoother::new(0.0);
+        heard.prepare(rate, FADE_MS);
         Self {
             id,
             strip,
@@ -162,6 +197,10 @@ impl Track {
             }; 128],
             count: 0,
             gains,
+            heard,
+            lanes: Vec::new(),
+            since: 0,
+            jump: true,
             peaks: [0.0; 2],
         }
     }
@@ -183,22 +222,134 @@ impl Track {
     /// `heard` is false if this or another track's switches silence it. Its notes go on unheard,
     /// so that it is in the right place when it comes back.
     pub fn mix(&mut self, heard: bool) {
-        let strip = self.strip;
-        let gain = if heard {
-            db_to_gain(strip.gain_db)
-        } else {
-            0.0
-        };
-        // Turning one side down and never the other up, so a centred track is as it was made.
-        let sides = [(1.0 - strip.pan).min(1.0), (1.0 + strip.pan).min(1.0)];
-        for (smoother, side) in self.gains.iter_mut().zip(sides) {
-            smoother.set_target(gain * side);
+        self.heard.set_target(if heard { 1.0 } else { 0.0 });
+        self.level();
+    }
+
+    /// Goes to the strip's volume and pan, but for what a lane has.
+    fn level(&mut self) {
+        let mut free = true;
+        let mut strip = self.strip;
+        for lane in self.lanes.iter().filter(|l| !l.taken) {
+            // Not known until it has begun, and then it sets the gains itself.
+            match lane.target {
+                Target::Volume => strip.gain_db = volume_at(lane.sent.unwrap_or_default()),
+                Target::Pan => strip.pan = pan_at(lane.sent.unwrap_or_default()),
+                Target::Param(_) => continue,
+            }
+            free &= lane.sent.is_some();
+        }
+        if free {
+            let levels = strip.levels();
+            for (smoother, level) in self.gains.iter_mut().zip(levels) {
+                smoother.set_target(level);
+            }
         }
     }
 
     /// Skips the fade to a new volume, for a track that has not been heard yet.
     pub fn mix_at_once(&mut self) {
-        self.gains.iter_mut().for_each(|g| g.snap(g.target()));
+        let all = self.gains.iter_mut().chain([&mut self.heard]);
+        all.for_each(|g| g.snap(g.target()));
+    }
+
+    /// Replaces the automation, and returns the old for freeing elsewhere. What someone has taken
+    /// over stays with them.
+    pub fn swap_lanes(&mut self, mut lanes: Vec<Lane>) -> Vec<Lane> {
+        for lane in &mut lanes {
+            let mut old = self.lanes.iter().filter(|l| l.target == lane.target);
+            lane.taken = old.any(|l| l.taken);
+        }
+        let old = std::mem::replace(&mut self.lanes, lanes);
+        for lane in &old {
+            if let Target::Param(param) = lane.target
+                && !self.lanes.iter().any(|l| l.target == lane.target)
+            {
+                self.instrument.release(param);
+            }
+        }
+        self.jump = true;
+        self.level();
+        old
+    }
+
+    pub fn lanes(&self) -> &[Lane] {
+        &self.lanes
+    }
+
+    /// Lets someone move by hand what a lane has been moving. False if none has.
+    pub fn take_over(&mut self, target: Target) -> bool {
+        let mut lanes = self.lanes.iter_mut();
+        let Some(lane) = lanes.find(|l| l.target == target && !l.taken) else {
+            return false;
+        };
+        lane.taken = true;
+        lane.sent = None;
+        match target {
+            Target::Param(param) => self.instrument.release(param),
+            _ => self.level(),
+        }
+        true
+    }
+
+    /// Has the lanes move again what was taken over.
+    pub fn give_back(&mut self) {
+        for lane in &mut self.lanes {
+            self.jump |= std::mem::take(&mut lane.taken);
+        }
+    }
+
+    /// Sends everything that is automated to where it is to be at the end of this step.
+    fn steer(&mut self, clock: &Clock) {
+        let ticks = |samples: u32| {
+            let on = if clock.playing { samples } else { 0 };
+            let at = clock.at + u64::from(on);
+            clock.map.moment(at, clock.rate).beats * f64::from(TICKS)
+        };
+        let now = Now {
+            left: STEP - self.since,
+            rate: clock.rate,
+            ahead: &ticks,
+            jump: std::mem::take(&mut self.jump),
+            quiet: self.instrument.asleep(),
+        };
+        // The volume and the pan come to one thing, the gain on each side.
+        let mut strip = self.strip;
+        let mut both: [Option<(Strip, u32)>; 2] = [None, None];
+        let mut rest = 0;
+        for lane in &mut self.lanes {
+            let moves = lane.step(&now);
+            if let Target::Param(param) = lane.target {
+                for Move { to, samples } in moves.into_iter().flatten() {
+                    let value = real(lane.target, to);
+                    self.instrument.automate(param, value, samples);
+                }
+                continue;
+            }
+            // One that moves must not hurry the other's jump.
+            rest = rest.max(lane.rest(now.left));
+            // Where the other has got to counts too, in whichever order they are.
+            for (slot, step) in both.iter_mut().zip(moves) {
+                let to = step.as_ref().map(|m| m.to).or(lane.sent);
+                if let Some(to) = to.filter(|_| !lane.taken) {
+                    match lane.target {
+                        Target::Volume => strip.gain_db = volume_at(to),
+                        _ => strip.pan = pan_at(to),
+                    }
+                }
+                let longest = slot.map_or(0, |(_, samples)| samples);
+                *slot = match step {
+                    Some(step) => Some((strip, step.samples.max(longest))),
+                    None => slot.map(|(_, samples)| (strip, samples)),
+                };
+            }
+        }
+        for (strip, samples) in both.into_iter().flatten() {
+            let samples = if samples == 0 { 0 } else { samples.max(rest) };
+            for (smoother, level) in self.gains.iter_mut().zip(strip.levels()) {
+                smoother.glide(level, samples);
+            }
+        }
     }
 
     /// Replaces the notes, which must be by time, and returns the old ones for freeing elsewhere.
@@ -230,6 +381,7 @@ impl Track {
     pub fn seek(&mut self, clock: &Clock) {
         self.silence();
         self.next = first_from(&self.notes, clock);
+        self.jump = true;
     }
 
     /// Ends every note it started. Keys that someone is holding are not among them.
@@ -306,7 +458,18 @@ impl Track {
                 playing: clock.playing,
                 position: None,
             };
+            if !self.lanes.is_empty() {
+                // First, so that a note that starts here starts with the right sound.
+                if self.since == 0 || self.jump {
+                    self.steer(&clock);
+                }
+                most = most.min((STEP - self.since) as usize);
+            }
             if clock.playing {
+                if let Some(change) = clock.map.next_change(clock.at, clock.rate) {
+                    let until = change.saturating_sub(clock.at).max(1);
+                    most = most.min(usize::try_from(until).unwrap_or(usize::MAX));
+                }
                 self.act(&clock);
                 transport.position = Some(Position {
                     beats: moment.beats,
@@ -319,8 +482,10 @@ impl Track {
             }
             let (moved, back) = clock.advance(most);
             let part = done..done + moved;
-            let out = [&mut self.left[part.clone()], &mut self.right[part]];
+            let out = [&mut self.left[part.clone()], &mut self.right[part.clone()]];
             self.instrument.render(out, &transport);
+            self.fade(part);
+            self.since = (self.since + moved as u32) % STEP;
             done += moved;
             if back {
                 self.seek(&clock);
@@ -328,16 +493,28 @@ impl Track {
         }
         self.instrument.end();
 
-        let sides = [&mut self.left[..frames], &mut self.right[..frames]];
-        let settings = self.gains.iter_mut().zip(&mut self.peaks);
-        for (side, (gain, peak)) in sides.into_iter().zip(settings) {
-            if gain.current() == gain.target() {
-                let gain = gain.target();
-                side.iter_mut().for_each(|s| *s *= gain);
-            } else {
-                side.iter_mut().for_each(|s| *s *= gain.advance(1));
-            }
+        let sides = [&self.left[..frames], &self.right[..frames]];
+        for (side, peak) in sides.into_iter().zip(&mut self.peaks) {
             *peak = loudest(*peak, side);
         }
+    }
+
+    /// Turns part of what was just made up or down.
+    fn fade(&mut self, part: std::ops::Range<usize>) {
+        let mut after = self.heard;
+        let sides = [&mut self.left[part.clone()], &mut self.right[part]];
+        for (side, gain) in sides.into_iter().zip(&mut self.gains) {
+            let mut heard = self.heard;
+            let still = |s: &LinearSmoother| s.current() == s.target();
+            if still(gain) && still(&heard) {
+                let gain = gain.target() * heard.target();
+                side.iter_mut().for_each(|s| *s *= gain);
+            } else {
+                let both = |s: &mut f32| *s *= gain.advance(1) * heard.advance(1);
+                side.iter_mut().for_each(both);
+            }
+            after = heard;
+        }
+        self.heard = after;
     }
 }

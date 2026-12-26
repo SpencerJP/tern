@@ -105,8 +105,8 @@ Quicker checks, in every `cargo xtask check`:
 
 ```json
 {
-  "format": 1,
-  "next_id": 7,
+  "format": 2,
+  "next_id": 8,
   "tempo": [{ "at": 0, "bpm": 120.0 }],
   "meter": [{ "at": 0, "beats": 4, "unit": 4 }],
   "loop": { "start": 0, "end": 15360, "on": true },
@@ -117,6 +117,10 @@ Quicker checks, in every `cargo xtask check`:
       "id": 2, "at": 0, "length": 15360,
       "content": { "kind": "notes", "loop": 3840, "offset": 0,
         "notes": [{ "id": 3, "at": 0, "length": 480, "note": 36, "velocity": 0.8 }] }
+    }],
+    "lanes": [{
+      "id": 7, "target": { "kind": "param", "param": "filter1.cutoff" },
+      "points": [{ "at": 0, "value": 0.2 }, { "at": 30720, "value": 0.9 }]
     }]
   }]
 }
@@ -125,8 +129,10 @@ Quicker checks, in every `cargo xtask check`:
 Rules that later work depends on:
 
 - **Everything has an ID that is never used again.** Edits, selection and undo name things by ID, never by position in a list.
-- **Tempo and meter are lists**, though the first version allows one entry in each.
-- **`kind` marks the places that will grow.** An unknown instrument or clip kind is kept when the song is saved, is silent, and gives a warning. Automation will be another list on the track.
+- **Tempo and meter are lists.** Each tempo holds until the next. The meter still has one entry.
+- **`kind` marks the places that will grow.** An unknown instrument, clip kind or automation target is kept when the song is saved, does nothing, and gives a warning.
+- **Automation is a list of lanes on the track**, one for each thing that moves: `volume`, `pan`, or a parameter by its permanent ID. A point's value is how far along the knob's travel it is, 0 to 1, as in Live, and lines are straight there. Two points at one time are a jump. Points have no IDs: an edit replaces a stretch of the lane.
+- **Format 2** came with lanes and tempo changes. Songs of format 1 open as before. A version from before S7 refuses a song of format 2, where it would otherwise have dropped its automation without a word.
 - **Two notes of one pitch in one clip never overlap.** The engine ends notes by pitch, so an overlap would cut off the wrong one. An edit that would cause one shortens the earlier note.
 - **A clip owns its notes**, as in Live. Copies are independent. Linked copies can be added later as a new content kind.
 - **Patches are stored beside the song, not inside it.** Imported patches run to megabytes, and moving one note must not write them all again. An exported file bundles them: `{ "song": …, "patches": { "<key>": … } }`. The key `factory/<name>` means a preset that comes with Tern.
@@ -159,6 +165,9 @@ struct Played { at: u32, end: u32, velocity: f32, note: u32 }
 - **It remembers which notes it has started, per track.** Stop, seek, loop and a swapped list each end exactly those that should no longer sound. Keys you are holding yourself are left alone. A muted track is faded out and plays on unheard, so that unmuting it brings it back in the right place.
 - Playing from the middle of a held note does not start that note, at first.
 - Tracks render into buffers of their own and share nothing they can change. That is what lets S8 skip, freeze or spread them over threads.
+
+- **Automation is worked out from the song's position**, never from where the knob was, so it is the same from any starting point. Each track looks at its lanes every 32 samples, in step with the synth's own 32, and has each value reach its place by the end of the step. A jump takes 5 ms, so that it does not click.
+- What someone moves by hand is theirs until playing starts again or they give it back. The audio thread decides, and tells the page.
 
 ## 2.6 Changes to existing code
 
@@ -274,7 +283,7 @@ Imported Serum presets carry other people's wavetables and samples. A song file 
 - **Songs.** Each has its own document and patches in IndexedDB. The one song of before becomes "Song 1". A song that is open in two tabs says so, and then nothing is cleaned up.
 - **WAV.** 48 kHz, 32-bit float. A worker makes it with the player that the page plays with, in blocks of 512, as `tern-studio render` does. The demo, 35 seconds long, took 3.4 seconds in Edge on the PC with nothing else running, and up to 12 with other tests beside it.
 - **Whether the WAV matches.** The length and the header are the same, but not every bit. A browser and Windows round `sin`, `exp` and the like differently in the last bit, so the phase of an oscillator drifts apart by under a thousandth of a radian in a long note. In the demo the largest difference is -54.5 dB, on the slow pad; no other track differs by more than -81 dB. Natively, the worker's code and the command line's give the same samples, which a test makes sure of.
-- **MIDI.** Read by a separate parser, the demo's file had all 322 notes at the ticks, lengths and velocities they have in the song. Importing makes a new song, with a track for each channel that is used. Only the first tempo and time signature are taken, and the pedal is left out; the page says so.
+- **MIDI.** Read by a separate parser, the demo's file had all 322 notes at the ticks, lengths and velocities they have in the song. Importing makes a new song, with a track for each channel that is used. Only the first tempo and time signature are taken (since S7, every tempo), and the pedal is left out; the page says so.
 - **Saving.** With 56,000 notes the page is held up for at most 19 ms, against 7 ms when idle.
 
 Not measured: a phone, and whether a slow machine can play while it makes a WAV.
@@ -283,6 +292,16 @@ Not measured: a phone, and whether a slow machine can play while it makes a WAV.
 Lanes for any synth parameter, by its permanent ID, and for volume and pan. Automation is applied in steps of at most 32 samples and smoothed. Turning a knob that is automated takes over until you press play again or choose to go back, as in Live. Tempo changes come here too.
 
 **Done when:** a filter sweep over eight bars is smooth, and sounds the same from any starting point.
+
+**Status:** built 2026-12-26 in `feat/studio`. How it feels to draw is yours to judge.
+- **Smooth.** With a filter swept over eight bars through a steady tone, whatever the 32-sample steps add is at -165 dB, the same as with no sweep. Going up and down on every beat, it is at -138 dB.
+- **The same from anywhere.** Started in the middle, the sweep is within a thousandth of the loudest sample of the same place in the whole song, once the notes from before have died away. Any block size gives the same samples. A song without automation gives the same samples as before S7.
+- **Cost.** Eight moving lanes on each of the demo's six tracks take its render from 2.1 to 2.5 seconds, of 35.
+- **Drawing.** Automation in the timeline's toolbar shows a lane over each track's clips. Touching a knob or a slider shows its lane, as in Live. Every operation was done by a script with a mouse, and again with one finger at phone size.
+- **Tempo.** Tempo in the same toolbar changes it from the playhead on. MIDI files carry every change, both ways.
+- **In the synth**, `Synth::Audio` has `automate` and `release`, which only the studio calls.
+
+Not made: recording the movements of a knob, curved lines, gradual tempo changes, and automation that moves along with clips. Not measured: a phone, and real fingers.
 
 ### S8. Slow machines
 Measure on a phone and a slow laptop first, then do what the numbers favour, cheapest first:

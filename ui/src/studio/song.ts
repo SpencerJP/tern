@@ -1,7 +1,7 @@
 // The song as the page has it. The document itself is in song.wasm (crates/song), on this thread
 // and not the audio one. What changes in it goes to whoever listens: the player and the disk.
 
-import type { ClipInfo, Edit, SongInfo, SongReply, TrackInfo } from "./generated/song";
+import type { ClipInfo, Edit, SongInfo, SongReply, Tempo, TrackInfo } from "./generated/song";
 
 /** As `crates/song`: ticks in a quarter note. */
 export const TICKS = 960;
@@ -21,6 +21,8 @@ type Wasm = {
   song_track(track: number): number;
   song_notes(clip: number): number;
   song_played(track: number): number;
+  song_lanes(track: number): number;
+  song_tempo(): number;
 };
 
 /** A clip's notes by time, as numbers side by side: thousands are read after every edit. */
@@ -92,7 +94,7 @@ export type SongState = {
 };
 
 /** `fresh` when it is another song, of which nothing is known. */
-type Change = { tracks: number[]; info: SongInfo; fresh: boolean };
+type Change = { tracks: number[]; lanes: number[]; info: SongInfo; fresh: boolean };
 /** A song file, a MIDI file, or neither for a new song. */
 export type Opening = { song?: Uint8Array; midi?: Uint8Array };
 
@@ -112,7 +114,8 @@ export const song = {
   get: () => state,
 };
 
-/** Hears of each change once, with the tracks that are new or whose notes it changed. */
+/** Hears of each change once, with the tracks that are new or whose notes it changed, and those whose
+ * automation it did. */
 export function follow(follower: (change: Change) => void) {
   followers.add(follower);
   return () => void followers.delete(follower);
@@ -173,6 +176,28 @@ export function inSong(clip: ClipInfo, place: number, near: number): number | un
   return inClip(clip, near) !== undefined && good(pass) ? pass : good(first) ? first : undefined;
 }
 
+/** The tempo in force at a time, which is the last that starts by then. */
+export const tempoAt = (tempo: readonly Tempo[], tick: number): Tempo =>
+  tempo.findLast((t) => t.at <= tick) ?? tempo[0]!;
+
+/** How far the song goes from a place in so many seconds, in beats. `wait` is how many beats of a
+ * count-in come first, at the tempo of that place. */
+export function beatsIn(tempo: readonly Tempo[], beat: number, seconds: number, wait = 0): number {
+  let gone = -wait;
+  let left = seconds;
+  let at = beat * TICKS;
+  for (;;) {
+    const { bpm } = tempoAt(tempo, at);
+    const next = tempo.find((t) => t.at > at);
+    const reach = next ? next.at / TICKS - beat - gone : Number.POSITIVE_INFINITY;
+    const by = (left * bpm) / 60;
+    if (!next || by <= reach) return gone + by + wait;
+    gone += reach;
+    left -= (reach * 60) / bpm;
+    at = next.at;
+  }
+}
+
 /** The song as it is now, with what was being worked on, or else what is nearest to it. */
 function look(info: SongInfo, wanted = state?.track?.id, one = state?.clip?.id): SongState {
   const place = state?.info.tracks.findIndex((t) => t.id === wanted) ?? 0;
@@ -214,7 +239,7 @@ function take(length: number, fresh = false): SongReply {
     forget(state?.info, reply.tracks);
     forget(info, reply.tracks);
     state = look(info);
-    for (const follower of followers) follower({ tracks: reply.tracks, info, fresh });
+    for (const follower of followers) follower({ tracks: reply.tracks, lanes: reply.lanes, info, fresh });
     tell();
   }
   return reply;
@@ -238,7 +263,7 @@ export function openSong({ song, midi }: Opening): string[] {
   return take(length, true).warnings;
 }
 
-/** Returns the IDs of any notes or clips it made, or of the track. With `join`, it undoes together with the edit before. */
+/** Returns the IDs of any notes or clips it made, or of the track or the lane. With `join`, it undoes together with the edit before. */
 export function edit(change: Edit, join = false): number[] {
   give(encoder.encode(JSON.stringify({ ...change, join })));
   return take(loaded().song_edit()).ids;
@@ -246,8 +271,9 @@ export function edit(change: Edit, join = false): number[] {
 
 /** Shows the track that it changed, or it would seem to have done nothing. */
 function step(reply: SongReply) {
-  const [first] = reply.tracks;
-  if (first !== undefined && !reply.tracks.includes(state?.track?.id ?? 0)) choose(first);
+  const changed = [...reply.tracks, ...reply.lanes];
+  const [first] = changed;
+  if (first !== undefined && !changed.includes(state?.track?.id ?? 0)) choose(first);
 }
 
 export const undo = () => step(take(loaded().song_undo()));
@@ -261,3 +287,5 @@ export const trackFile = (track: number) => new Uint8Array(said(loaded().song_tr
 
 /** What a track plays, for the player. */
 export const played = (track: number) => new Uint8Array(said(loaded().song_played(track)));
+export const automation = (track: number) => new Uint8Array(said(loaded().song_lanes(track)));
+export const tempos = () => new Uint8Array(said(loaded().song_tempo()));

@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Content, Done, Edit, Editor, File, Id, Instrument, Song, compile,
+    Content, Done, Edit, Editor, File, Id, Instrument, Point, Song, Target, Tempo, compile,
     document::{Cycle, Note},
-    from_midi, to_midi,
+    from_midi, lanes_to_bytes, tempos_to_bytes, to_midi,
 };
 
 /// Longest input: a song file.
@@ -34,10 +34,12 @@ thread_local! {
 pub struct SongReply {
     /// Why nothing was done.
     error: Option<String>,
-    /// The notes or clips an edit made, or the track.
+    /// The notes or clips an edit made, or the track or the lane.
     ids: Vec<Id>,
     /// The tracks that are new or whose notes have changed, and have to be sent to the player again.
     tracks: Vec<Id>,
+    /// The tracks whose automation has changed.
+    lanes: Vec<Id>,
     /// What will not be as it was in a file just opened.
     warnings: Vec<String>,
     song: Option<SongInfo>,
@@ -46,7 +48,8 @@ pub struct SongReply {
 /// A song without its notes.
 #[derive(Debug, Serialize, TS)]
 pub struct SongInfo {
-    bpm: f64,
+    /// By time, the first at 0.
+    tempo: Vec<Tempo>,
     /// Beats in a bar, and which note is one.
     beats: u32,
     unit: u32,
@@ -75,6 +78,15 @@ pub struct TrackInfo {
     mute: bool,
     solo: bool,
     clips: Vec<ClipInfo>,
+    lanes: Vec<LaneInfo>,
+}
+
+/// Automation that this version can do.
+#[derive(Debug, Serialize, TS)]
+pub struct LaneInfo {
+    id: Id,
+    target: Target,
+    points: Vec<Point>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -99,7 +111,11 @@ pub fn typescript() -> String {
         crate::NewClip::decl(&config),
         crate::Place::decl(&config),
         crate::Span::decl(&config),
+        Tempo::decl(&config),
+        Target::decl(&config),
+        Point::decl(&config),
         Edit::decl(&config),
+        LaneInfo::decl(&config),
         LoopInfo::decl(&config),
         ClipInfo::decl(&config),
         TrackInfo::decl(&config),
@@ -115,7 +131,7 @@ pub fn typescript() -> String {
 
 fn info(editor: &Editor) -> SongInfo {
     let song = editor.song();
-    let (tempo, meter) = (song.tempo.first(), song.meter.first());
+    let meter = song.meter.first();
     let tracks = song.tracks.iter().map(|track| TrackInfo {
         id: track.id,
         name: track.name.clone(),
@@ -144,9 +160,19 @@ fn info(editor: &Editor) -> SongInfo {
                 }
             })
             .collect(),
+        lanes: track
+            .lanes
+            .iter()
+            .filter(|lane| !matches!(lane.target, Target::Unknown(_)))
+            .map(|lane| LaneInfo {
+                id: lane.id,
+                target: lane.target.clone(),
+                points: lane.points.clone(),
+            })
+            .collect(),
     });
     SongInfo {
-        bpm: tempo.map_or(120.0, |t| t.bpm),
+        tempo: song.tempo.clone(),
         beats: meter.map_or(4, |m| m.beats),
         unit: meter.map_or(4, |m| m.unit),
         cycle: song
@@ -188,6 +214,7 @@ impl Page {
             error,
             ids: done.ids,
             tracks: done.tracks,
+            lanes: done.lanes,
             warnings,
             song: self.editor.as_ref().map(info),
         };
@@ -361,6 +388,25 @@ pub extern "C" fn song_played(track: Id) -> usize {
     })
 }
 
+/// Says a track's automation, for `studio_lanes`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_lanes(track: Id) -> usize {
+    with(|page| {
+        let mut tracks = page.editor.iter().flat_map(|e| &e.song().tracks);
+        let track = tracks.find(|t| t.id == track);
+        page.say(track.map(|t| lanes_to_bytes(&t.lanes)).unwrap_or_default())
+    })
+}
+
+/// Says the song's tempos, for `studio_tempo`.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_tempo() -> usize {
+    with(|page| {
+        let tempo = page.editor.as_ref().map(|e| &e.song().tempo);
+        page.say(tempo.map(|t| tempos_to_bytes(t)).unwrap_or_default())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,9 +443,22 @@ mod tests {
         give(&file);
         assert!(said(song_open()).contains(r#""error":null"#));
         assert_eq!(song_notes(2), 20);
+        give(
+            r#"{"type":"lane.add","track":1,"target":{"kind":"param","param":"a.b"},
+                "points":[{"at":5,"value":0.5}]}"#,
+        );
+        let reply = said(song_edit());
+        assert!(reply.contains(r#""tracks":[],"lanes":[1]"#), "{reply}");
+        let len = song_lanes(1);
+        let lanes = with(|page| crate::lanes_from_bytes(&page.output[..len]));
+        assert_eq!(
+            (lanes.len(), lanes[0].points[0].at, song_tempo()),
+            (1, 5, 12)
+        );
+        song_undo();
         give(r#"{"type":"track.add","after":null}"#);
-        assert!(said(song_edit()).contains(r#""ids":[4],"tracks":[4]"#));
-        let (alone, _) = File::parse(&said(song_track(4))).unwrap();
+        assert!(said(song_edit()).contains(r#""ids":[5],"tracks":[5]"#));
+        let (alone, _) = File::parse(&said(song_track(5))).unwrap();
         assert_eq!(alone.song.tracks[0].name, "Track 2");
         assert_eq!((alone.song.tracks.len(), song_track(9)), (1, 0));
         let len = song_midi();
@@ -407,7 +466,8 @@ mod tests {
         song_input(midi.len());
         with(|page| page.input.copy_from_slice(&midi));
         assert!(
-            said(song_open_midi()).contains(r#""error":null,"ids":[],"tracks":[],"warnings":[]"#)
+            said(song_open_midi())
+                .contains(r#""error":null,"ids":[],"tracks":[],"lanes":[],"warnings":[]"#)
         );
         assert_eq!(song_notes(2), 20);
         give("nonsense");
