@@ -4,6 +4,7 @@
 mod compile;
 mod document;
 mod edit;
+mod midi;
 #[cfg(any(feature = "page", test))]
 pub mod page;
 mod tempo;
@@ -11,4 +12,5 @@ mod tempo;
 pub use compile::{MOST_NOTES, Played, compile};
 pub use document::*;
 pub use edit::{Done, Edit, Editor, NewClip, NewNote, Place, Settings, Span};
+pub use midi::{from_midi, to_midi};
 pub use tempo::{Moment, TempoMap};
