@@ -197,7 +197,9 @@ export function Roll({ state, clip, chosen, onChoose }: Props) {
       const first = e.changedTouches[0];
       if (!first) return;
       const { x, y } = point(first);
-      if (drag.current || x < KEYS || y < RULER || hit(x, y, true)) e.preventDefault();
+      // `down` has run by now, so a finger on an empty place is already a "tap", which may scroll.
+      const busy = drag.current && drag.current.does.kind !== "tap";
+      if (busy || x < KEYS || y < RULER || hit(x, y, true)) e.preventDefault();
     };
     box.addEventListener("touchstart", touch, { passive: false });
     return () => box.removeEventListener("touchstart", touch);
