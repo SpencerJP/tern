@@ -13,10 +13,22 @@ export const SNAPS: readonly (readonly [string, number])[] = [
   ["No snap", 0],
 ];
 
+/** What clips snap to: the same, or a bar, however long that is. */
+export const BAR = -1;
+export const GRIDS: readonly (readonly [string, number])[] = [
+  ["Bar", BAR],
+  ["1/2", 1920],
+  ["1/4", 960],
+  ["1/8", 480],
+  ["1/16", 240],
+  ["No snap", 0],
+];
+
 export type Settings = {
   /** Drawing adds notes where you click; selecting draws a box around them. */
   tool: "draw" | "select";
   snap: number;
+  grid: number;
   metronome: boolean;
   /** Whether the velocities are on show under the notes. */
   velocity: boolean;
@@ -25,14 +37,15 @@ export type Settings = {
 const KEY = "tern-studio";
 
 const roomy = window.matchMedia("(min-height: 640px) and (min-width: 720px)").matches;
-const usual: Settings = { tool: "draw", snap: 240, metronome: false, velocity: roomy };
+const usual: Settings = { tool: "draw", snap: 240, grid: BAR, metronome: false, velocity: roomy };
 
 function read(): Settings {
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Settings>;
     const settings = { ...usual, ...kept };
-    const known = SNAPS.some(([, ticks]) => ticks === settings.snap);
-    return known ? settings : { ...settings, snap: usual.snap };
+    if (!SNAPS.some(([, ticks]) => ticks === settings.snap)) settings.snap = usual.snap;
+    if (!GRIDS.some(([, ticks]) => ticks === settings.grid)) settings.grid = usual.grid;
+    return settings;
   } catch {
     return usual;
   }

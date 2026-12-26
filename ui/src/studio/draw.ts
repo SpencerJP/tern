@@ -34,29 +34,20 @@ export const tickAt = (view: View, x: number) => (x - KEYS + view.left) / view.p
 export const noteAt = (view: View, y: number) =>
   Math.min(127, Math.max(0, 127 - Math.floor((y - RULER + view.top) / view.row)));
 
-export type Colours = Record<
-  "well" | "card" | "raised" | "lifted" | "text" | "quiet" | "accent" | "ground" | "danger",
-  string
->;
+const TOKENS = [
+  ...(["well", "card", "raised", "lifted", "text", "quiet", "accent", "ground", "danger"] as const),
+  ...(["osc", "filter", "env", "lfo", "macro", "fx", "played"] as const),
+];
+export type Colours = Record<(typeof TOKENS)[number], string>;
 
 export function readColours(element: Element): Colours {
   const style = getComputedStyle(element);
-  const read = (name: string) => style.getPropertyValue(`--${name}`).trim();
-  return {
-    well: read("well"),
-    card: read("card"),
-    raised: read("raised"),
-    lifted: read("lifted"),
-    text: read("text"),
-    quiet: read("quiet"),
-    accent: read("accent"),
-    ground: read("ground"),
-    danger: read("danger"),
-  };
+  const read = (name: string) => [name, style.getPropertyValue(`--${name}`).trim()];
+  return Object.fromEntries(TOKENS.map(read)) as Colours;
 }
 
 /** Clears a canvas at the screen's own resolution, for drawing in page pixels. */
-function begin(canvas: HTMLCanvasElement, { width, height }: View) {
+export function begin(canvas: HTMLCanvasElement, { width, height }: { width: number; height: number }) {
   const sharp = window.devicePixelRatio || 1;
   const [w, h] = [Math.round(width * sharp), Math.round(height * sharp)];
   if (canvas.width !== w || canvas.height !== h) {
@@ -78,13 +69,20 @@ function inside(pen: CanvasRenderingContext2D, view: View) {
   pen.clip();
 }
 
-type Song = { length: number; bar: number; beat: number; snap: number };
+type Song = {
+  length: number;
+  bar: number;
+  beat: number;
+  snap: number;
+  /** The parts that the clip never comes to. */
+  unheard: readonly (readonly [from: number, to: number])[];
+};
 
 export function drawGrid(
   canvas: HTMLCanvasElement,
   view: View,
   colours: Colours,
-  { length, bar, beat, snap }: Song,
+  { length, bar, beat, snap, unheard }: Song,
   held: number | null,
 ) {
   const pen = begin(canvas, view);
@@ -109,6 +107,11 @@ export function drawGrid(
     pen.globalAlpha = tick % bar === 0 ? 1 : tick % beat === 0 ? 0.7 : 0.25;
     pen.fillStyle = tick % bar === 0 ? colours.quiet : colours.lifted;
     pen.fillRect(x, RULER, 1, height);
+  }
+  pen.globalAlpha = 0.65;
+  pen.fillStyle = colours.ground;
+  for (const [from, to] of unheard) {
+    pen.fillRect(xOf(view, from), RULER, (to - from) * view.perTick, height);
   }
   pen.restore();
 

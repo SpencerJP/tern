@@ -98,7 +98,8 @@
   align-items: center;
   gap: 0 2px;
   padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius);
+  border-left: 3px solid;
+  border-radius: 4px;
 }
 
 .track.chosen {
@@ -235,16 +236,18 @@
 }
 
 .acts {
+  flex: none;
   display: flex;
-  padding: var(--space-1) 0;
+  padding-bottom: var(--space-1);
 }
 
 .acts > :first-child {
   margin-right: auto;
 }
 
+/* As tall as the timeline's ruler. */
 .output {
-  margin-top: auto;
+  flex: 0 0 32px;
   padding: 0 var(--space-2);
   display: grid;
   grid-template-columns: auto 1fr;
@@ -406,6 +409,32 @@
   pointer-events: none;
 }
 
+/* How much of a clip repeats. */
+.tools .bars {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.tools .bars input {
+  width: 44px;
+  min-height: var(--target);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--text);
+  font: var(--type-group);
+  text-align: center;
+}
+
+.work > .empty {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+}
+
 .counter {
   position: absolute;
   inset: 0;
@@ -423,6 +452,7 @@
 /* Any smaller and a phone zooms in on the field. */
 @media (pointer: coarse) {
   .tempo input,
+  .tools .bars input,
   .track input.name {
     font-size: 16px;
   }

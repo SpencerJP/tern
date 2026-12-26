@@ -134,7 +134,9 @@ Rules that later work depends on:
 
 **Edits** are small operations (`notes.add`, `notes.move`, `clip.split`, and so on), each of which returns its exact opposite. Undo is a list of those, so its cost depends on the edit and not on the size of the song. A drag is drawn by the page alone and sent as one edit when it ends.
 
-The synth keeps the undo it has. At first, Undo acts on whichever view you are working in; one shared history is a decision for S5.
+The synth keeps the undo it has, and Undo acts on whichever view you are working in: the song in the arrangement and the notes, the synth in its editor. Decided in S5 against one shared history: it would undo knobs in an editor that is not on show, and the synth would have to report its steps to something it should know nothing of.
+
+**Clips in one track never overlap.** One put on top of others cuts away what is under it, as in Live. What is left keeps its notes where they were in the song. Moving and resizing leave the notes alone, so undo keeps only the clip's place, length, loop and offset.
 
 ## 2.4 From document to audio thread
 
@@ -258,6 +260,8 @@ Add, remove, reorder and name tracks; the synth editor for the chosen one; volum
 Clips on a timeline: move, resize, split, duplicate and loop. Opening one shows it in the roll. Decide on shared undo.
 
 **Done when:** a full song with an intro, a drop and an outro can be built with the mouse only.
+
+**Status:** built 2026-12-26 in `feat/studio`; whether a full song comes together well is yours to judge. Every operation was done by a script with a mouse, and again with one finger at phone size. Dragging a clip's end repeats it; how much of it repeats is set in the roll. Recording where there is no clip makes one. In a song of 16 tracks, 873 clips and 56,000 notes on the PC, the page works 6 ms on moving a clip and 4 ms on a frame of scrolling with the whole song on show. Saving that song takes the page about 0.2 seconds after each pause in editing, which S6 should see to. Not measured: a phone, and real fingers.
 
 ### S6. Songs as files
 A song list, a song file with its patches, WAV export (faster than real time, on another thread, with the same player), and MIDI file import and export.

@@ -26,6 +26,9 @@ export class Notes {
   readonly count: number;
   /** The longest note, so that a search can start early enough to find one that reaches in. */
   readonly longest: number;
+  /** The lowest and highest pitch, or middle C. */
+  readonly low: number;
+  readonly high: number;
   #words: Uint32Array;
   #floats: Float32Array;
 
@@ -33,9 +36,14 @@ export class Notes {
     this.#words = new Uint32Array(buffer);
     this.#floats = new Float32Array(buffer);
     this.count = this.#words.length / 5;
-    let longest = 0;
-    for (let i = 0; i < this.count; i++) longest = Math.max(longest, this.length(i));
+    let [longest, low, high] = [0, 127, 0];
+    for (let i = 0; i < this.count; i++) {
+      longest = Math.max(longest, this.length(i));
+      low = Math.min(low, this.note(i));
+      high = Math.max(high, this.note(i));
+    }
     this.longest = longest;
+    [this.low, this.high] = this.count ? [low, high] : [60, 60];
   }
 
   id = (i: number) => this.#words[i * 5]!;
@@ -74,7 +82,7 @@ export type SongState = {
   info: SongInfo;
   /** The one being worked on. Only a song with no tracks has none. */
   track: TrackInfo | undefined;
-  /** Its clip, and the notes in that. */
+  /** One of its clips, and the notes in that. */
   clip: ClipInfo | undefined;
   notes: Notes;
 };
@@ -119,23 +127,68 @@ const said = (length: number) =>
 
 const text = (length: number) => decoder.decode(said(length));
 
-/** The song as it is now, with the track that was being worked on, or else the one in its place. */
-function look(info: SongInfo, changed: readonly number[], wanted = state?.track?.id): SongState {
+/** The notes of clips that have been looked at since they last changed. */
+const known = new Map<number, Notes>();
+const none = new Notes(new ArrayBuffer(0));
+
+export function notesOf(clip: number): Notes {
+  let notes = known.get(clip);
+  if (!notes) {
+    notes = new Notes(said(loaded().song_notes(clip)));
+    known.set(clip, notes);
+  }
+  return notes;
+}
+
+function forget(info: SongInfo | undefined, changed: readonly number[]) {
+  for (const { id, clips } of info?.tracks ?? []) {
+    if (changed.includes(id)) for (const clip of clips) known.delete(clip.id);
+  }
+}
+
+/** The clip of a track that a time is in. */
+export const clipAt = (track: TrackInfo, tick: number) =>
+  track.clips.find((c) => tick >= c.at && tick < c.at + c.length);
+
+/** Where in a clip's loop it is at a time in the song, or nothing when that is outside the clip. */
+export function inClip(clip: ClipInfo, tick: number): number | undefined {
+  const by = tick - clip.at;
+  return by >= 0 && by < clip.length ? (by + clip.offset) % clip.loop : undefined;
+}
+
+/** When a place in a clip's loop is played: in the same pass as `near` if it can be, or else in the
+ * first. Nothing if the clip never comes to it. */
+export function inSong(clip: ClipInfo, place: number, near: number): number | undefined {
+  const { at, length, loop, offset } = clip;
+  const first = at + ((((place - offset) % loop) + loop) % loop);
+  const pass = Math.floor((near - at + offset) / loop) * loop + at - offset + place;
+  const good = (tick: number) => tick >= at && tick < at + length;
+  return inClip(clip, near) !== undefined && good(pass) ? pass : good(first) ? first : undefined;
+}
+
+/** The song as it is now, with what was being worked on, or else what is nearest to it. */
+function look(info: SongInfo, wanted = state?.track?.id, one = state?.clip?.id): SongState {
   const place = state?.info.tracks.findIndex((t) => t.id === wanted) ?? 0;
   const near = info.tracks[Math.max(0, Math.min(place, info.tracks.length - 1))];
-  const track = info.tracks.find((t) => t.id === wanted) ?? near;
-  const clip = track?.clips[0];
-  const same = state && clip?.id === state.clip?.id && !changed.includes(track?.id ?? 0);
-  const notes = same ? state!.notes : new Notes(said(clip ? loaded().song_notes(clip.id) : 0));
-  return { info, track, clip, notes };
+  // A clip can have gone to another track, and is followed there.
+  const its = info.tracks.find((t) => t.clips.some((c) => c.id === one));
+  const track = its ?? info.tracks.find((t) => t.id === wanted) ?? near;
+  let clip = track?.clips.find((c) => c.id === one);
+  if (!clip && track) {
+    const from = state?.clip?.at ?? 0;
+    const far = (c: ClipInfo) => Math.max(c.at - from, from - (c.at + c.length - 1), 0);
+    for (const c of track.clips) if (!clip || far(c) < far(clip)) clip = c;
+  }
+  return { info, track, clip, notes: clip ? notesOf(clip.id) : none };
 }
 
 const tell = () => listeners.forEach((listener) => listener());
 
-/** Works on another track. */
-export function choose(track: number) {
-  if (!state || state.track?.id === track) return;
-  state = look(state.info, [], track);
+/** Works on another track, on its clip nearest to the one before, or on a clip and its track. */
+export function choose(track: number | null, clip?: number) {
+  if (!state) return;
+  if (clip === undefined ? state.track?.id === track : state.clip?.id === clip) return;
+  state = look(state.info, track ?? undefined, clip ?? -1);
   tell();
 }
 
@@ -145,7 +198,9 @@ function take(length: number): SongReply {
   if (reply.error !== null) throw new Error(reply.error);
   const info = reply.song;
   if (info) {
-    state = look(info, reply.tracks);
+    forget(state?.info, reply.tracks);
+    forget(info, reply.tracks);
+    state = look(info);
     for (const follower of followers) follower({ tracks: reply.tracks, info });
     tell();
   }
@@ -168,7 +223,7 @@ export async function loadSong(saved: string | undefined) {
   }
 }
 
-/** Returns the IDs of any notes it made, or of the track. With `join`, it undoes together with the edit before. */
+/** Returns the IDs of any notes or clips it made, or of the track. With `join`, it undoes together with the edit before. */
 export function edit(change: Edit, join = false): number[] {
   give(JSON.stringify({ ...change, join }));
   return take(loaded().song_edit()).ids;

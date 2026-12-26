@@ -1,9 +1,10 @@
 // The list of tracks, which is also the mixer.
 
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../Icon";
 import { attempt } from "./actions";
 import type { Settings, TrackInfo } from "./generated/song";
+import { hueOf } from "./drawSong";
 import { takePeaks } from "./player";
 import { choose } from "./song";
 
@@ -133,14 +134,17 @@ function Name({ track, chosen, onName }: { track: TrackInfo; chosen: boolean; on
   );
 }
 
-function Row({ track, chosen }: { track: TrackInfo; chosen: boolean }) {
+function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: string }) {
   const { id, name, gain_db, pan, mute, solo } = track;
   const set = (change: Partial<Settings>, join = false) => {
     const settings = { name, gain_db, pan, mute, solo, ...change };
     attempt({ type: "track.set", track: id, settings }, join);
   };
   return (
-    <li className={chosen ? "track chosen" : "track"}>
+    <li
+      className={chosen ? "track chosen" : "track"}
+      style={{ borderLeftColor: `var(--${hue})` }}
+    >
       <Name track={track} chosen={chosen} onName={(name) => set({ name })} />
       <button
         type="button"
@@ -191,7 +195,15 @@ function Row({ track, chosen }: { track: TrackInfo; chosen: boolean }) {
   );
 }
 
-export function Tracks({ tracks, chosen }: { tracks: readonly TrackInfo[]; chosen: number }) {
+type Props = {
+  tracks: readonly TrackInfo[];
+  chosen: number;
+  /** The list, which the timeline scrolls along with. */
+  rows: RefObject<HTMLUListElement | null>;
+};
+
+/** What is above the rows is as tall as what is above the timeline's, so that they line up. */
+export function Tracks({ tracks, chosen, rows }: Props) {
   const list = useRef<HTMLElement>(null);
   useMeters(list);
   const at = tracks.findIndex((t) => t.id === chosen);
@@ -218,11 +230,6 @@ export function Tracks({ tracks, chosen }: { tracks: readonly TrackInfo[]; chose
   };
   return (
     <section className="tracks" aria-label="Tracks" ref={list}>
-      <ul>
-        {tracks.map((track) => (
-          <Row key={track.id} track={track} chosen={track.id === chosen} />
-        ))}
-      </ul>
       <div className="acts">
         <button type="button" className="quiet" title="Add a track under this one" onClick={add}>
           <Icon name="add" />
@@ -238,6 +245,11 @@ export function Tracks({ tracks, chosen }: { tracks: readonly TrackInfo[]; chose
         Output
         <Meter track={0} />
       </div>
+      <ul ref={rows}>
+        {tracks.map((track, i) => (
+          <Row key={track.id} track={track} chosen={track.id === chosen} hue={hueOf(i)} />
+        ))}
+      </ul>
     </section>
   );
 }

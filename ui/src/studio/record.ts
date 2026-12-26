@@ -2,8 +2,8 @@
 // its key went down, which is earlier than where the player has got to by then.
 
 import { attempt, SHORTEST } from "./actions";
-import type { ClipInfo } from "./generated/song";
-import { follow, song, TICKS } from "./song";
+import { barOf } from "./clips";
+import { choose, clipAt, follow, inClip, song, TICKS } from "./song";
 import { heard, hearKeys, mark, play, playhead, transport, waiting } from "./player";
 
 /** Bars of metronome before a recording that starts the song. */
@@ -11,13 +11,15 @@ const COUNT_IN = 1;
 /** How early a first note can be, in beats, and still be meant for the start. */
 const EARLY = 0.5;
 
-/** `into` is the clip that was on show when its key went down. */
-type Open = { at: number; velocity: number; begun: number; into: ClipInfo };
+/** `at` is when in the song its key went down, and `track` the one that was being worked on. */
+type Open = { at: number; velocity: number; begun: number; track: number };
 
 let armed = false;
 const open = new Map<number, Open>();
-/** The clip that the last change to the song put a note of this take in, so that they undo together. */
+/** The track that the last change to the song put a note of this take in, so that they undo together. */
 let mine: number | undefined;
+/** The clip this take made, where there was none. */
+let made: number | undefined;
 let adding = false;
 const listeners = new Set<() => void>();
 
@@ -33,7 +35,7 @@ function arm(now: boolean) {
   if (now === armed) return;
   if (!now) for (const note of [...open.keys()]) end(note, heard());
   armed = now;
-  mine = undefined;
+  mine = made = undefined;
   for (const listener of listeners) listener();
 }
 
@@ -43,38 +45,74 @@ export function record() {
 }
 
 function begin(note: number, velocity: number, time: number) {
-  const into = song.get()?.clip;
+  const track = song.get()?.track;
   const wait = waiting(time);
-  if (!into || wait > EARLY) return;
-  const at = Math.round((wait > 0 ? mark() : playhead(time)) - into.at);
-  if (at >= 0 && at < into.loop) open.set(note, { at, velocity, begun: time, into });
+  if (!track || wait > EARLY) return;
+  const at = Math.round(wait > 0 ? mark() : playhead(time));
+  open.set(note, { at, velocity, begun: time, track: track.id });
+  // Shows where it goes.
+  const into = clipAt(track, at);
+  if (into) choose(null, into.id);
+}
+
+/** Makes room for a note where there is no clip: whole bars, as far as the next clip. */
+function room(track: number, at: number, length: number) {
+  const { info } = song.get()!;
+  const clips = info.tracks.find((t) => t.id === track)?.clips;
+  if (!clips) return;
+  const bar = barOf(info);
+  const end = Math.ceil((at + length) / bar) * bar;
+  const before = clips.findLast((c) => c.at <= at);
+  if (before && before.id === made) {
+    // The clip this take made goes on.
+    attempt({ type: "clip.loop", clip: made, loop: end - before.at, fill: false }, mine === track);
+  } else {
+    const next = Math.min(end, ...clips.filter((c) => c.at > at).map((c) => c.at));
+    const start = Math.max(Math.floor(at / bar) * bar, before ? before.at + before.length : 0);
+    const long = Math.max(1, next - start);
+    const clip = { track, at: start, length: long, loop: Math.max(SHORTEST, long), offset: 0, notes: [] };
+    [made] = attempt({ type: "clips.add", clips: [clip] }, mine === track);
+  }
+  mine = track;
 }
 
 function end(note: number, time: number) {
   const from = open.get(note);
   open.delete(note);
   if (!from) return;
-  const { into } = from;
+  const { track, at, velocity } = from;
   const { bpm } = song.get()!.info;
   const long = Math.round(((time - from.begun) * bpm * TICKS) / 60);
-  const length = Math.max(1, Math.min(Math.max(SHORTEST, long), into.loop - from.at));
+  const find = () => {
+    const now = song.get()!.info.tracks.find((t) => t.id === track);
+    return now && clipAt(now, at);
+  };
   adding = true;
-  const made = { at: from.at, length, note, velocity: from.velocity };
-  attempt({ type: "notes.add", clip: into.id, notes: [made] }, mine === into.id);
+  if (!find()) room(track, at, Math.max(SHORTEST, long));
+  const into = find();
+  if (into?.loop) {
+    const start = inClip(into, at)!;
+    const length = Math.max(1, Math.min(Math.max(SHORTEST, long), into.loop - start));
+    const notes = [{ at: start, length, note, velocity }];
+    attempt({ type: "notes.add", clip: into.id, notes }, mine === track);
+    mine = track;
+    if (song.get()?.track?.id === track) choose(null, into.id);
+  }
   adding = false;
-  mine = into.id;
 }
 
 /** The notes whose keys are down, as far as they have got. */
 export function held() {
   const shown = song.get()?.clip;
   if (!open.size || !shown) return [];
-  const now = playhead() - shown.at;
-  const here = [...open].filter(([, { into }]) => into.id === shown.id);
-  return here.map(([note, { at, velocity, into }]) => {
+  const { track } = song.get()!;
+  const now = inClip(shown, playhead());
+  return [...open].flatMap(([note, { at: begun, velocity, track: its }]) => {
+    const at = its === track?.id ? inClip(shown, begun) : undefined;
+    if (at === undefined) return [];
     // Past the end of the loop, it ends there.
-    const length = Math.max(SHORTEST, (now < at ? into.loop : now) - at);
-    return { id: 0, at, length, note, velocity };
+    const length = Math.max(SHORTEST, (now === undefined || now < at ? shown.loop : now) - at);
+    return [{ id: 0, at, length, note, velocity }];
   });
 }
 

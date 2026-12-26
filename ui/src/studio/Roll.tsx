@@ -24,7 +24,7 @@ import type { ClipInfo, Note } from "./generated/song";
 import { playhead, seek, transport, waiting } from "./player";
 import { held as recorded } from "./record";
 import { type Settings, set } from "./settings";
-import { type SongState, TICKS } from "./song";
+import { inClip, inSong, type SongState, TICKS } from "./song";
 
 /** The least width of a sixteenth to begin with, for a finger and for a mouse, and the widest. */
 const NARROW = [18, 11] as const;
@@ -65,6 +65,13 @@ function hear(note: number, velocity = 0.8) {
   if (transport.get()) return;
   noteOn(note, velocity);
   setTimeout(() => noteOff(note), HEARD_MS);
+}
+
+/** The parts of a clip's loop that it is too short to come to. */
+function unheard({ length, loop, offset }: ClipInfo): [number, number][] {
+  if (length >= loop) return [];
+  const end = offset + length;
+  return end <= loop ? [[0, offset], [end, loop]] : [[end - loop, offset]];
 }
 
 type Props = {
@@ -166,7 +173,8 @@ export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
   const beat = (4 * TICKS) / info.unit;
   useLayoutEffect(() => {
     colours.current ??= readColours(scroller.current!);
-    drawGrid(grid.current!, view, colours.current, { length, bar, beat, snap }, held);
+    const song = { length, bar, beat, snap, unheard: unheard(clip) };
+    drawGrid(grid.current!, view, colours.current, song, held);
   });
   useLayoutEffect(() => {
     colours.current ??= readColours(scroller.current!);
@@ -221,8 +229,10 @@ export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
     if (key !== null) noteOn(key, 0.8);
     setHeld(key);
   };
-  const seekTo = (x: number) =>
-    seek(clip.at + clamp(nearest(tickAt(view, x), snap), 0, length - step));
+  const seekTo = (x: number) => {
+    const to = inSong(clip, clamp(nearest(tickAt(view, x), snap), 0, length - step), playhead());
+    if (to !== undefined) seek(to);
+  };
   const fresh = (x: number, y: number): Note => {
     const at = clamp(Math.floor(tickAt(view, x) / step) * step, 0, length - step);
     const { length: long, velocity } = usual.current;
@@ -492,7 +502,7 @@ export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
       else if (key === ",") does.next(-1);
       else if (key === "Enter" && !target?.closest("button")) {
         // Adds a note at the playhead, for those who do not use a pointer.
-        const at = clamp(nearest(playhead() - clip.at, snap), 0, length - step);
+        const at = clamp(nearest(inClip(clip, playhead()) ?? 0, snap), 0, length - step);
         const { length: long, velocity } = usual.current;
         const note = all[0]?.note ?? 60;
         add({ id: 0, at, length: Math.min(long, length - at), note, velocity });
@@ -529,14 +539,15 @@ export function Roll({ state, clip, chosen, onChoose, does, settings }: Props) {
       frame = requestAnimationFrame(paint);
       const { view, notes, clip } = latest.current;
       if (!colours.current) return;
-      const place = playhead() - clip.at;
+      // Outside the clip there is nowhere to show it.
+      const place = inClip(clip, playhead()) ?? Number.NEGATIVE_INFINITY;
       const left = playing ? Math.ceil((waiting() * TICKS) / beat - 0.001) : 0;
       counter.current!.textContent = left > 0 ? String(left) : "";
       const [canvas, inks] = [line.current!, colours.current];
       drawPlayhead(canvas, view, inks, notes, place, playing && left <= 0, recorded());
       const x = xOf(view, place);
       const away = x < KEYS || x > view.width;
-      if (playing && left <= 0 && following.current && !drag.current && away) {
+      if (playing && left <= 0 && following.current && !drag.current && away && place >= 0) {
         scroller.current!.scrollLeft = place * view.perTick;
       }
     };

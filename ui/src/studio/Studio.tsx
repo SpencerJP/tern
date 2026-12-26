@@ -6,11 +6,14 @@ import { MidiButton } from "../MidiButton";
 import { Piano } from "../Piano";
 import { Presets } from "../Presets";
 import { type Actions, actions, attempt } from "./actions";
+import { barOf, type ClipActions, clipActions, describeClips } from "./clips";
+import type { ClipInfo } from "./generated/song";
 import { toggle, transport } from "./player";
 import { record, recording } from "./record";
 import { describe, Roll } from "./Roll";
-import { SNAPS, type Settings, set, settings, useSettings } from "./settings";
+import { BAR, GRIDS, SNAPS, type Settings, set, settings, useSettings } from "./settings";
 import { choose, redo, song, undo } from "./song";
+import { Timeline } from "./Timeline";
 import { Tracks } from "./Tracks";
 
 /** Shown over the page until the sound has started, which takes a tap. */
@@ -31,17 +34,26 @@ function Start({ onStart }: { onStart: () => Promise<void> }) {
   );
 }
 
-function Tempo({ bpm }: { bpm: number }) {
+/** A number to type, or to step with the arrows. */
+function Field(props: {
+  says: string;
+  unit: string;
+  className: string;
+  value: number;
+  onChange: (to: number) => void;
+}) {
+  const { says, unit, className, value, onChange } = props;
   const [typed, setTyped] = useState<string | null>(null);
   const set = (to: number) => {
     setTyped(null);
-    if (Number.isFinite(to) && to > 0 && to !== bpm) attempt({ type: "tempo", bpm: to });
+    if (Number.isFinite(to) && to > 0 && to !== value) onChange(to);
   };
-  const shown = String(Math.round(bpm * 100) / 100);
+  const shown = String(Math.round(value * 100) / 100);
   return (
-    <label className="tempo">
+    <label className={className}>
       <input
-        aria-label="Tempo in beats a minute"
+        aria-label={says}
+        title={says}
         inputMode="decimal"
         value={typed ?? shown}
         onFocus={(e) => e.target.select()}
@@ -50,19 +62,19 @@ function Tempo({ bpm }: { bpm: number }) {
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
           else if (e.key === "Escape") setTyped(null);
-          else if (e.key === "ArrowUp") set(bpm + 1);
-          else if (e.key === "ArrowDown") set(bpm - 1);
+          else if (e.key === "ArrowUp") set(value + 1);
+          else if (e.key === "ArrowDown") set(value - 1);
           else return;
           e.preventDefault();
         }}
       />
-      BPM
+      {unit}
     </label>
   );
 }
 
 /** What is on show. On a wide screen the tracks always are, beside one of the others. */
-type View = "tracks" | "notes" | "sound";
+type View = "tracks" | "song" | "notes" | "sound";
 
 const wide = window.matchMedia("(min-width: 720px)");
 const useWide = () =>
@@ -140,6 +152,8 @@ const SHAPES = {
   paste: "M8 5H5v15h14V5h-3M9 3h6v4H9zM12 11v6M9 14h6",
   duplicate: "M3 8h8v8H3zM15 8h6v8h-6M13 12h.01",
   quantise: "M5 3v18M12 3v18M19 3v18M5 8h5M12 15h5",
+  split: "M12 3v18M8 8l-4 4 4 4M16 8l4 4-4 4",
+  around: "M4 5v14M20 5v14M4 9h16M8 15h8",
   velocity: "M5 20v-7M10 20V6M15 20v-9M20 20V4",
 };
 
@@ -174,7 +188,125 @@ function Press(props: {
   );
 }
 
-function Tools({ does, settings, any }: { does: Actions; settings: Settings; any: boolean }) {
+/** What to snap to. */
+function Snap(props: {
+  says: string;
+  options: readonly (readonly [string, number])[];
+  value: number;
+  onChange: (ticks: number) => void;
+}) {
+  return (
+    <select
+      aria-label={props.says}
+      title={props.says}
+      value={props.value}
+      onChange={(e) => {
+        props.onChange(Number(e.target.value));
+        // Letters would go on choosing from it instead of playing notes.
+        e.target.blur();
+      }}
+    >
+      {props.options.map(([name, ticks]) => (
+        <option key={ticks} value={ticks}>
+          {name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const Delete = ({ disabled, onClick }: { disabled: boolean; onClick: () => void }) => (
+  <button
+    type="button"
+    className="quiet"
+    aria-label="Delete"
+    title="Delete (Del)"
+    disabled={disabled}
+    onClick={onClick}
+  >
+    <Icon name="remove" />
+  </button>
+);
+
+/** How much of a clip repeats. */
+function Loop({ clip, bar }: { clip: ClipInfo; bar: number }) {
+  const to = (loop: number, fill: boolean) =>
+    attempt({ type: "clip.loop", clip: clip.id, loop: Math.max(30, Math.round(loop)), fill });
+  return (
+    <>
+      <Field
+        says="How many bars of this clip repeat"
+        unit="bars"
+        className="bars"
+        value={clip.loop / bar}
+        onChange={(bars) => to(bars * bar, false)}
+      />
+      <button
+        type="button"
+        className="quiet"
+        aria-label="Double the clip's loop, with its notes"
+        title="Double the clip's loop, with its notes"
+        onClick={() => to(clip.loop * 2, true)}
+      >
+        ×2
+      </button>
+    </>
+  );
+}
+
+function ClipTools(props: {
+  does: ClipActions;
+  grid: number;
+  several: boolean;
+  setSeveral: (on: boolean) => void;
+  onOpen: () => void;
+}) {
+  const { does, grid, several, setSeveral, onOpen } = props;
+  const none = !does.all.length;
+  return (
+    <div className="tools" role="toolbar" aria-label="Clips">
+      <button type="button" className="quiet" title="Add a clip at the playhead" onClick={() => does.add()}>
+        <Icon name="add" />
+        Clip
+      </button>
+      <Press
+        shape="select"
+        word="Several"
+        says="Several: tap clips, or drag a box around them"
+        on={several}
+        onClick={() => setSeveral(!several)}
+      />
+      <Snap says="Snap clips to" options={GRIDS} value={grid} onChange={(grid) => set({ grid })} />
+      <Press shape="draw" word="Notes" says="Open the clip's notes" disabled={none} onClick={onOpen} />
+      <Press shape="split" word="Split" says="Split at the playhead" hotkey="Ctrl E" onClick={does.split} />
+      <Delete disabled={none} onClick={does.remove} />
+      <Press
+        shape="duplicate"
+        says="Duplicate"
+        hotkey="Ctrl D"
+        disabled={none}
+        onClick={does.duplicate}
+      />
+      <Press shape="copy" says="Copy" hotkey="Ctrl C" disabled={none} onClick={does.copy} />
+      <Press shape="paste" says="Paste at the playhead" hotkey="Ctrl V" onClick={does.paste} />
+      <Press
+        shape="around"
+        says={none ? "Loop the whole song" : "Loop the chosen clips"}
+        hotkey="Ctrl L"
+        onClick={does.loop}
+      />
+    </div>
+  );
+}
+
+function Tools(props: {
+  does: Actions;
+  settings: Settings;
+  any: boolean;
+  clip: ClipInfo;
+  bar: number;
+}) {
+  const { does, settings, any, clip, bar } = props;
   const { tool, snap, velocity } = settings;
   const none = !does.all.length;
   return (
@@ -195,21 +327,8 @@ function Tools({ does, settings, any }: { does: Actions; settings: Settings; any
         on={tool === "select"}
         onClick={() => set({ tool: "select" })}
       />
-      <select
-        aria-label="Snap notes to"
-        value={snap}
-        onChange={(e) => {
-          set({ snap: Number(e.target.value) });
-          // Letters would go on choosing from it instead of playing notes.
-          e.target.blur();
-        }}
-      >
-        {SNAPS.map(([name, ticks]) => (
-          <option key={ticks} value={ticks}>
-            {name}
-          </option>
-        ))}
-      </select>
+      <Snap says="Snap notes to" options={SNAPS} value={snap} onChange={(snap) => set({ snap })} />
+      <Loop clip={clip} bar={bar} />
       <Press
         shape="quantise"
         word="Quantise"
@@ -218,16 +337,7 @@ function Tools({ does, settings, any }: { does: Actions; settings: Settings; any
         disabled={!any}
         onClick={does.quantise}
       />
-      <button
-        type="button"
-        className="quiet"
-        aria-label="Delete"
-        title="Delete (Del)"
-        disabled={none}
-        onClick={() => does.remove()}
-      >
-        <Icon name="remove" />
-      </button>
+      <Delete disabled={none} onClick={() => does.remove()} />
       <Press
         shape="duplicate"
         says="Duplicate"
@@ -257,16 +367,25 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const [wanted, setView] = useState<View>("notes");
   const view = roomy && wanted === "tracks" ? "notes" : wanted;
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
+  const [several, setSeveral] = useState(false);
+  const rows = useRef<HTMLUListElement>(null);
   const shown = state?.track?.id;
-  useEffect(() => setChosen(new Set()), [shown]);
+  const open = state?.clip?.id;
+  useEffect(() => setChosen(new Set()), [shown, open]);
   useShortcuts(view);
   const synth = useRef<HTMLDivElement>(null);
   if (!state) return null;
   const { info, track, clip, notes } = state;
   const { loop } = info;
-  const says = describe(state, chosen);
-  const does = clip && actions(state, clip, chosen, prefs.snap, setChosen);
+  const bar = barOf(info);
+  const does = view === "notes" && clip && actions(state, clip, chosen, prefs.snap, setChosen);
+  const grid = prefs.grid === BAR ? bar : prefs.grid;
+  const clips = clipActions(state, picked, grid, setPicked);
+  const inSong = view === "song";
+  const says = inSong ? describeClips(info, clips.all) : `${track?.name}: ${describe(state, chosen) || `${notes.count} note${notes.count === 1 ? "" : "s"}`}`;
   const views: [View, string][] = [
+    ["song", "Song"],
     ["notes", "Notes"],
     ["sound", "Sound"],
   ];
@@ -275,7 +394,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
     <>
       {does && clip && clip.loop > 0 ? (
         <>
-          <Tools does={does} settings={prefs} any={notes.count > 0} />
+          <Tools does={does} settings={prefs} any={notes.count > 0} clip={clip} bar={bar} />
           <div className="desk">
             <Roll
               key={clip.id}
@@ -293,9 +412,41 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
             )}
           </div>
         </>
+      ) : clip ? (
+        <p>This version cannot show what is in this clip.</p>
       ) : (
-        <p>This version cannot show what is in this track.</p>
+        <div className="empty">
+          <p>This track has no clips.</p>
+          <button type="button" onClick={() => clips.add()}>
+            <Icon name="add" />
+            Add a clip
+          </button>
+        </div>
       )}
+    </>
+  );
+  const arrangement = (
+    <>
+      <ClipTools
+        does={clips}
+        grid={prefs.grid}
+        several={several}
+        setSeveral={setSeveral}
+        onOpen={() => setView("notes")}
+      />
+      <div className="desk">
+        <Timeline
+          key={roomy ? "beside" : "alone"}
+          state={state}
+          picked={picked}
+          setPicked={setPicked}
+          does={clips}
+          grid={grid}
+          several={several}
+          list={roomy ? rows : null}
+          onOpen={() => setView("notes")}
+        />
+      </div>
     </>
   );
   const sound =
@@ -340,7 +491,13 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
             on={armed}
             onClick={record}
           />
-          <Tempo bpm={info.bpm} />
+          <Field
+            says="Tempo in beats a minute"
+            unit="BPM"
+            className="tempo"
+            value={info.bpm}
+            onChange={(bpm) => attempt({ type: "tempo", bpm })}
+          />
           <Press
             shape="metronome"
             says="Metronome"
@@ -391,7 +548,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
             </button>
           ))}
         </div>
-        {view === (roomy ? "notes" : "tracks") && (
+        {(roomy ? view !== "sound" : view === "tracks") && (
           <Presets key={shown} presets={presets} patch={patch} connected={connected} />
         )}
         {view !== "sound" && <MidiButton />}
@@ -402,8 +559,10 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
         </p>
       )}
       <div className="rooms">
-        {(roomy || view === "tracks") && <Tracks tracks={info.tracks} chosen={shown ?? 0} />}
-        {view !== "tracks" && <div className="work">{view === "sound" ? sound : roll}</div>}
+        {(roomy || view === "tracks") && <Tracks tracks={info.tracks} chosen={shown ?? 0} rows={rows} />}
+        {view !== "tracks" && (
+          <div className="work">{view === "sound" ? sound : inSong ? arrangement : roll}</div>
+        )}
       </div>
       {view !== "sound" && (
         <>
@@ -411,9 +570,13 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           <footer>
             <span role="status">
               {armed ? "Recording. " : ""}
-              {track?.name}: {says || `${notes.count} note${notes.count === 1 ? "" : "s"}`}
+              {says}
             </span>
-            <span className="keys">Play with A to K. Ctrl and wheel to zoom.</span>
+            <span className="keys">
+              {inSong
+                ? "Double-click to add or open a clip. Drag an end to repeat it."
+                : "Play with A to K. Ctrl and wheel to zoom."}
+            </span>
           </footer>
         </>
       )}

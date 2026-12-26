@@ -2,7 +2,7 @@
 
 import type { ClipInfo, Edit, NewNote, Note } from "./generated/song";
 import { complain, mark } from "./player";
-import { edit, type SongState } from "./song";
+import { edit, inClip, type SongState } from "./song";
 
 /** The shortest a note can be made by hand: a 128th. */
 export const SHORTEST = 30;
@@ -100,7 +100,7 @@ export function actions(
     },
     /** Where playing starts, as in Live. */
     paste() {
-      const at = Math.max(0, mark() - clip.at);
+      const at = Math.round(inClip(clip, mark()) ?? 0);
       add(copied.notes.map((n) => ({ ...n, at: n.at + at })));
     },
     duplicate() {
