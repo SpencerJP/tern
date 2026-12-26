@@ -1,4 +1,11 @@
-import { type CSSProperties, type PointerEvent as ReactPointerEvent, useState } from "react";
+import {
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { playing } from "./connection";
 import { follow } from "./drag";
 import { Icon, type IconName } from "./Icon";
 import { title } from "./layout";
@@ -22,6 +29,21 @@ const tint = (source: string) => ({ "--accent": colour(source) }) as CSSProperti
  */
 export function Sources({ sources, changed, onOpen }: Props) {
   const [held, setHeld] = useState<Held | null>(null);
+  // Each envelope and LFO shows how far up it is, on whatever page. Set on the page directly, as
+  // it changes many times a second.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const draw = () => {
+      for (const button of row.current?.querySelectorAll<HTMLElement>("[aria-label]") ?? []) {
+        const source = button.getAttribute("aria-label");
+        // The first is the newest voice's.
+        const head = playing.get().find((h) => h.source === source);
+        button.style.setProperty("--level", String(head?.level ?? 0));
+      }
+    };
+    draw();
+    return playing.subscribe(draw);
+  }, []);
 
   // Numbered sources share a name: "Env" and then 1 to 4. The rest, which are played, stand alone.
   const kinds = new Map<string, string[]>();
@@ -64,7 +86,7 @@ export function Sources({ sources, changed, onOpen }: Props) {
 
   const middle = held && (held.fromY + held.y) / 2;
   return (
-    <div className="sources" aria-label="Modulation sources: drag one onto a knob">
+    <div ref={row} className="sources" aria-label="Modulation sources: drag one onto a knob">
       <span className="hint">Drag onto a knob</span>
       {[...kinds].map(([kind, members]) => (
         <div key={kind} className="kind" style={tint(members[0] ?? "")}>

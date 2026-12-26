@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Param, type Route, beginEdit, edit, editOnce, endEdit, live, store } from "./connection";
 import { clamp, follow } from "./drag";
 import { Glyph } from "./Icon";
+import { help } from "./help";
 import { title } from "./layout";
 import { changeRoute, colour, removeRoute } from "./routes";
+import { STILL, useTip } from "./Tip";
 
 type Props = { param: Param; label: string };
 
@@ -36,8 +38,11 @@ export function Control(props: Props) {
 
 export function Switch({ param, label }: Props) {
   const on = param.value >= 0.5;
+  const { ask: _, ...tip } = useTip({ title: param.name, text: help(param.id) });
   return (
     <button
+      {...tip}
+      aria-description={help(param.id)}
       type="button"
       role="switch"
       className="switch"
@@ -56,8 +61,15 @@ export function Switch({ param, label }: Props) {
  * inside a plugin, because focus goes back to the host.
  */
 function Choices({ param, label }: Props) {
+  const { ask: _, ...tip } = useTip({ title: param.name, text: help(param.id) });
   return (
-    <div className="choices" role="radiogroup" aria-label={param.name}>
+    <div
+      {...tip}
+      className="choices"
+      role="radiogroup"
+      aria-label={param.name}
+      aria-description={help(param.id)}
+    >
       {label && <strong>{label}</strong>}
       <div className="pills">
         {param.choices.map((choice, i) => (
@@ -80,7 +92,7 @@ function Choices({ param, label }: Props) {
 /** Drag up or down, or use the wheel. Shift is fine control, double-click resets. */
 function Knob({ param, label }: Props) {
   /** Travel runs from 0 to 1, and is kept unrounded so stepped knobs can be dragged slowly. */
-  const drag = useRef<{ y: number; travel: number } | null>(null);
+  const drag = useRef<{ y: number; travel: number; still: number | null } | null>(null);
   const range = param.max - param.min;
   const travelOf = (value: number) => Math.pow((value - param.min) / range, param.skew);
   const valueAt = (travel: number) => {
@@ -102,6 +114,26 @@ function Knob({ param, label }: Props) {
     drag.current = null;
     endEdit(param.id);
   };
+
+  const { routes } = useSyncExternalStore(store.subscribe, store.get);
+  const mine = routes
+    .map((route, index) => ({ route, index }))
+    .filter(({ route }) => param.modulatable && route.dst === param.id);
+  const movers = mine.length
+    ? ` ${mine.map(({ route }) => title(route.src)).join(" and ")} moves it (coloured ring).`
+    : "";
+  const what = help(param.id);
+  const { ask, ...tip } = useTip(
+    {
+      title: param.name,
+      text: what && what + movers,
+      how: {
+        mouse: "Drag up or down, or scroll. Shift is finer. Double click resets; click the number to type.",
+        touch: "Drag the dial up or down. Double tap resets; tap the number to type.",
+      },
+    },
+    finish,
+  );
 
   const element = useRef<HTMLDivElement>(null);
   const turning = useRef<number | undefined>(undefined);
@@ -142,36 +174,46 @@ function Knob({ param, label }: Props) {
     if (Number.isFinite(value)) editOnce(param.id, clamp(value, param.min, param.max));
   };
 
-  const { routes } = useSyncExternalStore(store.subscribe, store.get);
-  const mine = routes
-    .map((route, index) => ({ route, index }))
-    .filter(({ route }) => param.modulatable && route.dst === param.id);
   const travel = travelOf(param.value);
 
   return (
     <div
       className="knob"
+      {...tip}
       ref={element}
+      data-param={param.id}
+      aria-description={what}
       data-mod={param.modulatable ? param.id : undefined}
       role="slider"
       aria-label={param.name}
       aria-valuemin={param.min}
       aria-valuemax={param.max}
       aria-valuenow={param.value}
+      onPointerDownCapture={(e) => {
+        if (!(e.target as Element).closest(".amount, output, input")) tip.onPointerDownCapture(e);
+      }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         // A finger on the label scrolls the page. Only the dial turns.
         if (e.pointerType === "touch" && !(e.target as Element).closest(".dial")) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { y: e.clientY, travel: travelOf(param.value) };
+        // A finger must move a little first, or holding it to ask would turn the knob.
+        const still = e.pointerType === "touch" ? e.clientY : null;
+        drag.current = { y: e.clientY, travel: travelOf(param.value), still };
         beginEdit(param.id);
       }}
       onPointerMove={(e) => {
         if (!drag.current) return;
+        const { still } = drag.current;
+        if (still !== null) {
+          if (Math.abs(e.clientY - still) <= STILL) return;
+          drag.current = { y: e.clientY, travel: drag.current.travel, still: null };
+          return;
+        }
         const speed = (e.shiftKey ? 0.1 : 1) / PIXELS_FOR_FULL_RANGE;
         const next = drag.current.travel + (drag.current.y - e.clientY) * speed;
         const travel = Math.min(1, Math.max(0, next));
-        drag.current = { y: e.clientY, travel };
+        drag.current = { y: e.clientY, travel, still: null };
         edit(param.id, valueAt(travel));
       }}
       onPointerUp={finish}
@@ -203,7 +245,12 @@ function Knob({ param, label }: Props) {
           );
         })}
       </svg>
-      <strong>{label}</strong>
+      <strong
+        // A tap on the name is the quickest way to ask what a knob does.
+        onPointerUp={(e) => e.pointerType === "touch" && ask(e.currentTarget)}
+      >
+        {label}
+      </strong>
       {typing ? (
         <input
           className="entry"
@@ -222,7 +269,6 @@ function Knob({ param, label }: Props) {
         />
       ) : (
         <output
-          title="Double click to type a value"
           // Or the knob captures the pointer, and takes the double-click as a reset.
           onPointerDown={(e) => e.stopPropagation()}
           // A tap is enough on a touch screen.

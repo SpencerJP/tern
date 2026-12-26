@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use crate::{
-    module::{ModSource, ParamBlock, SourceCtx, number, percent, stepped},
+    module::{ModSource, ParamBlock, Playhead, SourceCtx, number, percent, stepped},
     params::{ParamDesc, Range, Unit},
     registry::{Factory, ModuleDesc, ModuleKind},
 };
@@ -94,6 +94,8 @@ struct Lfo {
     started: bool,
     /// The output, which lags behind the shape when smoothing.
     held: f32,
+    /// Where in its shape it last was, 0 to 1. Only for showing.
+    phase: f32,
 }
 
 /// Cycles per second.
@@ -175,6 +177,7 @@ impl ModSource for Lfo {
         } else {
             (self.cycles + offset).fract()
         } as f32;
+        self.phase = phase;
         let shape = params.get(SHAPE) as usize;
         let now = match cx.shape {
             Some(drawn) if shape == SHAPES.len() - 1 => drawn.sample(phase),
@@ -192,6 +195,14 @@ impl ModSource for Lfo {
 
     fn is_finished(&self) -> bool {
         true
+    }
+
+    fn playhead(&self) -> Option<Playhead> {
+        self.started.then_some(Playhead {
+            stage: 0,
+            progress: self.phase,
+            level: self.held,
+        })
     }
 }
 

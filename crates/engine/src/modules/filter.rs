@@ -80,27 +80,29 @@ pub fn response(kind: f32, cutoff: f32, resonance: f32, character: f32, mix: f32
         .get(kind as usize)
         .copied()
         .unwrap_or_default();
+    // Its tail fades into numbers too small to matter, which are very slow to work with.
+    let _fast = tern_dsp::FlushToZero::enable();
     let mut ring = vec![0.0f32; 16_384];
     ring[0] = CLICK;
     for chunk in ring.chunks_mut(CHUNK) {
         filter.process(kind, chunk, settings, settings);
     }
-    let wet = mix / 100.0;
+    // One transform of the whole ring, then read off at each frequency. This is asked for many
+    // times a second while a note moves the filter, in the browser on the audio thread.
+    let wet = f64::from(mix / 100.0);
+    let mut real: Vec<f64> = ring.iter().map(|s| f64::from(*s / CLICK)).collect();
+    // Padded with silence, which puts the bins closer together.
+    real.resize(ring.len() * 2, 0.0);
+    let mut imaginary = vec![0.0; real.len()];
+    tern_dsp::fft(&mut real, &mut imaginary);
     (0..RESPONSE_POINTS)
         .map(|point| {
             let hz = 20.0 * 1000.0f32.powf(point as f32 / (RESPONSE_POINTS - 1) as f32);
-            // One term of a Fourier transform, turning a unit vector a step for each sample.
-            let (sin, cos) = (std::f64::consts::TAU * f64::from(hz / RATE)).sin_cos();
-            let (mut x, mut y) = (1.0f64, 0.0f64);
-            let (mut real, mut imaginary) = (0.0f64, 0.0f64);
-            for sample in &ring {
-                real += f64::from(*sample) * x;
-                imaginary -= f64::from(*sample) * y;
-                (x, y) = (x * cos - y * sin, x * sin + y * cos);
-            }
-            let scale = f64::from(wet / CLICK);
-            let real = real * scale + f64::from(1.0 - wet);
-            let gain = real.hypot(imaginary * scale);
+            let at = f64::from(hz / RATE) * real.len() as f64;
+            let (bin, past) = (at as usize, at.fract());
+            // Between the two bins as complex numbers, so that a notch still reaches down.
+            let between = |values: &[f64]| values[bin] * (1.0 - past) + values[bin + 1] * past;
+            let gain = (between(&real) * wet + (1.0 - wet)).hypot(between(&imaginary) * wet);
             (20.0 * gain.max(1e-6).log10()) as f32
         })
         .collect()

@@ -147,6 +147,17 @@ pub struct SourceCtx<'a> {
     pub shape: Option<&'a LfoShape>,
 }
 
+/// Where a modulation source has got to, for showing on screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Playhead {
+    /// Which part of its shape it is in, numbered as the module likes.
+    pub stage: u8,
+    /// How far through that part, 0 to 1.
+    pub progress: f32,
+    /// What it is putting out.
+    pub level: f32,
+}
+
 /// Per-voice control signal in 0..1.
 pub trait ModSource: Send {
     fn prepare(&mut self, sample_rate: f32);
@@ -156,6 +167,10 @@ pub trait ModSource: Send {
     fn note_off(&mut self);
     fn process(&mut self, out: &mut [f32], params: ParamBlock, cx: &SourceCtx);
     fn is_finished(&self) -> bool;
+    /// Where it is, or `None` if it has nowhere to show. Real-time safe.
+    fn playhead(&self) -> Option<Playhead> {
+        None
+    }
 }
 
 /// A knob that changes smoothly.

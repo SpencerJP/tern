@@ -17,7 +17,8 @@ mod voice;
 
 pub use modulation::{LfoShape, ModTable, Point, Route};
 pub use module::{
-    BlockCtx, CHUNK, Effect, FxCtx, ModSource, Oscillator, ParamBlock, SourceCtx, VoiceFilter,
+    BlockCtx, CHUNK, Effect, FxCtx, ModSource, Oscillator, ParamBlock, Playhead, SourceCtx,
+    VoiceFilter,
 };
 pub use params::{Layout, Param, ParamDesc, Range, Unit, layout};
 pub use patch::{Patch, parse_json};
@@ -31,6 +32,8 @@ use tern_dsp::{FlushToZero, LinearSmoother, Random, Wavetable, db_to_gain};
 use voice::{Chunk, Voice};
 
 pub const MAX_VOICES: usize = 32;
+/// The most voices whose playheads are shown.
+pub const SHOWN_VOICES: usize = 8;
 /// Headroom, so a chord does not clip.
 const VOICE_GAIN: f32 = 0.25;
 /// Makes up 6 dB after the effects, to sit nearer other synths. Effects still get the level above.
@@ -211,6 +214,30 @@ impl Engine {
         };
         for param in self.mods.destinations() {
             found(param, voice.param(param));
+        }
+    }
+
+    /// Where the modulation sources of the newest voices still sounding have got to, newest
+    /// first: the voice's number, the source's place in `modulation::sources()`, and where it is.
+    /// For showing on screen. Real-time safe.
+    pub fn playheads(&self, mut found: impl FnMut(usize, usize, Playhead)) {
+        // The newest so far, newest first, with no allocation.
+        let mut newest: [Option<(u64, usize)>; SHOWN_VOICES] = [None; SHOWN_VOICES];
+        for (number, voice) in self.voices.iter().enumerate() {
+            if !voice.is_active() {
+                continue;
+            }
+            let mut moving = Some((voice.age(), number));
+            for slot in &mut newest {
+                if moving.map(|m| m.0) > slot.map(|s| s.0) {
+                    std::mem::swap(slot, &mut moving);
+                }
+            }
+        }
+        for (_, number) in newest.into_iter().flatten() {
+            if let Some(voice) = self.voices.get(number) {
+                voice.playheads(self.mods.used, |source, at| found(number, source, at));
+            }
         }
     }
 

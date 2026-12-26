@@ -1,7 +1,15 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
 import { ended, heard } from "./notes";
-import type { Command, LfoInfo, ParamInfo, RouteInfo, ServerMessage, TableEdit } from "./generated/protocol";
+import type {
+  Command,
+  LfoInfo,
+  ParamInfo,
+  PlayheadInfo,
+  RouteInfo,
+  ServerMessage,
+  TableEdit,
+} from "./generated/protocol";
 
 export type Param = ParamInfo;
 export type Frame = { frame: number; count: number; samples: number[]; harmonics: number[] };
@@ -44,8 +52,6 @@ export type Snapshot = {
   builtIn: readonly string[];
   /** Pictures of each oscillator's wavetable. */
   tables: ReadonlyMap<string, number[][]>;
-  /** Each filter's gain in dB from low to high frequencies. */
-  responses: ReadonlyMap<string, number[]>;
   /** The frame the editor is showing, for each oscillator. */
   frames: ReadonlyMap<string, Frame>;
   /** Goes up whenever something other than a parameter changes. */
@@ -66,7 +72,6 @@ let snapshot: Snapshot = {
   tags: {},
   builtIn: [],
   tables: new Map(),
-  responses: new Map(),
   frames: new Map(),
   revision: 0,
 };
@@ -97,23 +102,33 @@ let socket: Socket | undefined;
 /** Set by `start`. */
 let open: () => Socket | undefined = () => undefined;
 
-// Kept apart from the rest, because it changes many times a second.
-let moving: ReadonlyMap<string, number> = new Map();
-const watchers = new Set<() => void>();
+// Kept apart from the rest, because these change many times a second.
+function changing<T>(first: T) {
+  let value = first;
+  const watchers = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      watchers.add(listener);
+      return () => void watchers.delete(listener);
+    },
+    get: () => value,
+    set(next: T) {
+      value = next;
+      for (const watcher of watchers) watcher();
+    },
+  };
+}
+const moving = changing<ReadonlyMap<string, number>>(new Map());
+/** Where the envelopes and LFOs have got to, the newest voice's first. */
+export const playing = changing<readonly PlayheadInfo[]>([]);
+/** Each filter's gain in dB from low to high frequencies. */
+export const responses = changing<ReadonlyMap<string, number[]>>(new Map());
 
 /** Where modulation has each parameter it is moving. */
 export const live = {
-  subscribe(listener: () => void) {
-    watchers.add(listener);
-    return () => void watchers.delete(listener);
-  },
-  get: (id: string) => moving.get(id),
+  subscribe: moving.subscribe,
+  get: (id: string) => moving.get().get(id),
 };
-
-function moveTo(next: ReadonlyMap<string, number>) {
-  moving = next;
-  for (const watcher of watchers) watcher();
-}
 let seq = 0;
 
 function update(change: Partial<Snapshot>) {
@@ -159,7 +174,9 @@ function connect() {
       const revision = snapshot.revision + 1;
       update({ routes: message.routes, fxOrder: message.fx_order, lfos, revision });
     } else if (message.type === "live") {
-      moveTo(new Map(message.values.map((v) => [v.id, v.value])));
+      moving.set(new Map(message.values.map((v) => [v.id, v.value])));
+    } else if (message.type === "playheads") {
+      playing.set(message.heads);
     } else if (message.type === "history") {
       update({ history: { undo: message.undo, redo: message.redo } });
     } else if (message.type === "presets") {
@@ -170,7 +187,7 @@ function connect() {
     } else if (message.type === "frame") {
       update({ frames: new Map(snapshot.frames).set(message.osc, message) });
     } else if (message.type === "response") {
-      update({ responses: new Map(snapshot.responses).set(message.filter, message.db) });
+      responses.set(new Map(responses.get()).set(message.filter, message.db));
     } else if (message.type === "patch") {
       update({ patch: message.name });
     } else if (message.type === "changed" && !dragging.has(message.id)) {
@@ -182,7 +199,8 @@ function connect() {
     }
   };
   current.onclose = () => {
-    moveTo(new Map());
+    moving.set(new Map());
+    playing.set([]);
     if (socket !== current) return;
     update({ connected: false });
     setTimeout(connect, 1000);

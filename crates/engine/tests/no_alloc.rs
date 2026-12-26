@@ -84,6 +84,9 @@ fn processing_never_touches_the_heap() {
         engine.set_param(i, param.desc.range.max());
         let out = [&mut left[..], &mut right[..]];
         engine.process(out, &events, &Transport::default());
+        // What is read for the screen after each block.
+        engine.modulated(|_, _| {});
+        engine.playheads(|_, _, _| {});
     }
     // Every oscillator type and warp while notes are sounding.
     for choice in 0..16 {

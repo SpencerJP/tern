@@ -11,7 +11,7 @@ mod session;
 pub mod synth;
 
 pub use describe::param_info;
-pub use extras::{Extras, ExtrasReceiver, Job, Lfos, Picture, extras};
+pub use extras::{Extras, ExtrasReceiver, Head, Job, Lfos, Picture, extras};
 pub use factory::FACTORY;
 pub use kept::{Change, Kept};
 pub use session::{Connection, MAX_NAME, Session, Target, capture, edits, nearest};

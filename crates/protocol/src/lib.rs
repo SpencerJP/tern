@@ -58,6 +58,22 @@ pub struct LiveValue {
     pub value: f32,
 }
 
+/// Where one voice's envelope or LFO has got to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct PlayheadInfo {
+    /// The modulation source, such as "env1".
+    pub source: String,
+    /// The voice's number, which stays the same for as long as its note sounds.
+    pub voice: u8,
+    /// Which part of the shape, from 0. An envelope's are delay, attack, hold, decay, sustain
+    /// and release; an LFO has only one.
+    pub stage: u8,
+    /// How far through that part, 0 to 1.
+    pub progress: f32,
+    /// What it is putting out, 0 to 1.
+    pub level: f32,
+}
+
 /// One row of the modulation matrix.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct RouteInfo {
@@ -225,6 +241,9 @@ pub enum ServerMessage {
     /// Sent as modulation moves parameters. One that is not listed is where it was set.
     #[serde(rename = "live")]
     Live { values: Vec<LiveValue> },
+    /// Sent as envelopes and LFOs move, the newest voice's first. Empty once all have stopped.
+    #[serde(rename = "playheads")]
+    Playheads { heads: Vec<PlayheadInfo> },
     #[serde(rename = "frame")]
     Frame {
         seq: u32,
@@ -267,6 +286,7 @@ pub fn typescript() -> String {
         ParamInfo::decl(&config),
         InstanceInfo::decl(&config),
         LiveValue::decl(&config),
+        PlayheadInfo::decl(&config),
         TableEdit::decl(&config),
         RouteInfo::decl(&config),
         LfoInfo::decl(&config),

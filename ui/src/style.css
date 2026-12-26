@@ -2023,3 +2023,168 @@ footer button {
 .midi.on {
   color: var(--accent);
 }
+
+/* ---- Where the envelopes and LFOs have got to. */
+
+.editor .head {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 8px var(--accent)) drop-shadow(0 0 3px var(--accent));
+  pointer-events: none;
+  transition: opacity 250ms ease-out;
+}
+
+.editor .head.other {
+  stroke-width: 2;
+  opacity: 0.45;
+}
+
+.editor .head.holding {
+  animation: holding 1.1s ease-in-out infinite alternate;
+}
+
+.editor .gone,
+.editor .head.gone {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes holding {
+  to {
+    stroke-width: 8;
+    stroke-opacity: 0.45;
+  }
+}
+
+.editor .under.lit {
+  fill: color-mix(in srgb, var(--accent) 24%, transparent);
+  pointer-events: none;
+}
+
+.editor .sweep {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.editor .sweep.gone {
+  opacity: 0;
+}
+
+.editor .caption {
+  fill: var(--quiet);
+  font: var(--type-hint);
+  text-anchor: end;
+  paint-order: stroke;
+  stroke: var(--well);
+  stroke-width: 4;
+  pointer-events: none;
+}
+
+section[data-stage="delay"] [data-param$=".delay"] .cap,
+section[data-stage="attack"] [data-param$=".attack"] .cap,
+section[data-stage="hold"] [data-param$=".hold"] .cap,
+section[data-stage="decay"] [data-param$=".decay"] .cap,
+section[data-stage="sustain"] [data-param$=".sustain"] .cap,
+section[data-stage="release"] [data-param$=".release"] .cap {
+  fill: color-mix(in srgb, var(--accent) 45%, var(--raised));
+  filter: drop-shadow(0 0 8px var(--accent));
+}
+
+.kind button {
+  position: relative;
+}
+
+.kind button::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  bottom: 2px;
+  height: 3px;
+  width: calc((100% - 6px) * var(--level, 0));
+  border-radius: 2px;
+  background: currentColor;
+  pointer-events: none;
+}
+
+/* ---- A filter's cutoff, and what the frequencies are. */
+
+.response .axis line {
+  stroke: var(--raised);
+}
+
+.response text {
+  fill: var(--quiet);
+  font: var(--type-hint);
+}
+
+.response .cutoff,
+.response .set {
+  stroke: var(--text);
+  stroke-width: 1;
+  opacity: 0.35;
+}
+
+.response .set {
+  stroke-dasharray: 3 4;
+}
+
+.response .cutoff.moving {
+  stroke-width: 2;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 5px var(--accent));
+}
+
+.response .reading {
+  fill: var(--text);
+  paint-order: stroke;
+  stroke: var(--well);
+  stroke-width: 4;
+}
+
+/* ---- Explanations. */
+
+.knob,
+.switch,
+.choices {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+@media (pointer: coarse) {
+  .knob strong {
+    text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+}
+
+.tip {
+  position: fixed;
+  z-index: 50;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--lifted);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  font: var(--type-body);
+  pointer-events: none;
+}
+
+.tip strong {
+  font: var(--type-group);
+}
+
+.tip p {
+  margin: var(--space-1) 0 0;
+}
+
+.tip small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--quiet);
+  font: var(--type-hint);
+}

@@ -1,8 +1,16 @@
-import { type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type Handle, Handles, nearest } from "./Handles";
-import { type Param, beginEdit, edit, editOnce, endEdit } from "./connection";
+import { type Param, beginEdit, edit, editOnce, endEdit, store } from "./connection";
 import { bend } from "./curve";
 import { clamp, follow } from "./drag";
+import { type Head, useHeads } from "./heads";
+import { title } from "./layout";
 import { useSize } from "./size";
 
 const PAD = 12;
@@ -10,6 +18,19 @@ const PAD = 12;
 const WIDE = 110;
 const NARROW = 16;
 const SUSTAIN = 70;
+/** A strip above the shape for the caption, so that the two never cross. */
+const TOP = 14;
+/** Voices that get a dot: the newest bright, the rest faint. */
+const DOTS = 8;
+/** In the order the synth numbers them. */
+const STAGES = [
+  ["delay", "Delay: waiting to start"],
+  ["attack", "Attack: rising to full"],
+  ["hold", "Hold: staying at full"],
+  ["decay", "Decay: falling to sustain"],
+  ["sustain", "Sustain: held while the key is down"],
+  ["release", "Release: fading after key up"],
+] as const;
 
 /** An envelope drawn as its shape. Drag the dots for times and level, the small ones for curves. */
 export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<string, Param> }) {
@@ -24,7 +45,8 @@ export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<
   };
   const width = (name: string) => NARROW + travel(name) * (WIDE - NARROW);
   const sustain = value("sustain") / 100;
-  const y = (level: number) => H - PAD - level * (H - 2 * PAD);
+  const tall = H - 2 * PAD - TOP;
+  const y = (level: number) => H - PAD - level * tall;
 
   const stages = ["delay", "attack", "hold", "decay", "release"].map(width);
   // Short envelopes are stretched, with room left to drag them longer.
@@ -39,6 +61,51 @@ export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<
   const decay = hold + wDecay;
   const off = decay + SUSTAIN * zoom;
   const release = off + wRelease;
+
+  // Envelope 1 is the volume. The others only run once something takes from them.
+  const { routes } = useSyncExternalStore(store.subscribe, store.get);
+  const used = slot === "env1" || routes.some((r) => r.src === slot || r.via === slot);
+  const resting = used
+    ? "Play a note to watch it move"
+    : `Not in use: drag ${title(slot)} onto a knob`;
+
+  // Where each stage of the shape starts and ends, across.
+  const across = [
+    [PAD, delay],
+    [delay, attack],
+    [attack, hold],
+    [hold, decay],
+    [decay, off],
+    [off, release],
+  ];
+  const dots = useRef<(SVGCircleElement | null)[]>([]);
+  const lit = useRef<SVGRectElement>(null);
+  const caption = useRef<SVGTextElement>(null);
+  const clip = useId();
+  useHeads(slot, (heads: readonly Head[]) => {
+    dots.current.forEach((circle, i) => {
+      const head = heads[i];
+      if (!circle) return;
+      // One that has finished fades where it was.
+      circle.classList.toggle("gone", !head);
+      if (!head) return;
+      const [x0 = PAD, x1 = PAD] = across[head.stage] ?? [];
+      // Sustain has no length of its own, so the dot waits in the middle of it.
+      const x = x0 + (x1 - x0) * (head.stage === 4 ? 0.5 : head.progress);
+      circle.setAttribute("cx", String(x));
+      circle.setAttribute("cy", String(y(head.level)));
+      circle.classList.toggle("holding", head.stage === 4);
+      if (i === 0) lit.current?.setAttribute("width", String(x));
+    });
+    const newest = heads[0];
+    if (!newest) lit.current?.setAttribute("width", "0");
+    const [name, says] = (newest && STAGES[newest.stage]) || [undefined, resting];
+    if (caption.current) caption.current.textContent = says;
+    // The knob for the stage in play lights up with it.
+    const section = svg.current?.closest("section");
+    if (name) section?.setAttribute("data-stage", name);
+    else section?.removeAttribute("data-stage");
+  });
 
   const stage = (x0: number, x1: number, a: number, b: number, curve: string) =>
     Array.from({ length: 24 }, (_, i) => {
@@ -69,7 +136,7 @@ export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<
         const next = clamp(from + dx / zoom / (WIDE - NARROW));
         edit(`${slot}.${time}`, p.min + (p.max - p.min) * Math.pow(next, 1 / p.skew));
         if (level) {
-          const moved = fromLevel - (dy / (H - 2 * PAD)) * 100;
+          const moved = fromLevel - (dy / tall) * 100;
           edit(`${slot}.${level}`, clamp(moved, 0, 100));
         }
       },
@@ -126,9 +193,23 @@ export function EnvEditor({ slot, params }: { slot: string; params: ReadonlyMap<
       onPointerDown={(e) => nearest(handles, e, e.pointerType === "touch")?.down(e)}
       onDoubleClick={(e) => nearest(handles, e)?.double?.()}
     >
+      <clipPath id={clip}>
+        <rect ref={lit} x={0} y={0} width={0} height={H} />
+      </clipPath>
       <path className="under" d={`${path} Z`} />
+      {/* The part the newest note has been through. */}
+      <path className="under lit" d={`${path} Z`} clipPath={`url(#${clip})`} />
       <path className="shape" d={path} />
+      <text ref={caption} className="caption" x={W - PAD} y={PAD + 2} />
       <Handles handles={handles} />
+      {Array.from({ length: DOTS }, (_, i) => (
+        <circle
+          key={i}
+          ref={(circle) => void (dots.current[i] = circle)}
+          className={i ? "head other gone" : "head gone"}
+          r={i ? 4 : 6}
+        />
+      ))}
     </svg>
   );
 }

@@ -1,7 +1,7 @@
 //! Delay, attack, hold, decay, sustain, release. Envelope 1 sets each voice's volume.
 
 use crate::{
-    module::{ModSource, ParamBlock, SourceCtx},
+    module::{ModSource, ParamBlock, Playhead, SourceCtx},
     params::{ParamDesc, Range, Unit},
     registry::{Factory, ModuleDesc, ModuleKind},
 };
@@ -101,6 +101,8 @@ struct Envelope {
     stage: Stage,
     /// Samples spent in this stage.
     elapsed: u32,
+    /// How far through a timed stage, 0 to 1. Only for showing.
+    through: f32,
     level: f32,
     /// The level the current stage started from.
     from: f32,
@@ -120,6 +122,7 @@ impl Envelope {
     fn enter(&mut self, stage: Stage) {
         self.stage = stage;
         self.elapsed = 0;
+        self.through = 0.0;
         self.from = self.level;
     }
 
@@ -128,7 +131,8 @@ impl Envelope {
         let length = (seconds * self.sample_rate).round() as u32;
         (self.elapsed < length).then(|| {
             self.elapsed += 1;
-            self.elapsed as f32 / length as f32
+            self.through = self.elapsed as f32 / length as f32;
+            self.through
         })
     }
 
@@ -214,5 +218,23 @@ impl ModSource for Envelope {
 
     fn is_finished(&self) -> bool {
         self.stage == Stage::Idle
+    }
+
+    /// The stages are numbered from delay, 0, to release, 5.
+    fn playhead(&self) -> Option<Playhead> {
+        let stage = match self.stage {
+            Stage::Idle => return None,
+            Stage::Delay => 0,
+            Stage::Attack => 1,
+            Stage::Hold => 2,
+            Stage::Decay => 3,
+            Stage::Sustain => 4,
+            Stage::Release => 5,
+        };
+        Some(Playhead {
+            stage,
+            progress: self.through,
+            level: self.level,
+        })
     }
 }

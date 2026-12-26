@@ -22,6 +22,29 @@ export type InstanceInfo = { id: string, product: string, version: string, branc
 
 export type LiveValue = { id: string, value: number, };
 
+export type PlayheadInfo = { 
+/**
+ * The modulation source, such as "env1".
+ */
+source: string, 
+/**
+ * The voice's number, which stays the same for as long as its note sounds.
+ */
+voice: number, 
+/**
+ * Which part of the shape, from 0. An envelope's are delay, attack, hold, decay, sustain
+ * and release; an LFO has only one.
+ */
+stage: number, 
+/**
+ * How far through that part, 0 to 1.
+ */
+progress: number, 
+/**
+ * What it is putting out, 0 to 1.
+ */
+level: number, };
+
 export type TableEdit = { "op": "draw", frame: number, points: Array<number>, } | { "op": "harmonics", frame: number, levels: Array<number>, } | { "op": "copy", frame: number, } | { "op": "remove", frame: number, } | { "op": "morph", count: number, };
 
 export type RouteInfo = { src: string, dst: string, 
@@ -64,7 +87,7 @@ tags: { [key in string]: Array<string> },
 /**
  * The names that cannot be deleted.
  */
-built_in: Array<string>, } | { "type": "table", seq: number, osc: string, frames: Array<Array<number>>, } | { "type": "response", seq: number, filter: string, db: Array<number>, } | { "type": "live", values: Array<LiveValue>, } | { "type": "frame", seq: number, osc: string, 
+built_in: Array<string>, } | { "type": "table", seq: number, osc: string, frames: Array<Array<number>>, } | { "type": "response", seq: number, filter: string, db: Array<number>, } | { "type": "live", values: Array<LiveValue>, } | { "type": "playheads", heads: Array<PlayheadInfo>, } | { "type": "frame", seq: number, osc: string, 
 /**
  * Which one this is, from 0, and how many there are.
  */

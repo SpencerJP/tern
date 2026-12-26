@@ -3,6 +3,7 @@ import { type Handle, Handles, nearest } from "./Handles";
 import { type Param, type Point, beginEdit, edit, endEdit, setDrawing, setLfo } from "./connection";
 import { bend } from "./curve";
 import { clamp, follow } from "./drag";
+import { useHeads } from "./heads";
 import { useSize } from "./size";
 
 const PAD = 12;
@@ -47,6 +48,19 @@ export function LfoEditor({ slot, params, drawn }: Props) {
     endEdit(shapeId);
     setDrawing("");
   };
+
+  // Where the newest note has got to in the shape.
+  const line = useRef<SVGLineElement>(null);
+  const dot = useRef<SVGCircleElement>(null);
+  useHeads(slot, ([head]) => {
+    for (const element of [line.current, dot.current]) element?.classList.toggle("gone", !head);
+    if (!head) return;
+    const x = String(px(head.progress));
+    line.current?.setAttribute("x1", x);
+    line.current?.setAttribute("x2", x);
+    dot.current?.setAttribute("cx", x);
+    dot.current?.setAttribute("cy", String(py(head.level)));
+  });
 
   const where = (e: MouseEvent) => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -158,6 +172,8 @@ export function LfoEditor({ slot, params, drawn }: Props) {
         <path className="under" d={`${path} L ${px(1)} ${py(0)} L ${px(0)} ${py(0)} Z`} />
         <path className="shape" d={path} />
         <Handles handles={handles} />
+        <line ref={line} className="sweep gone" y1={PAD} y2={H - PAD} />
+        <circle ref={dot} className="head gone" r={6} />
       </svg>
       <p>
         <span>Double click to add or remove a point</span>

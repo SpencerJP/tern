@@ -13,12 +13,12 @@ use tern_engine::{
     patch::table_slot,
 };
 use tern_protocol::{
-    Command, InstanceInfo, LfoInfo, LiveValue, ParamInfo, Request, RouteInfo, ServerMessage,
-    TableEdit,
+    Command, InstanceInfo, LfoInfo, LiveValue, ParamInfo, PlayheadInfo, Request, RouteInfo,
+    ServerMessage, TableEdit,
 };
 
 use crate::{
-    Extras,
+    Extras, Head,
     extras::Contents,
     history::{Edit, Group, History},
     presets::{self, Store},
@@ -95,6 +95,7 @@ pub struct Connection {
     version: u64,
     history: (bool, bool),
     live: Vec<(usize, f32)>,
+    heads: Vec<Head>,
 }
 
 impl Session {
@@ -132,6 +133,7 @@ impl Session {
             version: self.version(),
             history: (false, false),
             live: Vec::new(),
+            heads: Vec::new(),
         }
     }
 
@@ -203,6 +205,24 @@ impl Session {
             });
             news.push(ServerMessage::Live {
                 values: values.collect(),
+            });
+        }
+        let heads = self.target.extras().map(Extras::playheads);
+        let heads = heads.unwrap_or_default();
+        if heads != client.heads {
+            client.heads = heads;
+            let sources = modulation::sources();
+            let heads = client.heads.iter().filter_map(|head| {
+                Some(PlayheadInfo {
+                    source: sources.get(head.source)?.to_string(),
+                    voice: head.voice,
+                    stage: head.at.stage,
+                    progress: head.at.progress,
+                    level: head.at.level,
+                })
+            });
+            news.push(ServerMessage::Playheads {
+                heads: heads.collect(),
             });
         }
         if history != client.history {

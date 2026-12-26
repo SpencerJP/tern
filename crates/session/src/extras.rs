@@ -12,7 +12,8 @@ use std::{
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use tern_engine::{
-    Engine, FxOrder, LfoShape, ModTable, Point, Route, Sample, Table, UserSample, UserTable,
+    Engine, FxOrder, LfoShape, ModTable, Playhead, Point, Route, SHOWN_VOICES, Sample, Table,
+    UserSample, UserTable,
     modulation::MAX_ROUTES,
     modules::osc,
     patch::{lfo_source, table_slot},
@@ -114,6 +115,49 @@ pub struct Extras {
     /// Counts changes to the routes and shapes, so clients know when to look again.
     version: AtomicU64,
     live: Arc<Live>,
+    heads: Arc<Heads>,
+}
+
+/// Room for every envelope and LFO of every voice that is shown.
+const HEADS: usize = SHOWN_VOICES * 12;
+
+/// Where the envelopes and LFOs have got to, each one `Head` packed into a number, and zero for an
+/// unused slot. As `Live`: written by the audio thread with no lock.
+type Heads = [AtomicU64; HEADS];
+
+/// One voice's place in one envelope or LFO.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Head {
+    /// Its place in `modulation::sources()`.
+    pub source: usize,
+    pub voice: u8,
+    pub at: Playhead,
+}
+
+impl Head {
+    /// From the bottom: level and progress, 16 bits each, then the stage, the voice and the
+    /// source plus one, 8 bits each.
+    fn pack(self) -> u64 {
+        let part = |v: f32| u64::from((v.clamp(0.0, 1.0) * 65535.0).round() as u16);
+        part(self.at.level)
+            | part(self.at.progress) << 16
+            | u64::from(self.at.stage) << 32
+            | u64::from(self.voice) << 40
+            | (self.source as u64 + 1) << 48
+    }
+
+    fn unpack(packed: u64) -> Self {
+        let part = |shift: u32| f32::from((packed >> shift) as u16) / 65535.0;
+        Self {
+            source: (packed >> 48) as usize - 1,
+            voice: (packed >> 40) as u8,
+            at: Playhead {
+                stage: (packed >> 32) as u8,
+                progress: part(16),
+                level: part(0),
+            },
+        }
+    }
 }
 
 /// Where modulation has each parameter just now: the parameter's place plus one above, its value
@@ -126,6 +170,7 @@ pub struct ExtrasReceiver {
     changes: Consumer<Change>,
     used: Producer<Used>,
     live: Arc<Live>,
+    heads: Arc<Heads>,
 }
 
 pub fn extras() -> (Extras, ExtrasReceiver) {
@@ -143,14 +188,17 @@ pub fn extras() -> (Extras, ExtrasReceiver) {
         used,
     };
     let live: Arc<Live> = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
+    let heads: Arc<Heads> = Arc::new(std::array::from_fn(|_| AtomicU64::new(0)));
     let extras = Extras {
         live: live.clone(),
+        heads: heads.clone(),
         state: Mutex::new(state),
         version: AtomicU64::new(0),
     };
     let receiver = ExtrasReceiver {
         held,
         live,
+        heads,
         changes: incoming,
         used: outgoing,
     };
@@ -273,6 +321,13 @@ impl Extras {
         let used = slots.take_while(|packed| *packed != 0);
         used.map(|packed| ((packed >> 32) as usize - 1, f32::from_bits(packed as u32)))
             .collect()
+    }
+
+    /// Where the envelopes and LFOs have got to, the newest voice's first.
+    pub fn playheads(&self) -> Vec<Head> {
+        let slots = self.heads.iter().map(|slot| slot.load(Ordering::Relaxed));
+        let used = slots.take_while(|packed| *packed != 0);
+        used.map(Head::unpack).collect()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -617,6 +672,21 @@ impl ExtrasReceiver {
         for slot in slots {
             slot.store(0, Ordering::Relaxed);
         }
+
+        let mut slots = self.heads.iter();
+        engine.playheads(|voice, source, at| {
+            if let Some(slot) = slots.next() {
+                let head = Head {
+                    source,
+                    voice: voice as u8,
+                    at,
+                };
+                slot.store(head.pack(), Ordering::Relaxed);
+            }
+        });
+        for slot in slots {
+            slot.store(0, Ordering::Relaxed);
+        }
     }
 
     /// Whether to leave everything as it is for now, parameters too, because something that goes
@@ -688,6 +758,51 @@ mod tests {
         assert!(again.sample().is_none());
         assert!(again.fx_order().is_empty());
         assert!(again.tables().is_empty() && again.routes().is_empty() && again.lfos().is_empty());
+    }
+
+    #[test]
+    fn playheads_are_published_newest_first_and_cleared() {
+        let (extras, audio) = extras();
+        let mut engine = Engine::new(tern_engine::EngineConfig { seed: 1 });
+        engine.prepare(48_000.0);
+        let set = |engine: &mut Engine, id: &str, value: f32| {
+            engine.set_param(tern_engine::layout().index_of(id).unwrap(), value);
+        };
+        set(&mut engine, "env1.attack", 1.0);
+        set(&mut engine, "env1.release", 0.001);
+        let play = |engine: &mut Engine| {
+            let (mut left, mut right) = ([0.0; 4800], [0.0; 4800]);
+            engine.process([&mut left, &mut right], &[], &Default::default());
+        };
+        for note in [60, 64] {
+            engine.handle(tern_engine::Event::NoteOn {
+                note,
+                velocity: 1.0,
+            });
+            play(&mut engine);
+        }
+        audio.publish(&engine);
+        let heads = extras.playheads();
+        // Only envelope 1: nothing takes from the others, so they are not running.
+        assert_eq!(heads.len(), 2);
+        assert!(heads.iter().all(|h| {
+            h.source
+                == tern_engine::modulation::sources()
+                    .iter()
+                    .position(|name| *name == "env1")
+                    .unwrap()
+        }));
+        assert_eq!([heads[0].at.stage, heads[1].at.stage], [1, 1]);
+        // A tenth and a fifth of the way up.
+        assert!((heads[0].at.progress - 0.1).abs() < 0.001);
+        assert!((heads[1].at.progress - 0.2).abs() < 0.001);
+        assert!((heads[1].at.level - 0.2).abs() < 0.001);
+        assert_ne!(heads[0].voice, heads[1].voice);
+
+        engine.handle(tern_engine::Event::AllNotesOff);
+        play(&mut engine);
+        audio.publish(&engine);
+        assert!(extras.playheads().is_empty());
     }
 
     #[test]

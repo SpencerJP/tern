@@ -14,6 +14,7 @@ import { Matrix } from "./Matrix";
 import { MidiButton } from "./MidiButton";
 import { Piano } from "./Piano";
 import { Rack } from "./Rack";
+import { Tips } from "./Tip";
 import { type Param, plugin, redo, store, tellWindow, undo } from "./connection";
 
 /** Each tab shows the module slots whose names start with one of these. */
@@ -239,6 +240,7 @@ export function App() {
           </div>
         )}
       </div>
+      <Tips />
       {!window.ipc && <Piano />}
       <footer>
         {window.ipc ? (

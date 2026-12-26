@@ -7,7 +7,7 @@ use crate::{
     modulation::{self, LfoShape, ModTable},
     module::{
         BlockCtx, CHUNK, LEVEL, ModSource, Modulator, ON, Oscillator, PAN, PHASE, ParamBlock,
-        RANDOM, SourceCtx, VoiceFilter,
+        Playhead, RANDOM, SourceCtx, VoiceFilter,
     },
     modules::{filter, master},
     params::{Layout, Slot},
@@ -194,6 +194,25 @@ impl Voice {
     /// This voice's value of a parameter, with its modulation.
     pub fn param(&self, index: usize) -> f32 {
         self.end[index]
+    }
+
+    /// Where each modulation source that is running has got to, with its place in
+    /// `modulation::sources()`. `used` is a bit for each source a route takes from. Real-time safe.
+    pub fn playheads(&self, used: u64, mut found: impl FnMut(usize, Playhead)) {
+        let mut amp = true;
+        for source in &self.sources {
+            let Some(unit) = &source.unit else {
+                continue;
+            };
+            // As in `modulate`: the rest stand still, so have nothing true to show.
+            let is_amp = std::mem::replace(&mut amp, false);
+            if !is_amp && used & (1 << source.index) == 0 {
+                continue;
+            }
+            if let Some(at) = unit.playhead() {
+                found(source.index, at);
+            }
+        }
     }
 
     /// `glide_from` is the pitch to slide from, if any.
