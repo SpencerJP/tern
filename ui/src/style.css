@@ -1782,46 +1782,65 @@ footer button {
   min-width: var(--chip);
 }
 
-/* The browser must not take a finger on a key for a scroll or a long press. */
+/* The picture is a canvas, and the keys that take the fingers are clear buttons laid over it. The
+   browser must not take a finger on one for a scroll or a long press. */
 .bed {
   position: relative;
-  display: flex;
-  height: clamp(84px, 20dvh, 150px);
-  gap: 2px;
+  height: clamp(110px, 20dvh, 190px);
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--well);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
+.bed canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
 .bed button {
+  position: absolute;
+  min-height: 0;
   padding: 0;
-  border: 0;
   border-radius: 0 0 var(--radius-small) var(--radius-small);
 }
 
-.bed .white {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: var(--space-1);
-  background: var(--text);
-  color: var(--on-accent);
-}
-
 .bed .black {
-  position: absolute;
-  top: 0;
-  height: 60%;
-  transform: translateX(-50%);
-  background: var(--well);
-  box-shadow: 0 0 0 1px var(--lifted);
+  z-index: 1;
 }
 
-.bed button[aria-pressed="true"] {
-  background: var(--accent);
+.piano-bar .expand {
+  margin-left: auto;
+  padding: 0 var(--space-3);
+}
+
+/* Full screen: over everything, the page tabs too. */
+.piano.open.full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  display: flex;
+  flex-direction: column;
+  background: var(--well);
+}
+
+.full .piano-bar {
+  padding: var(--space-1) var(--space-2);
+}
+
+.full .bed {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  border-radius: 0;
 }
 
 @media (max-width: 719px) {
@@ -1879,7 +1898,7 @@ footer button {
   }
 
   .bed {
-    height: 80px;
+    height: 100px;
   }
 }
 

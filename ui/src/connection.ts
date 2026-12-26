@@ -1,5 +1,6 @@
 // The one link between the page and a synth, used in the plugin window and in a normal browser.
 
+import { ended, heard } from "./notes";
 import type { Command, LfoInfo, ParamInfo, RouteInfo, ServerMessage, TableEdit } from "./generated/protocol";
 
 export type Param = ParamInfo;
@@ -212,10 +213,12 @@ export function endEdit(id: string) {
 }
 
 export function noteOn(note: number, velocity: number) {
+  heard(note, velocity);
   send({ type: "note.on", note, velocity });
 }
 
 export function noteOff(note: number) {
+  ended(note);
   send({ type: "note.off", note });
 }
 

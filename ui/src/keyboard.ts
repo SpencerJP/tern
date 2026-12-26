@@ -14,22 +14,39 @@ function forward(event: KeyboardEvent) {
   tellWindow({ type: "key", code: event.keyCode, down: event.type === "keydown" });
 }
 
+/** The octave at the left end of the keys on screen. The computer keyboard plays one above it. */
+let octave = 3;
+const listeners = new Set<() => void>();
+
+export const keyboardOctave = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  },
+  get: () => octave,
+  set(next: number) {
+    const within = Math.min(7, Math.max(0, next));
+    if (within === octave) return;
+    octave = within;
+    for (const listener of listeners) listener();
+  },
+};
+
 /** The layout Live uses: A is C, the row above holds the black keys, Z and X change octave. */
 const KEYS = "KeyA KeyW KeyS KeyE KeyD KeyF KeyT KeyG KeyY KeyH KeyU KeyJ KeyK".split(" ");
 
 function playFromKeys() {
-  let octave = 4;
   /** The note each key started, so it ends correctly after an octave change. */
   const held = new Map<string, number>();
 
   window.addEventListener("keydown", (event) => {
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
     if (isTextField(document.activeElement)) return;
-    if (event.code === "KeyZ") octave = Math.max(0, octave - 1);
-    if (event.code === "KeyX") octave = Math.min(8, octave + 1);
+    if (event.code === "KeyZ") keyboardOctave.set(octave - 1);
+    if (event.code === "KeyX") keyboardOctave.set(octave + 1);
     const step = KEYS.indexOf(event.code);
     if (step < 0 || held.has(event.code)) return;
-    const note = 12 * (octave + 1) + step;
+    const note = 12 * (octave + 2) + step;
     held.set(event.code, note);
     noteOn(note, 0.8);
   });
