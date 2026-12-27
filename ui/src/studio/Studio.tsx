@@ -614,7 +614,11 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
         <App key={`${opened} ${track.id}`} />
       </div>
     ) : (
-      <p>This version cannot play this track's instrument.</p>
+      <p>
+        {track?.pads
+          ? "Drum sounds cannot be edited here yet."
+          : "This version cannot play this track's instrument."}
+      </p>
     );
   return (
     <div className="studio" data-view={view}>

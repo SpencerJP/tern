@@ -13,7 +13,7 @@ use tern_protocol::{Command, InstanceInfo, LiveValue, Request, ServerMessage};
 use tern_session::{Connection, Extras, Kept, Session, Target, edits, synth::Synth};
 use tern_song::{File, Id, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
 
-use crate::{Lane, Player, Strip, Target as Moved, add, builder, lanes, open};
+use crate::{Lane, Player, Sounds, Strip, Target as Moved, add, builder, lanes, open};
 
 /// The browser's block.
 const BLOCK: usize = 128;
@@ -131,6 +131,8 @@ struct Arriving {
 
 struct Page {
     rate: f32,
+    /// The drum sounds, made once before anything plays.
+    sounds: Arc<Sounds>,
     player: Player,
     desks: Vec<Desk>,
     /// Removed tracks that are fading out, and the blocks they have left.
@@ -174,7 +176,7 @@ fn info(track: Id) -> InstanceInfo {
 impl Page {
     fn open(&mut self, text: &str) -> Result<Vec<String>, String> {
         let (file, mut warnings) = File::parse(text)?;
-        let loaded = open(&file, self.rate, self.elsewhere);
+        let loaded = open(&file, self.rate, self.elsewhere, &self.sounds);
         warnings.extend(loaded.warnings);
         self.player = loaded.player;
         self.leaving.clear();
@@ -193,7 +195,8 @@ impl Page {
             self.forget(track.id);
             drop(self.player.remove_track(track.id));
         }
-        let (synths, more) = add(&mut self.player, &file, self.rate, self.elsewhere);
+        let (player, rate) = (&mut self.player, self.rate);
+        let (synths, more) = add(player, &file, rate, self.elsewhere, &self.sounds);
         warnings.extend(more);
         self.seat(synths);
         Ok(warnings)
@@ -281,6 +284,7 @@ fn milliseconds(now: f64) -> Duration {
 pub extern "C" fn studio_start(rate: f32) {
     PAGE.set(Some(Page {
         rate,
+        sounds: Arc::new(Sounds::new(rate)),
         player: Player::new(rate, TempoMap::new(&[])),
         desks: Vec::new(),
         leaving: Vec::new(),

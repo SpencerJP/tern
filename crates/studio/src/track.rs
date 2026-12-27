@@ -21,6 +21,11 @@ pub trait Source: Send {
     fn begin(&mut self) {}
     /// Acts at the point rendered up to. Also called between blocks.
     fn play(&mut self, event: Event);
+    /// As a `NoteOn`, this many semitones from the sound's own pitch. An instrument that cannot
+    /// bend one note alone plays it as it is.
+    fn start(&mut self, note: u8, velocity: f32, _pitch: i32) {
+        self.play(Event::NoteOn { note, velocity });
+    }
     fn render(&mut self, out: [&mut [f32]; 2], transport: &Transport);
     fn end(&mut self) {}
     /// Moves a parameter, by its place in the synth's `layout`, to a value in exactly this many
@@ -124,7 +129,7 @@ pub struct Strip {
 
 impl Strip {
     /// The gain on the left and on the right.
-    fn levels(self) -> [f32; 2] {
+    pub(crate) fn levels(self) -> [f32; 2] {
         let gain = db_to_gain(self.gain_db);
         // Turning one side down and never the other up, so a centred track is as it was made.
         [(1.0 - self.pan).min(1.0), (1.0 + self.pan).min(1.0)].map(|side| gain * side)
@@ -415,7 +420,7 @@ impl Track {
             end,
             velocity,
             note,
-            ..
+            pitch,
         }) = self.notes.get(self.next)
             && due(at)
         {
@@ -435,7 +440,7 @@ impl Track {
             };
             self.count += 1;
             let note = note as u8;
-            self.instrument.play(Event::NoteOn { note, velocity });
+            self.instrument.start(note, velocity, pitch);
         }
     }
 

@@ -10,6 +10,7 @@ use tern_song::{File, Id, Instrument, TempoMap, compile};
 
 use crate::{
     bounce::Bounce,
+    drums::{Drums, Sounds},
     lane::Lane,
     player::Player,
     track::{Silence, Strip},
@@ -26,7 +27,7 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
-fn patch(file: &File, key: &str) -> Option<String> {
+pub(crate) fn patch(file: &File, key: &str) -> Option<String> {
     if let Some(name) = key.strip_prefix(BUILT_IN) {
         let mut presets = FACTORY.iter();
         return presets
@@ -38,11 +39,12 @@ fn patch(file: &File, key: &str) -> Option<String> {
 
 /// `file` must be settled, as it is when read by `File::parse`.
 pub fn load(file: &File, rate: f32) -> Loaded {
-    open(file, rate, false)
+    open(file, rate, false, &Arc::new(Sounds::new(rate)))
 }
 
 /// As `load`. With `elsewhere`, imported tables are left for the host to build (`Extras`).
-pub fn open(file: &File, rate: f32, elsewhere: bool) -> Loaded {
+/// `sounds` are the drum sounds, made for `rate`.
+pub fn open(file: &File, rate: f32, elsewhere: bool, sounds: &Arc<Sounds>) -> Loaded {
     let song = &file.song;
     let mut player = Player::new(rate, TempoMap::new(&song.tempo));
     let cycle = song.cycle.filter(|c| c.on);
@@ -50,7 +52,7 @@ pub fn open(file: &File, rate: f32, elsewhere: bool) -> Loaded {
     if let Some(meter) = song.meter.first() {
         player.set_meter(meter.beats, meter.unit);
     }
-    let (synths, warnings) = add(&mut player, file, rate, elsewhere);
+    let (synths, warnings) = add(&mut player, file, rate, elsewhere, sounds);
     Loaded {
         player,
         synths,
@@ -59,12 +61,14 @@ pub fn open(file: &File, rate: f32, elsewhere: bool) -> Loaded {
 }
 
 /// Adds a file's tracks to a player, which must have the same `rate`. Returns their synths and
-/// what will not sound as it should, as in `Loaded`. `elsewhere` is as in `open`.
+/// what will not sound as it should, as in `Loaded`. `elsewhere` and `sounds` are as in `open`.
+/// The synths of drum pads are not among those returned.
 pub fn add(
     player: &mut Player,
     file: &File,
     rate: f32,
     elsewhere: bool,
+    sounds: &Arc<Sounds>,
 ) -> (Vec<(Id, Arc<Synth>)>, Vec<String>) {
     let (mut synths, mut warnings) = (Vec::new(), Vec::new());
     for track in &file.song.tracks {
@@ -90,10 +94,10 @@ pub fn add(
                 player.add_track(track.id, Box::new(audio), strip);
                 synths.push((track.id, synth));
             }
-            Instrument::Drums { .. } => {
-                let silent = "drums make no sound in this version yet";
-                warnings.push(format!("{}: {silent}", track.title()));
-                player.add_track(track.id, Box::new(Silence), strip);
+            Instrument::Drums { pads } => {
+                let (drums, found) = Drums::new(file, track.id, pads, rate, Arc::clone(sounds));
+                warnings.extend(found.iter().map(|w| format!("{}: {w}", track.title())));
+                player.add_track(track.id, Box::new(drums), strip);
             }
             Instrument::Unknown(_) => player.add_track(track.id, Box::new(Silence), strip),
         }

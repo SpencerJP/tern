@@ -1,0 +1,605 @@
+{
+ "song": {
+  "format": 3,
+  "next_id": 70,
+  "tempo": [
+   {
+    "at": 0,
+    "bpm": 108
+   }
+  ],
+  "tracks": [
+   {
+    "id": 1,
+    "name": "Night Drive",
+    "instrument": {
+     "kind": "drums",
+     "pads": [
+      {
+       "note": 36,
+       "name": "Kick",
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Kick Round",
+        "preset": "Kick Round",
+        "note": 36
+       }
+      },
+      {
+       "note": 37,
+       "name": "Snare",
+       "source": {
+        "kind": "sample",
+        "sound": "snare"
+       }
+      },
+      {
+       "note": 38,
+       "name": "Clap",
+       "gain_db": -6,
+       "source": {
+        "kind": "sample",
+        "sound": "clap"
+       }
+      },
+      {
+       "note": 39,
+       "name": "Hat",
+       "gain_db": -8,
+       "pan": 0.2,
+       "choke": 1,
+       "source": {
+        "kind": "sample",
+        "sound": "hat-closed"
+       }
+      },
+      {
+       "note": 40,
+       "name": "Open hat",
+       "gain_db": -10,
+       "pan": 0.2,
+       "choke": 1,
+       "source": {
+        "kind": "sample",
+        "sound": "hat-open"
+       }
+      },
+      {
+       "note": 41,
+       "name": "Tick",
+       "gain_db": -12,
+       "pan": -0.3,
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Hat Tick",
+        "preset": "Hat Tick",
+        "note": 72
+       }
+      },
+      {
+       "note": 42,
+       "name": "Bass",
+       "gain_db": -7,
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Acid Line",
+        "preset": "Acid Line",
+        "note": 33
+       }
+      },
+      {
+       "note": 43,
+       "name": "Stab",
+       "gain_db": -12,
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Saw Pick",
+        "preset": "Saw Pick",
+        "note": 57
+       }
+      }
+     ]
+    },
+    "clips": [
+     {
+      "id": 2,
+      "at": 0,
+      "length": 7680,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "notes": [
+        {
+         "id": 3,
+         "at": 0,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 10,
+         "at": 0,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 21,
+         "at": 240,
+         "length": 240,
+         "note": 41,
+         "velocity": 0.9,
+         "chance": 0.5
+        },
+        {
+         "id": 11,
+         "at": 480,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 25,
+         "at": 480,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 31,
+         "at": 720,
+         "length": 240,
+         "note": 43,
+         "velocity": 0.9
+        },
+        {
+         "id": 4,
+         "at": 960,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 7,
+         "at": 960,
+         "length": 240,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 12,
+         "at": 960,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 22,
+         "at": 1200,
+         "length": 240,
+         "note": 41,
+         "velocity": 0.9,
+         "chance": 0.5
+        },
+        {
+         "id": 13,
+         "at": 1440,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 19,
+         "at": 1440,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.9
+        },
+        {
+         "id": 26,
+         "at": 1440,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 27,
+         "at": 1680,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": 12
+        },
+        {
+         "id": 5,
+         "at": 1920,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 14,
+         "at": 1920,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 23,
+         "at": 2160,
+         "length": 240,
+         "note": 41,
+         "velocity": 0.9,
+         "chance": 0.5
+        },
+        {
+         "id": 15,
+         "at": 2400,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 28,
+         "at": 2400,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 32,
+         "at": 2400,
+         "length": 240,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 3
+        },
+        {
+         "id": 6,
+         "at": 2880,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 8,
+         "at": 2880,
+         "length": 240,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 9,
+         "at": 2880,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 16,
+         "at": 2880,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 24,
+         "at": 3120,
+         "length": 240,
+         "note": 41,
+         "velocity": 0.9,
+         "chance": 0.5
+        },
+        {
+         "id": 17,
+         "at": 3360,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 20,
+         "at": 3360,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.9
+        },
+        {
+         "id": 29,
+         "at": 3360,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": 3
+        },
+        {
+         "id": 18,
+         "at": 3600,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 30,
+         "at": 3600,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": 5
+        }
+       ]
+      }
+     },
+     {
+      "id": 33,
+      "at": 7680,
+      "length": 7680,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "notes": [
+        {
+         "id": 34,
+         "at": 0,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 42,
+         "at": 0,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 59,
+         "at": 0,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 67,
+         "at": 0,
+         "length": 240,
+         "note": 43,
+         "velocity": 0.9
+        },
+        {
+         "id": 43,
+         "at": 240,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 44,
+         "at": 480,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 60,
+         "at": 480,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 45,
+         "at": 720,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 61,
+         "at": 720,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": 12
+        },
+        {
+         "id": 68,
+         "at": 720,
+         "length": 240,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 3
+        },
+        {
+         "id": 35,
+         "at": 960,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 39,
+         "at": 960,
+         "length": 240,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 46,
+         "at": 960,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 47,
+         "at": 1200,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 48,
+         "at": 1440,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 62,
+         "at": 1440,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 69,
+         "at": 1440,
+         "length": 240,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 7
+        },
+        {
+         "id": 49,
+         "at": 1680,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 36,
+         "at": 1920,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 50,
+         "at": 1920,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 63,
+         "at": 1920,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 51,
+         "at": 2160,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 52,
+         "at": 2400,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 64,
+         "at": 2400,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": 7
+        },
+        {
+         "id": 53,
+         "at": 2640,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 65,
+         "at": 2640,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 37,
+         "at": 2880,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 40,
+         "at": 2880,
+         "length": 240,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 54,
+         "at": 2880,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 55,
+         "at": 3120,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        },
+        {
+         "id": 38,
+         "at": 3360,
+         "length": 480,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 56,
+         "at": 3360,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 58,
+         "at": 3360,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.9
+        },
+        {
+         "id": 66,
+         "at": 3360,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": 10
+        },
+        {
+         "id": 41,
+         "at": 3600,
+         "length": 240,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 57,
+         "at": 3600,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.45
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

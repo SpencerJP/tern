@@ -111,7 +111,7 @@ impl Pad {
     }
 
     /// The one for a note of a General MIDI drum part, or for the nearest sound there is.
-    pub(crate) fn general(note: u8) -> Self {
+    pub fn general(note: u8) -> Self {
         let (name, sound, choke) = match note {
             36 => ("Kick", "kick-deep", 0),
             38 | 40 => ("Snare", "snare", 0),

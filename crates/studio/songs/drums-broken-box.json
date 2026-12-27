@@ -1,0 +1,350 @@
+{
+ "song": {
+  "format": 3,
+  "next_id": 35,
+  "tempo": [
+   {
+    "at": 0,
+    "bpm": 92
+   }
+  ],
+  "tracks": [
+   {
+    "id": 1,
+    "name": "Broken Box",
+    "instrument": {
+     "kind": "drums",
+     "pads": [
+      {
+       "note": 36,
+       "name": "Kick",
+       "source": {
+        "kind": "sample",
+        "sound": "kick-punch"
+       }
+      },
+      {
+       "note": 37,
+       "name": "Snare",
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Snare Paper",
+        "preset": "Snare Paper",
+        "note": 60
+       }
+      },
+      {
+       "note": 38,
+       "name": "Rim",
+       "gain_db": -8,
+       "pan": -0.25,
+       "source": {
+        "kind": "sample",
+        "sound": "rim"
+       }
+      },
+      {
+       "note": 39,
+       "name": "Hat",
+       "gain_db": -8,
+       "choke": 1,
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Hat Tick",
+        "preset": "Hat Tick",
+        "note": 72
+       }
+      },
+      {
+       "note": 40,
+       "name": "Shaker",
+       "gain_db": -9,
+       "pan": 0.35,
+       "source": {
+        "kind": "sample",
+        "sound": "shaker"
+       }
+      },
+      {
+       "note": 41,
+       "name": "Tom",
+       "gain_db": -5,
+       "source": {
+        "kind": "sample",
+        "sound": "tom-low"
+       }
+      },
+      {
+       "note": 42,
+       "name": "Sub",
+       "gain_db": -5,
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Sub Floor",
+        "preset": "Sub Floor",
+        "note": 33
+       }
+      },
+      {
+       "note": 43,
+       "name": "Keys",
+       "gain_db": -9,
+       "source": {
+        "kind": "tern",
+        "patch": "factory/Kalimba Box",
+        "preset": "Kalimba Box",
+        "note": 69
+       }
+      }
+     ]
+    },
+    "clips": [
+     {
+      "id": 2,
+      "at": 0,
+      "length": 15360,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "swing": 60,
+       "notes": [
+        {
+         "id": 3,
+         "at": 0,
+         "length": 240,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 10,
+         "at": 0,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 28,
+         "at": 0,
+         "length": 720,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 19,
+         "at": 240,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        },
+        {
+         "id": 11,
+         "at": 480,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 31,
+         "at": 480,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9
+        },
+        {
+         "id": 20,
+         "at": 720,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        },
+        {
+         "id": 6,
+         "at": 960,
+         "length": 480,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 12,
+         "at": 960,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 21,
+         "at": 1200,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        },
+        {
+         "id": 32,
+         "at": 1200,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 3
+        },
+        {
+         "id": 13,
+         "at": 1440,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 4,
+         "at": 1680,
+         "length": 240,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 22,
+         "at": 1680,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        },
+        {
+         "id": 14,
+         "at": 1920,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 29,
+         "at": 1920,
+         "length": 720,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": -2
+        },
+        {
+         "id": 5,
+         "at": 2160,
+         "length": 240,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 8,
+         "at": 2160,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9,
+         "chance": 0.5
+        },
+        {
+         "id": 23,
+         "at": 2160,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        },
+        {
+         "id": 15,
+         "at": 2400,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 30,
+         "at": 2400,
+         "length": 720,
+         "note": 42,
+         "velocity": 0.9,
+         "pitch": 3
+        },
+        {
+         "id": 33,
+         "at": 2400,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 7
+        },
+        {
+         "id": 24,
+         "at": 2640,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        },
+        {
+         "id": 7,
+         "at": 2880,
+         "length": 480,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 16,
+         "at": 2880,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 25,
+         "at": 3120,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        },
+        {
+         "id": 34,
+         "at": 3120,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 5
+        },
+        {
+         "id": 17,
+         "at": 3360,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 27,
+         "at": 3360,
+         "length": 240,
+         "note": 41,
+         "velocity": 0.9
+        },
+        {
+         "id": 9,
+         "at": 3600,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9,
+         "chance": 0.5
+        },
+        {
+         "id": 18,
+         "at": 3600,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9,
+         "chance": 0.5
+        },
+        {
+         "id": 26,
+         "at": 3600,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.45
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+}
