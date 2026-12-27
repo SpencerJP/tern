@@ -89,6 +89,17 @@ studio, so each push waits for your yes.**
 ### D1. Drums in the song
 Section 2.1, tests first. No sound and nothing on screen.
 
+**Built** (not on `main`). Choices made while building:
+
+- Swing stretches the first sixteenth of every two and squeezes the second, so notes between the
+  lines move with them and none overlap. A swung note on an odd step is that much shorter.
+- Chance comes from the note's number and its place in the song, so splitting a clip changes
+  nothing.
+- Undo of a pad edit leaves the pad's patch as the synth has it, unless that edit chose the sound.
+- MIDI carries no sounds or pitch: hits come back on our sounds, by their General MIDI note.
+- **D1 does not go to `main` alone:** a MIDI file's drum part would be read as a drum track, which
+  is silent until D2, where it now plays on a synth.
+
 **Done when:** every new edit undoes and redoes exactly; old songs open and render the same
 samples as before; a damaged file is refused without a crash; swing and chance give the same notes
 from any starting point; a drum track survives a round trip through MIDI.
