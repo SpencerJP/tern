@@ -97,8 +97,7 @@ Section 2.1, tests first. No sound and nothing on screen.
   nothing.
 - Undo of a pad edit leaves the pad's patch as the synth has it, unless that edit chose the sound.
 - MIDI carries no sounds or pitch: hits come back on our sounds, by their General MIDI note.
-- **D1 does not go to `main` alone:** a MIDI file's drum part would be read as a drum track, which
-  is silent until D2, where it now plays on a synth.
+- D1 does not go to `main` without D2, or a MIDI file's drum part would be silent.
 
 **Done when:** every new edit undoes and redoes exactly; old songs open and render the same
 samples as before; a damaged file is refused without a crash; swing and chance give the same notes
@@ -110,6 +109,27 @@ Section 2.2. `tern-studio render` plays a song with a drum track.
 **Done when:** hits land on their exact sample at 44.1, 48 and 96 kHz and any block size; choke
 works; no stuck notes through seeks and loops; playing allocates nothing; CPU for two drum tracks
 is measured; **you have listened** to the three kits from the prototype, rendered.
+
+**Built** (not on `main`; the listening is still to do). The kits are
+`crates/studio/songs/drums-*.json`. Choices made while building:
+
+- One of our sounds plays to its own end, whatever the note's length. The length is the gate of a
+  Tern pad only.
+- A pad plays one hit at a time. A choke cuts our sounds off in 4 ms. It only lets go of a Tern
+  pad, so a patch with a long release rings on.
+- Each pad is mixed at 0.6 of full, as in the prototype, but with no limiter after it. Night Drive
+  peaks at -0.4 dB, so more on top of it can distort.
+
+Measured in the WebAssembly build on the PC, not on a phone:
+
+- Making the sounds: 27 ms. A phone could be past the 50 ms at which they move to the worker.
+- One kit with four Tern pads: 3.6% of real time (99th percentile 6.7%). Two kits: 5.7% (9.5%).
+  Each synth of a Tern pad takes a few MB.
+- **Adding such a kit while the song plays takes 11 to 56 ms on the audio thread**, where a block
+  is 2.7 ms: an audible gap. A synth track takes under 3 ms.
+
+Left for D3, which is the first to need them: the page does not yet send changed pads to the
+player, keys do not play a drum track, and adding a kit while playing has to stop making a gap.
 
 ### D3. The step grid and pads
 Section 2.3, with factory presets and our sounds only. "Add drum track" appears here.
