@@ -25,6 +25,9 @@ type Wasm = {
   song_tempo(): number;
 };
 
+/** The numbers of one note in what `song_notes` says. */
+const WORDS = 7;
+
 /** A clip's notes by time, as numbers side by side: thousands are read after every edit. */
 export class Notes {
   readonly count: number;
@@ -39,7 +42,7 @@ export class Notes {
   constructor(buffer: ArrayBuffer) {
     this.#words = new Uint32Array(buffer);
     this.#floats = new Float32Array(buffer);
-    this.count = this.#words.length / 5;
+    this.count = this.#words.length / WORDS;
     let [longest, low, high] = [0, 127, 0];
     for (let i = 0; i < this.count; i++) {
       longest = Math.max(longest, this.length(i));
@@ -50,11 +53,14 @@ export class Notes {
     [this.low, this.high] = this.count ? [low, high] : [60, 60];
   }
 
-  id = (i: number) => this.#words[i * 5]!;
-  at = (i: number) => this.#words[i * 5 + 1]!;
-  length = (i: number) => this.#words[i * 5 + 2]!;
-  note = (i: number) => this.#words[i * 5 + 3]!;
-  velocity = (i: number) => this.#floats[i * 5 + 4]!;
+  id = (i: number) => this.#words[i * WORDS]!;
+  at = (i: number) => this.#words[i * WORDS + 1]!;
+  length = (i: number) => this.#words[i * WORDS + 2]!;
+  note = (i: number) => this.#words[i * WORDS + 3]!;
+  velocity = (i: number) => this.#floats[i * WORDS + 4]!;
+  /** Semitones, which may be below none. */
+  pitch = (i: number) => this.#words[i * WORDS + 5]! | 0;
+  chance = (i: number) => this.#floats[i * WORDS + 6]!;
 
   whole = (i: number) => ({
     id: this.id(i),
@@ -62,6 +68,8 @@ export class Notes {
     length: this.length(i),
     note: this.note(i),
     velocity: this.velocity(i),
+    pitch: this.pitch(i),
+    chance: this.chance(i),
   });
 
   /** Where a note is in the list, or -1. */

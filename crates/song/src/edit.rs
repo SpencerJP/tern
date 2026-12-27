@@ -3,6 +3,7 @@
 
 mod clips;
 mod lanes;
+mod pads;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,6 +15,8 @@ use crate::document::{
     MOST_TRACKS, Note, Pattern, Point, QUIETEST, SHORTEST_LOOP, SLOWEST, Song, Target, Tempo,
     Track,
 };
+use crate::document::{MOST_SWING, STRAIGHT, certain, is_certain, is_unshifted};
+use crate::pads::{Pad, settle_pads};
 pub use clips::{NewClip, Place, Span};
 
 /// The most steps kept for undo.
@@ -29,6 +32,10 @@ pub struct NewNote {
     pub length: u32,
     pub note: u8,
     pub velocity: f32,
+    #[serde(default, skip_serializing_if = "is_unshifted")]
+    pub pitch: i8,
+    #[serde(default = "certain", skip_serializing_if = "is_certain")]
+    pub chance: f32,
 }
 
 /// What a track's row in the mixer says.
@@ -75,6 +82,8 @@ pub enum Edit {
         cycle: u32,
         fill: bool,
     },
+    #[serde(rename = "clip.swing")]
+    SwingClip { clip: Id, swing: u8 },
     /// The tempo from a time on, until the next change.
     #[serde(rename = "tempo.set")]
     SetTempo { at: u32, bpm: f64 },
@@ -86,9 +95,14 @@ pub enum Edit {
     /// The part that repeats.
     #[serde(rename = "loop")]
     Loop { start: u32, end: u32, on: bool },
-    /// A new track with an empty clip, under this one or at the bottom.
+    /// A new track with an empty clip, under this one or at the bottom. It is a drum track if it
+    /// has `pads`, and a synth if not.
     #[serde(rename = "track.add")]
-    AddTrack { after: Option<Id> },
+    AddTrack {
+        after: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pads: Option<Vec<Pad>>,
+    },
     #[serde(rename = "track.remove")]
     RemoveTrack { track: Id },
     /// `to` is its place in the list, from 0. Past the end is the bottom.
@@ -116,10 +130,31 @@ pub enum Edit {
     SetTrack { track: Id, settings: Settings },
     /// Which stored patch a track plays. Not a step to undo: the synth has an undo of its own.
     #[serde(rename = "track.patch")]
-    Patch { track: Id, patch: String },
+    Patch {
+        track: Id,
+        patch: String,
+        /// The note of the pad, on a drum track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pad: Option<u8>,
+    },
     /// What the patch it plays is called. No step to undo either.
     #[serde(rename = "track.preset")]
-    Preset { track: Id, name: String },
+    Preset {
+        track: Id,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pad: Option<u8>,
+    },
+    #[serde(rename = "pad.add")]
+    AddPad { track: Id, pad: Pad },
+    /// The pad on `note` as it is to be, which may be on another note.
+    #[serde(rename = "pad.set")]
+    SetPad { track: Id, note: u8, pad: Pad },
+    #[serde(rename = "pad.remove")]
+    RemovePad { track: Id, note: u8 },
+    /// Every pad of a drum track at once.
+    #[serde(rename = "drums.kit")]
+    Kit { track: Id, pads: Vec<Pad> },
 }
 
 /// What an edit did, so that it can be done backwards.
@@ -173,6 +208,17 @@ enum Change {
         from: Settings,
         to: Settings,
     },
+    /// The whole list, which is short.
+    Pads {
+        track: Id,
+        from: Vec<Pad>,
+        to: Vec<Pad>,
+    },
+    Swing {
+        clip: Id,
+        from: u8,
+        to: u8,
+    },
 }
 
 impl Change {
@@ -184,9 +230,44 @@ impl Change {
             Self::Loop { from, to } => from == to,
             Self::Moved { from, to } => from == to,
             Self::Set { from, to, .. } => from == to,
+            Self::Pads { from, to, .. } => from == to,
+            Self::Swing { from, to, .. } => from == to,
             Self::Points { out, put, .. } => out == put,
             Self::Added { .. } | Self::Removed { .. } | Self::Lane { .. } => false,
         }
+    }
+
+    /// Moves where this change ends to where `next` does, if both are of one slider. Says whether
+    /// it did.
+    fn take_on(&mut self, next: &Self) -> bool {
+        match (self, next) {
+            (
+                Self::Set { track, to, .. },
+                Self::Set {
+                    track: same,
+                    to: end,
+                    ..
+                },
+            ) if track == same => to.clone_from(end),
+            (
+                Self::Pads { track, to, .. },
+                Self::Pads {
+                    track: same,
+                    to: end,
+                    ..
+                },
+            ) if track == same => to.clone_from(end),
+            (
+                Self::Swing { clip, to, .. },
+                Self::Swing {
+                    clip: same,
+                    to: end,
+                    ..
+                },
+            ) if clip == same => *to = *end,
+            _ => return false,
+        }
+        true
     }
 
     fn reversed(self) -> Self {
@@ -229,6 +310,16 @@ impl Change {
                 from: to,
                 to: from,
             },
+            Self::Pads { track, from, to } => Self::Pads {
+                track,
+                from: to,
+                to: from,
+            },
+            Self::Swing { clip, from, to } => Self::Swing {
+                clip,
+                from: to,
+                to: from,
+            },
         }
     }
 }
@@ -262,8 +353,7 @@ fn short(name: &str) -> String {
 }
 
 fn check(note: &Note, pattern: &Pattern) -> Result<(), String> {
-    let sound = note.velocity > 0.0 && note.velocity <= 1.0;
-    if note.note > 127 || note.length == 0 || note.end() > LONGEST || !sound {
+    if note.length == 0 || note.end() > LONGEST || !note.sounds() {
         return Err("that is not a note".into());
     }
     if note.at >= pattern.cycle {
@@ -379,6 +469,8 @@ impl Editor {
                     length: new.length,
                     note: new.note,
                     velocity: new.velocity,
+                    pitch: new.pitch,
+                    chance: new.chance,
                 });
                 let change = self.replace(clip, &HashSet::new(), added.collect())?;
                 self.song.next_id = after;
@@ -443,16 +535,39 @@ impl Editor {
                     to: Some(Cycle { start, end, on }),
                 }
             }
-            Edit::Patch { track, patch } => {
-                self.set_synth(track, |key, _| patch.clone_into(key))?;
+            Edit::Patch { track, patch, pad } => {
+                let set = |key: &mut String, _: &mut String| patch.clone_into(key);
+                match pad {
+                    Some(note) => self.set_pad_synth(track, note, set)?,
+                    None => self.set_synth(track, set)?,
+                }
                 return Ok(Done::default());
             }
-            Edit::Preset { track, name } => {
+            Edit::Preset { track, name, pad } => {
                 let name = short(&name);
-                self.set_synth(track, |_, preset| name.clone_into(preset))?;
+                let set = |_: &mut String, preset: &mut String| name.clone_into(preset);
+                match pad {
+                    Some(note) => self.set_pad_synth(track, note, set)?,
+                    None => self.set_synth(track, set)?,
+                }
                 return Ok(Done::default());
             }
-            Edit::AddTrack { after } => {
+            Edit::AddPad { track, pad } => self.add_pad(track, pad)?,
+            Edit::SetPad { track, note, pad } => self.set_pad(track, note, pad)?,
+            Edit::RemovePad { track, note } => self.remove_pad(track, note)?,
+            Edit::Kit { track, pads } => self.set_kit(track, pads)?,
+            Edit::SwingClip { clip, swing } => {
+                if !(STRAIGHT..=MOST_SWING).contains(&swing) {
+                    return Err("that is not a swing".into());
+                }
+                let (_, pattern) = self.pattern(clip).ok_or("there is no such clip")?;
+                Change::Swing {
+                    clip,
+                    from: pattern.swing,
+                    to: swing,
+                }
+            }
+            Edit::AddTrack { after, pads } => {
                 let at = match after {
                     Some(track) => self.place(track)? + 1,
                     None => self.song.tracks.len(),
@@ -462,7 +577,11 @@ impl Editor {
                 }
                 let id = self.song.next_id;
                 let after = id.checked_add(2).ok_or("the song has run out of IDs")?;
-                let track = Box::new(Track::new(id, id + 1, String::new()));
+                let mut track = Box::new(Track::new(id, id + 1, String::new()));
+                if let Some(mut pads) = pads {
+                    settle_pads(&mut pads)?;
+                    track.instrument = Instrument::Drums { pads };
+                }
                 self.song.next_id = after;
                 ids.push(id);
                 Change::Added { at, track }
@@ -505,19 +624,9 @@ impl Editor {
             self.undone.clear();
             // A slider sends every place it passes. Only where it ends is worth keeping.
             if joined
-                && let Change::Set { track, to, .. } = &change
-                && let Some(Step {
-                    change:
-                        Change::Set {
-                            track: same,
-                            to: end,
-                            ..
-                        },
-                    ..
-                }) = self.done.back_mut()
-                && same == track
+                && let Some(last) = self.done.back_mut()
+                && last.change.take_on(&change)
             {
-                end.clone_from(to);
                 return Ok(done);
             }
             if self.done.len() == STEPS {
@@ -662,6 +771,20 @@ impl Editor {
                     (t.gain_db, t.pan, t.mute, t.solo) = (to.gain_db, to.pan, to.mute, to.solo);
                 }
             }
+            Change::Pads { track, from, to } => {
+                let mut tracks = self.song.tracks.iter_mut();
+                if let Some(t) = tracks.find(|t| t.id == *track)
+                    && let Instrument::Drums { pads: now } = &mut t.instrument
+                {
+                    pads::put(now, from, to);
+                }
+            }
+            Change::Swing { clip, to, .. } => {
+                if let Some((track, pattern)) = self.pattern(*clip) {
+                    pattern.swing = *to;
+                    done.tracks.push(track);
+                }
+            }
         }
     }
 
@@ -722,6 +845,8 @@ mod tests {
             length,
             note,
             velocity: 0.8,
+            pitch: 0,
+            chance: 1.0,
         }
     }
 
@@ -905,8 +1030,12 @@ mod tests {
             Edit::Patch {
                 track: 9,
                 patch: "a".into(),
+                pad: None,
             },
-            Edit::AddTrack { after: Some(9) },
+            Edit::AddTrack {
+                after: Some(9),
+                pads: None,
+            },
             Edit::RemoveTrack { track: 9 },
             Edit::MoveTrack { track: 9, to: 0 },
             Edit::SetTrack {
@@ -969,6 +1098,7 @@ mod tests {
                     },
                     6 => Edit::AddTrack {
                         after: (dice(2) == 0).then_some(any.id),
+                        pads: None,
                     },
                     7 if any.id != 1 => Edit::RemoveTrack { track: any.id },
                     8 => Edit::MoveTrack {
@@ -1081,12 +1211,19 @@ mod tests {
         let patch = |track, patch: &str| Edit::Patch {
             track,
             patch: patch.into(),
+            pad: None,
         };
         let sound = |editor: &Editor, at: usize| match &editor.song().tracks[at].instrument {
             Instrument::Tern { patch, .. } => patch.clone(),
-            Instrument::Unknown(_) => unreachable!(),
+            _ => unreachable!(),
         };
-        let id = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
+        let id = editor
+            .edit(Edit::AddTrack {
+                after: None,
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
         editor.edit(patch(id, "mine")).unwrap();
         editor.undo();
         assert_eq!(editor.redo().tracks, [id]);
@@ -1133,6 +1270,7 @@ mod tests {
         let preset = |track, name: &str| Edit::Preset {
             track,
             name: name.into(),
+            pad: None,
         };
         let name = |editor: &Editor, at: usize, name: &str| Edit::SetTrack {
             track: editor.song().tracks[at].id,
@@ -1141,8 +1279,20 @@ mod tests {
                 ..settings(&editor.song().tracks[at])
             },
         };
-        let two = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
-        let three = editor.edit(Edit::AddTrack { after: Some(1) }).unwrap().ids[0];
+        let two = editor
+            .edit(Edit::AddTrack {
+                after: None,
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
+        let three = editor
+            .edit(Edit::AddTrack {
+                after: Some(1),
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
         let numbered = ["Rubber Band", "Rubber Band 3", "Rubber Band 2"];
         assert_eq!(titles(&editor), numbered);
         // The numbers go with the tracks.

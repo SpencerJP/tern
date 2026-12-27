@@ -90,6 +90,11 @@ pub fn add(
                 player.add_track(track.id, Box::new(audio), strip);
                 synths.push((track.id, synth));
             }
+            Instrument::Drums { .. } => {
+                let silent = "drums make no sound in this version yet";
+                warnings.push(format!("{}: {silent}", track.title()));
+                player.add_track(track.id, Box::new(Silence), strip);
+            }
             Instrument::Unknown(_) => player.add_track(track.id, Box::new(Silence), strip),
         }
         player.swap_notes(track.id, compile(track));

@@ -415,6 +415,7 @@ impl Track {
             end,
             velocity,
             note,
+            ..
         }) = self.notes.get(self.next)
             && due(at)
         {

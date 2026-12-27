@@ -1,7 +1,7 @@
 //! Turns a track into the flat list of notes that is played, with clips cut, repeated and laid end
 //! to end. Only this reaches the audio thread.
 
-use crate::document::{Content, Lane, Point, Target, Tempo, Track};
+use crate::document::{Content, Lane, Point, STRAIGHT, TICKS, Target, Tempo, Track};
 
 /// The most notes one track can play. Far more than music needs, so that a tiny loop in a huge clip
 /// cannot use up the memory.
@@ -16,13 +16,16 @@ pub struct Played {
     pub velocity: f32,
     /// Always below 128.
     pub note: u32,
+    /// Semitones from its sound's own pitch.
+    pub pitch: i32,
 }
 
 impl Played {
     /// Lists of these cross from one WebAssembly memory to another as bytes.
-    pub fn to_bytes(self) -> [u8; 16] {
-        let words = [self.at, self.end, self.velocity.to_bits(), self.note];
-        let mut bytes = [0; 16];
+    pub fn to_bytes(self) -> [u8; 20] {
+        let pitch = self.pitch.cast_unsigned();
+        let words = [self.at, self.end, self.velocity.to_bits(), self.note, pitch];
+        let mut bytes = [0; 20];
         for (to, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
             *to = word.to_le_bytes();
         }
@@ -30,14 +33,15 @@ impl Played {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Vec<Self> {
-        let (notes, _) = bytes.as_chunks::<16>();
+        let (notes, _) = bytes.as_chunks::<20>();
         let read =
-            |b: &[u8; 16], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+            |b: &[u8; 20], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
         let note = |b| Self {
             at: read(b, 0),
             end: read(b, 4),
             velocity: f32::from_bits(read(b, 8)),
             note: read(b, 12),
+            pitch: read(b, 16).cast_signed(),
         };
         notes.iter().map(note).collect()
     }
@@ -129,10 +133,45 @@ pub fn tempos_from_bytes(bytes: &[u8]) -> Vec<Tempo> {
     std::iter::from_fn(&mut tempo).collect()
 }
 
+/// Where a note drawn at `at` in a loop of `cycle` is heard. The first sixteenth of every two is
+/// stretched and the second squeezed, so that order is kept and no two notes come to overlap.
+fn swung(at: u32, cycle: u32, swing: u8) -> u32 {
+    const HALF: u32 = TICKS / 4;
+    let start = at / (2 * HALF) * (2 * HALF);
+    // What has no partner inside the loop stays where it is.
+    if start.saturating_add(2 * HALF) > cycle {
+        return at;
+    }
+    let late = u32::from(swing.saturating_sub(STRAIGHT)) * HALF / 50;
+    let into = at - start;
+    start
+        + if into <= HALF {
+            into * (HALF + late) / HALF
+        } else {
+            HALF + late + (into - HALF) * (HALF - late) / HALF
+        }
+}
+
+/// Whether a note left to chance is heard this time. The answer depends only on the note and where
+/// it is in the song, so a song sounds the same every time it is played or exported.
+fn heard(note: u8, at: i64, chance: f32) -> bool {
+    if chance >= 1.0 {
+        return true;
+    }
+    let mut x = (at.cast_unsigned() << 8 | u64::from(note)).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    // As far as an f32 is exact.
+    ((x >> 40) as f32 / (1 << 24) as f32) < chance
+}
+
 /// The notes in the order they start. No two of one pitch overlap. `track` must be settled, as it
 /// is when read from a file.
 pub fn compile(track: &Track) -> Vec<Played> {
     let mut out = Vec::new();
+    // Those left out by chance count too, or a tiny loop of unlikely notes would never end.
+    let mut tried = 0;
     for clip in &track.clips {
         let Content::Notes(pattern) = &clip.content else {
             continue;
@@ -149,20 +188,30 @@ pub fn compile(track: &Track) -> Vec<Played> {
                 if note.at >= pattern.cycle || at >= end {
                     break;
                 }
+                let swing = |at| from + i64::from(swung(at, pattern.cycle, pattern.swing));
+                let on = swing(note.at);
+                if on >= end {
+                    break;
+                }
                 // Begun before the clip does, so not heard.
-                if at < start {
+                if on < start {
                     continue;
                 }
-                if out.len() == MOST_NOTES {
+                if tried == MOST_NOTES {
                     return out;
                 }
+                tried += 1;
                 // A note is cut where the loop repeats.
-                let stop = from + i64::from(note.end()).min(cycle);
+                let off = swing(note.end().min(pattern.cycle)).min(end);
+                if off <= on || !heard(note.note, at, note.chance) {
+                    continue;
+                }
                 out.push(Played {
-                    at: at as u32,
-                    end: stop.min(end) as u32,
+                    at: on as u32,
+                    end: off as u32,
                     velocity: note.velocity,
                     note: note.note.into(),
+                    pitch: note.pitch.into(),
                 });
             }
             from += cycle;
@@ -185,6 +234,8 @@ mod tests {
             length,
             note,
             velocity: 1.0,
+            pitch: 0,
+            chance: 1.0,
         });
         let clips = clips.iter().map(|&(at, length, cycle, offset)| Clip {
             id: 0,
@@ -193,6 +244,7 @@ mod tests {
             content: Content::Notes(Pattern {
                 cycle,
                 offset,
+                swing: STRAIGHT,
                 notes: notes.to_vec(),
             }),
         });

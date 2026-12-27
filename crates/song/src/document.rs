@@ -9,11 +9,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::pads::{MOST_TUNE, Pad, PadSource, settle_pads};
+
 /// Ticks in a quarter note. It divides evenly into triplets and 128th notes.
 pub const TICKS: u32 = 960;
 /// The version this code writes. A later one is refused, as saving it again would lose whatever
 /// this code does not know of. 2 added automation and tempo changes, and all of 1 is still read.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 /// The latest a song can reach: more than a day at 120 beats a minute.
 pub const LONGEST: u32 = 1 << 28;
 /// The shortest loop, a 128th note. Shorter ones would only buzz.
@@ -167,6 +169,8 @@ pub enum Instrument {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         preset: String,
     },
+    /// A drum machine: a sound for each of its pads.
+    Drums { pads: Vec<Pad> },
     /// From a later version. Silent, and saved again as it was.
     #[serde(untagged)]
     Unknown(Value),
@@ -204,6 +208,10 @@ pub struct Pattern {
     /// Where in that the clip begins.
     #[serde(default)]
     pub offset: u32,
+    /// How late every other sixteenth is heard, as a percentage of the two: from `STRAIGHT`, which
+    /// is on time, to `MOST_SWING`. The notes stay where they are drawn.
+    #[serde(default = "straight", skip_serializing_if = "is_straight")]
+    pub swing: u8,
     /// By time. Two of one pitch never overlap.
     pub notes: Vec<Note>,
 }
@@ -218,9 +226,47 @@ pub struct Note {
     pub note: u8,
     /// Above 0, up to 1.
     pub velocity: f32,
+    /// Semitones from its sound's own pitch, for a drum pad.
+    #[serde(default, skip_serializing_if = "is_unshifted")]
+    pub pitch: i8,
+    /// How likely it is to be heard: above 0, up to 1.
+    #[serde(default = "certain", skip_serializing_if = "is_certain")]
+    pub chance: f32,
+}
+
+pub const STRAIGHT: u8 = 50;
+pub const MOST_SWING: u8 = 75;
+
+pub(crate) fn straight() -> u8 {
+    STRAIGHT
+}
+
+pub(crate) fn is_straight(swing: &u8) -> bool {
+    *swing == STRAIGHT
+}
+
+pub(crate) fn certain() -> f32 {
+    1.0
+}
+
+pub(crate) fn is_certain(chance: &f32) -> bool {
+    *chance == 1.0
+}
+
+pub(crate) fn is_unshifted(pitch: &i8) -> bool {
+    *pitch == 0
 }
 
 impl Note {
+    /// Whether everything but its time is as it must be.
+    pub(crate) fn sounds(&self) -> bool {
+        let part = |x: f32| x > 0.0 && x <= 1.0;
+        self.note <= 127
+            && part(self.velocity)
+            && part(self.chance)
+            && (-MOST_TUNE..=MOST_TUNE).contains(&self.pitch)
+    }
+
     pub fn end(&self) -> u32 {
         self.at.saturating_add(self.length)
     }
@@ -379,6 +425,7 @@ impl Track {
         match &self.instrument {
             Instrument::Tern { preset, .. } if !preset.is_empty() => preset,
             Instrument::Tern { patch, .. } => patch.strip_prefix("factory/").unwrap_or("Track"),
+            Instrument::Drums { .. } => "Drums",
             Instrument::Unknown(_) => "Track",
         }
     }
@@ -392,6 +439,7 @@ impl Track {
             content: Content::Notes(Pattern {
                 cycle: FIRST_CLIP,
                 offset: 0,
+                swing: STRAIGHT,
                 notes: Vec::new(),
             }),
         };
@@ -422,8 +470,21 @@ impl Track {
         };
         self.gain_db = limit(self.gain_db, QUIETEST, LOUDEST);
         self.pan = limit(self.pan, -1.0, 1.0);
-        if let Instrument::Unknown(value) = &self.instrument {
-            warnings.push(unknown(value, &["tern"], "instrument", "is silent")?);
+        match &mut self.instrument {
+            Instrument::Tern { .. } => {}
+            Instrument::Drums { pads } => {
+                settle_pads(pads)?;
+                for pad in pads {
+                    if let PadSource::Unknown(value) = &pad.source {
+                        let known = ["sample", "tern"];
+                        warnings.push(unknown(value, &known, "drum sound", "is silent")?);
+                    }
+                }
+            }
+            Instrument::Unknown(value) => {
+                let known = ["tern", "drums"];
+                warnings.push(unknown(value, &known, "instrument", "is silent")?);
+            }
         }
         for clip in &mut self.clips {
             ids.add(clip.id)?;
@@ -482,10 +543,12 @@ impl Pattern {
         if !(SHORTEST_LOOP..=LONGEST).contains(&self.cycle) || self.offset >= self.cycle {
             return Err("a clip's loop is too short, or starts outside it".into());
         }
+        if !(STRAIGHT..=MOST_SWING).contains(&self.swing) {
+            return Err("a clip's swing is out of range".into());
+        }
         for note in &self.notes {
             ids.add(note.id)?;
-            let sound = note.velocity > 0.0 && note.velocity <= 1.0;
-            if note.note > 127 || note.length == 0 || note.end() > LONGEST || !sound {
+            if note.length == 0 || note.end() > LONGEST || !note.sounds() {
                 return Err(format!("note {} is not a note", note.id));
             }
         }
@@ -515,7 +578,7 @@ impl Pattern {
 mod tests {
     use super::*;
 
-    const SONG: &str = r#"{"song":{"format":2,"next_id":12,
+    const SONG: &str = r#"{"song":{"format":3,"next_id":12,
         "tempo":[{"at":0,"bpm":128.0},{"at":960,"bpm":90.0}],
         "meter":[{"at":0,"beats":4,"unit":4}],"loop":{"start":0,"end":3840,"on":true},"tracks":[
         {"id":1,"name":"Bass","gain_db":-3.0,"pan":0.5,"mute":false,"solo":false,
@@ -535,6 +598,7 @@ mod tests {
         let mut pattern = Pattern {
             cycle: 3840,
             offset: 0,
+            swing: STRAIGHT,
             notes: notes
                 .map(|(&(at, length, note), id)| Note {
                     id,
@@ -542,6 +606,8 @@ mod tests {
                     length,
                     note,
                     velocity: 1.0,
+                    pitch: 0,
+                    chance: 1.0,
                 })
                 .collect(),
         };
@@ -585,8 +651,8 @@ mod tests {
     #[test]
     fn a_wrong_file_is_refused() {
         for (from, to) in [
-            (r#""format":2,"next"#, r#""format":0,"next"#),
-            (r#""format":2,"next"#, r#""format":3,"next"#),
+            (r#""format":3,"next"#, r#""format":0,"next"#),
+            (r#""format":3,"next"#, r#""format":4,"next"#),
             (r#""bpm":128.0"#, r#""bpm":null"#),
             (r#"{"at":0,"bpm":128.0},{"at":960,"bpm":90.0}"#, ""),
             (r#"{"at":0,"bpm":128.0},"#, ""),

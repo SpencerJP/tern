@@ -793,6 +793,7 @@ mod tests {
             end: 1900,
             velocity: 1.0,
             note: 60,
+            pitch: 0,
         };
         give(&note.to_bytes());
         studio_notes(2);
