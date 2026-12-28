@@ -80,6 +80,10 @@ impl Lane {
         })
     }
 
+    pub fn points(&self) -> &[Point] {
+        &self.points
+    }
+
     /// The value it was last sent to in the parameter's own units, if it moves one.
     pub fn param(&self) -> Option<(usize, f32)> {
         let Target::Param(index) = self.target else {

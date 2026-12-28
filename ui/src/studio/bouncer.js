@@ -1,7 +1,8 @@
 // Plays a song into a WAV file (crates/studio/src/bounce.rs), on a thread of its own and as fast as
-// it can. It uses the player that the page plays with.
+// it can. It uses the player that the page plays with. Or, with `freeze`, makes a recording of a song
+// of one track, for the player to play in place of its notes.
 
-onmessage = async ({ data: { song, rate } }) => {
+onmessage = async ({ data: { song, rate, freeze } }) => {
   const response = await fetch("./studio.wasm");
   if (!response.ok) throw new Error(`part of the page is missing (${response.status})`);
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
@@ -11,9 +12,18 @@ onmessage = async ({ data: { song, rate } }) => {
     new Uint8Array(wasm.memory.buffer, wasm.bounce_text(), wasm.bounce_text_length()).slice();
   const at = wasm.bounce_input(song.length);
   new Uint8Array(wasm.memory.buffer, at, song.length).set(song);
-  const opened = wasm.bounce_start(rate);
+  const opened = freeze ? wasm.bounce_stem(rate) : wasm.bounce_start(rate);
   const text = new TextDecoder().decode(said());
   if (!opened) return postMessage({ error: text });
+
+  if (freeze) {
+    const parts = [];
+    while (wasm.bounce_progress() >= 0) {
+      const length = wasm.bounce_pack();
+      parts.push(new Uint8Array(wasm.memory.buffer, wasm.bounce_packed(), length).slice());
+    }
+    return postMessage({ parts }, parts.map((part) => part.buffer));
+  }
 
   // The browser can put these on disk: ten minutes take 230 MB.
   const parts = [];

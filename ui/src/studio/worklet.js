@@ -5,6 +5,10 @@
 const LOOK_EVERY = 6;
 /** Bytes of a result to take in each block. All of a large wavetable would take several blocks. */
 const PART = 1 << 19;
+/** How often to say how busy this thread is, in seconds. */
+const LOAD_EVERY = 1;
+/** How far the sound may fall behind the time of day in that, in ms, before it counts as broken. */
+const LATE_MS = 30;
 
 class Studio extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
@@ -24,6 +28,11 @@ class Studio extends AudioWorkletProcessor {
     this.builder = undefined;
     this.built = [];
     this.taken = 0;
+    /** Recordings of tracks that are on their way in: `{ track, version, parts, next }`. */
+    this.recordings = [];
+    /** How long the blocks took to make since `loadFrom`, in ms. */
+    this.busy = 0;
+    this.loadFrom = undefined;
     this.wasm.studio_elsewhere(elsewhere);
     for (const [name, text] of presets) {
       const both = new Uint8Array(name.length + text.length);
@@ -44,11 +53,12 @@ class Studio extends AudioWorkletProcessor {
     this.tell(this.wasm.studio_open(), "warnings");
   }
 
-  act({ to, track, tracks, bytes, start, end, tick, bars, on, gain, pan, mute, solo, port }) {
+  act(message) {
+    const { to, track, tracks, bytes, start, end, tick, bars, on, gain, pan, mute, solo } = message;
     const { wasm } = this;
     if (to === "builder") {
-      this.builder = port;
-      port.onmessage = ({ data }) => this.built.push(data);
+      this.builder = message.port;
+      this.builder.onmessage = ({ data }) => this.built.push(data);
     } else if (to === "alone") {
       // The builder is lost.
       this.builder = undefined;
@@ -63,6 +73,7 @@ class Studio extends AudioWorkletProcessor {
     } else if (to === "open") {
       // Whatever it says after this is of the new one.
       this.port.postMessage({ kind: "opened" });
+      this.recordings = [];
       this.open({ bytes, tracks, track });
     } else if (to === "notes") {
       this.give(bytes);
@@ -87,7 +98,15 @@ class Studio extends AudioWorkletProcessor {
       this.tell(wasm.studio_flush(track), "sound", track);
       wasm.studio_remove(track);
       this.tracks = this.tracks.filter((t) => t !== track);
-    } else if (to === "loop") wasm.studio_loop(start, end);
+      this.forgetRecording(track);
+    } else if (to === "record") {
+      this.forgetRecording(track);
+      this.recordings.push({ track, version: message.version, parts: message.parts, next: 0 });
+    } else if (to === "thaw") {
+      this.forgetRecording(track);
+      wasm.studio_thaw(track);
+    } else if (to === "lean") wasm.studio_lean(on);
+    else if (to === "loop") wasm.studio_loop(start, end);
     else if (to === "metronome") wasm.studio_metronome(on);
     else if (to === "play" && bars) wasm.studio_count_in(bars);
     else if (to === "play") wasm.studio_play();
@@ -115,13 +134,46 @@ class Studio extends AudioWorkletProcessor {
 
   /** Takes in some more of a result. */
   receive() {
-    const [{ job, result }] = this.built;
+    const [{ job, result, scale }] = this.built;
     this.give(result.subarray(this.taken, this.taken + PART));
     this.taken += PART;
-    this.tell(this.wasm.studio_result(job, result.length / 4), "warnings");
+    this.tell(this.wasm.studio_result(job, result.length, scale), "warnings");
     if (this.taken < result.length) return;
     this.built.shift();
     this.taken = 0;
+  }
+
+  forgetRecording(track) {
+    this.recordings = this.recordings.filter((r) => r.track !== track);
+  }
+
+  /** Takes in some more of a recording. */
+  record() {
+    const [recording] = this.recordings;
+    const { track, version, parts, next } = recording;
+    const last = next === parts.length - 1;
+    this.give(parts[next]);
+    const said = this.wasm.studio_record(track, next, last);
+    recording.next += 1;
+    if (!last) return;
+    this.recordings.shift();
+    this.port.postMessage({ kind: "frozen", track, version, plays: said === 1 });
+  }
+
+  /** Says how much of the time there is goes into making the sound, and whether that was too much.
+   * The clock here only counts whole milliseconds, which evens out over hundreds of blocks. */
+  load(before, after) {
+    this.busy += after - before;
+    this.loadFrom ??= { wall: before, sound: currentTime };
+    const { wall, sound } = this.loadFrom;
+    const made = (currentTime - sound) * 1000;
+    if (made < LOAD_EVERY * 1000) return;
+    // Without the sound of far longer, the browser had paused it.
+    const behind = after - wall - made;
+    const late = behind > LATE_MS && behind < 2 * made;
+    this.port.postMessage({ kind: "load", share: this.busy / made, late });
+    this.busy = 0;
+    this.loadFrom = undefined;
   }
 
   save(sound) {
@@ -155,10 +207,12 @@ class Studio extends AudioWorkletProcessor {
 
   process(_, [output]) {
     const { wasm } = this;
+    const before = Date.now();
     const look = this.blocks % LOOK_EVERY === 0;
     this.blocks += 1;
     const playing = wasm.studio_playing() !== 0;
     if (this.built.length) this.receive();
+    else if (this.recordings.length) this.record();
     // Where the song is as this block starts, so the page can tell when it will be heard.
     if (this.moved || (look && playing)) {
       this.moved = false;
@@ -182,6 +236,7 @@ class Studio extends AudioWorkletProcessor {
       this.meter();
       this.save((track) => wasm.studio_autosave(track, currentTime * 1000));
     }
+    this.load(before, Date.now());
     return true;
   }
 }

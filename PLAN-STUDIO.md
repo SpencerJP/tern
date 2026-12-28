@@ -163,7 +163,7 @@ struct Played { at: u32, end: u32, velocity: f32, note: u32 }
 - The playhead is a sample count. The sample for a tick is always worked out from the tempo map, never by adding up, so an hour in is as exact as the first bar.
 - For each track it renders up to the next note, applies it, and goes on, as the plugin does in `crates/shell/src/lib.rs`. Nothing is queued, so nothing can overflow.
 - At one tick, note-offs come before note-ons. The loop point can fall anywhere inside a block.
-- **It remembers which notes it has started, per track.** Stop, seek, loop and a swapped list each end exactly those that should no longer sound. Keys you are holding yourself are left alone. A muted track is faded out and plays on unheard, so that unmuting it brings it back in the right place.
+- **It remembers which notes it has started, per track.** Stop, seek, loop and a swapped list each end exactly those that should no longer sound. Keys you are holding yourself are left alone. A muted track is faded out. A second later it stops playing along, so that its synth falls asleep; when it is unmuted, the notes that should be sounding by then are started, so it comes back in the right place.
 - Playing from the middle of a held note does not start that note, at first.
 - Tracks render into buffers of their own and share nothing they can change. That is what lets S8 skip, freeze or spread them over threads.
 
@@ -198,12 +198,12 @@ All small, all landing on `main` by themselves before the studio needs them, and
 
 | Limit | Plan |
 |---|---|
-| All instruments share one thread | S8. Threads in a browser need two HTTP headers that GitHub Pages cannot send, so it would mean another host or a workaround |
+| All instruments share one thread | Not made in S8. Threads in a browser need two HTTP headers that GitHub Pages cannot send, so it would mean another host or a workaround |
 | Loading a preset happens on the audio thread, and can click while a song plays | Fixed 2026-12-26. Imported wavetables and recordings are unpacked by a worker (`builder.js`), and the old sound plays on until all of the new one is there. The worst presets cost 2.4 to 3.4 s of sound before, and now none that can be measured. Reading the text of a preset is still done on the audio thread: under a block for 97 of 100, and about 10 ms for one of over 2 MB |
-| A wavetable of 256 frames takes 53 MB once unpacked, for each track that has one | S8. It may be too much for a phone |
+| A wavetable of 256 frames takes 53 MB once unpacked, for each track that has one | Halved in S8 to 27 MB in the studio, whose builder makes them with 16 bits. The plugin and files still use 32 |
 | Saving a patch happens there too: 0.1 ms for a small one and 1.6 ms for one of 3 MB, of the 2.7 ms in a block | Left as it is |
 | Sounds of removed tracks stay in the browser's storage, since undo may want them | They are deleted when the song is next opened |
-| A phone will run out of room early | S8 |
+| A phone will run out of room early | S8 has tracks freeze, a Light mode, and a load meter to see it coming. Not yet measured on a phone |
 
 ## 2.9 Tests
 
@@ -311,6 +311,26 @@ Measure on a phone and a slow laptop first, then do what the numbers favour, che
 3. Freeze a track: render it to audio once and play that.
 4. Read the text of presets off the audio thread too, if the largest still click on slow machines. Use less memory for wavetables.
 5. Spread tracks over threads.
+
+**Status:** 1 to 3 and half of 4 built 2026-12-28 in `feat/studio`. **It was not measured on a phone or a slow laptop**, only on this PC, so the order was chosen by what costs most here. The load beside the output meter is there to get those numbers. Percentages below are of real time, with the page's code run in Node.
+
+| | Before | After |
+|---|---|---|
+| Demo, six tracks playing | 6.8% | 6.5% |
+| The same, all muted | 6.7% | 1.0%, in which the second before they rest counts |
+| Six silent tracks | 1.07% | 0.1% |
+| Demo with its chords frozen | | 2.2% |
+| Demo, all frozen | | 0.5% |
+| Four of the heaviest presets with six-note chords | 78% | 26% with Light |
+| The demo with Light | | 6.0% |
+| A wavetable of 256 frames | 53 MB | 26.5 MB |
+
+- **Silent and muted tracks** cost next to nothing. All 32 presets and the demo render to the same samples as before.
+- **Freeze** is for the chosen track, is saved with the song and can be undone. A worker plays the track into a 16-bit recording: within a thousandth of the live sound in the tests, and 0.1 to 1.6 s of work for each track of the demo. Volume, pan, mute, the loop and keys played by hand still work. Changing anything else plays the notes again at once, and it is recorded again when the change is over. Recordings take up to 11 MB a minute, are not saved, and stop at 200 MB in all.
+- **Light** has each synth use at most 8 voices and 3 unison copies. It is kept by the browser and not the song, and WAV files and frozen tracks are always made in full. It helps thick sounds and does little for plain ones.
+- **In the synth**: `Engine::set_lean`, sleep for an engine at rest, `TableData` with 16 or 32 bits, and parameters sent only when one has changed. None changes the sound of the plugin.
+
+Not made, until a phone's numbers ask for it: reading the text of presets off the audio thread (about 10 ms for the few over 2 MB), and threads, which need HTTP headers that GitHub Pages cannot send.
 
 ### Then: publish, or not
 Decide whether the studio goes on the web beside the synth, and whether the pages link to each other. Tern by itself stays available on the web and in Ableton in every case.

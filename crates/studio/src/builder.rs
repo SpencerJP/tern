@@ -4,20 +4,24 @@
 
 use std::cell::RefCell;
 
-use tern_engine::{UserSample, UserTable};
+use tern_engine::{TableData, UserSample, UserTable};
 use tern_session::Job;
 
 /// Longest input: more than the longest table or recording, as base64, if it did not pack at all.
 const LONGEST: usize = 1 << 22;
 
-#[derive(Default)]
 struct Builder {
     input: Vec<u8>,
-    output: Vec<f32>,
+    output: TableData,
 }
 
 thread_local! {
-    static BUILDER: RefCell<Builder> = RefCell::default();
+    static BUILDER: RefCell<Builder> = const {
+        RefCell::new(Builder {
+            input: Vec::new(),
+            output: TableData::Whole(Vec::new()),
+        })
+    };
 }
 
 /// Makes room for a job, as `studio_job` gives it after the number, and says where to write it.
@@ -30,20 +34,39 @@ pub extern "C" fn builder_input(len: usize) -> *mut u8 {
     })
 }
 
-/// Does the job in the input. Returns how many floats there are at `builder_output`, or 0 if its
-/// data is damaged.
+/// Does the job in the input. Returns how many bytes there are at `builder_output`, or 0 if its
+/// data is damaged. A table comes in half the room it takes elsewhere, or a few large ones would be
+/// too much for a phone.
 #[unsafe(no_mangle)]
 pub extern "C" fn builder_run() -> usize {
     BUILDER.with_borrow_mut(|builder| {
         let job = unpack(&builder.input);
-        builder.output = job.and_then(|job| job.run().ok()).unwrap_or_default();
-        builder.output.len()
+        let table = matches!(job, Some(Job::Table(_)));
+        let built = job.and_then(|job| job.run().ok());
+        let built = built.unwrap_or(TableData::Whole(Vec::new()));
+        builder.output = if table { built.halved() } else { built };
+        match &builder.output {
+            TableData::Whole(data) => data.len() * 4,
+            TableData::Half(_, data) => data.len() * 2,
+        }
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn builder_output() -> *const f32 {
-    BUILDER.with_borrow(|builder| builder.output.as_ptr())
+pub extern "C" fn builder_output() -> *const u8 {
+    BUILDER.with_borrow(|builder| match &builder.output {
+        TableData::Whole(data) => data.as_ptr().cast(),
+        TableData::Half(_, data) => data.as_ptr().cast(),
+    })
+}
+
+/// What a 1 in the output stands for, if it is 16-bit numbers, or 0 if it is 32-bit floats.
+#[unsafe(no_mangle)]
+pub extern "C" fn builder_scale() -> f32 {
+    BUILDER.with_borrow(|builder| match &builder.output {
+        TableData::Whole(_) => 0.0,
+        TableData::Half(scale, _) => *scale,
+    })
 }
 
 /// Writes a job as bytes: a recording's channels or, for a table, 0; and then its data. The rest
@@ -76,9 +99,13 @@ fn unpack(bytes: &[u8]) -> Option<Job> {
 }
 
 #[cfg(test)]
-pub(crate) fn run(job: &[u8]) -> Vec<f32> {
+pub(crate) fn run(job: &[u8]) -> (Vec<u8>, f32) {
     builder_input(job.len());
     BUILDER.with_borrow_mut(|builder| builder.input.copy_from_slice(job));
     builder_run();
-    BUILDER.with_borrow(|builder| builder.output.clone())
+    let bytes = BUILDER.with_borrow(|builder| match &builder.output {
+        TableData::Whole(data) => data.iter().flat_map(|v| v.to_le_bytes()).collect(),
+        TableData::Half(_, data) => data.iter().flat_map(|v| v.to_le_bytes()).collect(),
+    });
+    (bytes, builder_scale())
 }

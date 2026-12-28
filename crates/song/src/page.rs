@@ -82,6 +82,7 @@ pub struct TrackInfo {
     pan: f32,
     mute: bool,
     solo: bool,
+    frozen: bool,
     clips: Vec<ClipInfo>,
     lanes: Vec<LaneInfo>,
 }
@@ -154,6 +155,7 @@ fn info(editor: &Editor) -> SongInfo {
         pan: track.pan,
         mute: track.mute,
         solo: track.solo,
+        frozen: track.frozen,
         clips: track
             .clips
             .iter()

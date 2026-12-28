@@ -96,6 +96,9 @@ pub struct Track {
     pub mute: bool,
     #[serde(default)]
     pub solo: bool,
+    /// Whether to play it as a recording, for less work. It sounds the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frozen: bool,
     pub instrument: Instrument,
     /// By time, never overlapping.
     #[serde(default)]
@@ -402,6 +405,7 @@ impl Track {
             pan: 0.0,
             mute: false,
             solo: false,
+            frozen: false,
             instrument: Instrument::Tern {
                 patch: "factory/Rubber Band".into(),
                 preset: "Rubber Band".into(),
@@ -526,7 +530,7 @@ mod tests {
          {"id":7,"target":{"kind":"volume"},"points":[{"at":0,"value":0.5},{"at":0,"value":0.75}]},
          {"id":8,"target":{"kind":"param","param":"filter1.cutoff"},"points":[{"at":9,"value":1.0}]},
          {"id":9,"target":{"kind":"swing"},"points":[{"at":0,"value":0.25}]}]},
-        {"id":5,"name":"Later","gain_db":0.0,"pan":0.0,"mute":false,"solo":false,
+        {"id":5,"name":"Later","gain_db":0.0,"pan":0.0,"mute":false,"solo":false,"frozen":true,
          "instrument":{"kind":"sampler","slices":[1,2]},"clips":[{"id":6,"at":0,"length":960,
          "content":{"kind":"audio","file":"x"}}]}]},"patches":{"a":{"format":1}}}"#;
 

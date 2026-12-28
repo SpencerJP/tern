@@ -20,7 +20,7 @@ export type Settings = {
 /**
  * Empty to go by its preset's.
  */
-name: string, gain_db: number, pan: number, mute: boolean, solo: boolean, };
+name: string, gain_db: number, pan: number, mute: boolean, solo: boolean, frozen: boolean, };
 
 export type NewClip = { track: number, at: number, length: number, 
 /**
@@ -83,7 +83,7 @@ patch: string | null,
 /**
  * What that patch is called, as far as the song knows.
  */
-preset: string, gain_db: number, pan: number, mute: boolean, solo: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, };
+preset: string, gain_db: number, pan: number, mute: boolean, solo: boolean, frozen: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, };
 
 export type SongInfo = { 
 /**

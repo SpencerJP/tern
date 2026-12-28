@@ -6,7 +6,9 @@ import { attempt } from "./actions";
 import type { Settings, TrackInfo } from "./generated/song";
 import { hueOf } from "./drawSong";
 import { panAt, showLane, side, valueAt, volumeAt } from "./lanes";
-import { takenOver, takePeaks } from "./player";
+import { type Freezing, freezing } from "./freeze";
+import { audioLoad, takenOver, takePeaks } from "./player";
+import { set as prefer, useSettings } from "./settings";
 import { choose } from "./song";
 import { useAt } from "./useAt";
 
@@ -98,6 +100,44 @@ function Slider(props: {
   );
 }
 
+const FROST: Record<Freezing, string> = {
+  playing: "Frozen",
+  making: "Being frozen; it plays live until then",
+  held: "To be frozen; it plays live while its sound is being changed",
+  failed: "Could not be frozen; it plays live",
+};
+
+/** Says how far a track is with being frozen. */
+function Frost({ track }: { track: number }) {
+  const state = useSyncExternalStore(freezing.subscribe, freezing.get).get(track) ?? "making";
+  return (
+    <i className={`frost ${state}`} role="img" aria-label={FROST[state]} title={FROST[state]}>
+      <Icon name="freeze" />
+    </i>
+  );
+}
+
+/** How hard the audio thread works. */
+function Load() {
+  const { share, late } = useSyncExternalStore(audioLoad.subscribe, audioLoad.get);
+  const { light } = useSettings();
+  const says = "Light: fewer voices while playing, for a slow device. Files are made in full.";
+  return (
+    <>
+      <output
+        className={late || share > 0.7 ? "load over" : "load"}
+        aria-label="Load"
+        title="How much of its time making the sound takes. Near 100% it breaks up: freeze tracks, or turn on Light."
+      >
+        {Math.round(share * 100)}%
+      </output>
+      <button type="button" className="light" aria-pressed={light} title={says} onClick={() => prefer({ light: !light })}>
+        Light
+      </button>
+    </>
+  );
+}
+
 /** Its name, which a click on the chosen track lets you change. Without one it goes by its preset's,
  * and does again once the name is cleared. */
 function Name({ track, chosen, onName }: { track: TrackInfo; chosen: boolean; onName: (name: string) => void }) {
@@ -112,6 +152,7 @@ function Name({ track, chosen, onName }: { track: TrackInfo; chosen: boolean; on
         onClick={() => (chosen ? setTyped(track.title) : choose(track.id))}
       >
         <span>{track.title}</span>
+        {track.frozen && <Frost track={track.id} />}
       </button>
     );
   }
@@ -143,14 +184,22 @@ function useMoved(track: TrackInfo, kind: "volume" | "pan") {
   return useAt((tick) => (lane && !taken.has(lane.id) ? (valueAt(lane.points, tick) ?? null) : null));
 }
 
+const settingsOf = ({ name, gain_db, pan, mute, solo, frozen }: TrackInfo): Settings => ({
+  name,
+  gain_db,
+  pan,
+  mute,
+  solo,
+  frozen,
+});
+
 function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: string }) {
-  const { id, title, name, mute, solo } = track;
+  const { id, title, mute, solo } = track;
   const [volume, across] = [useMoved(track, "volume"), useMoved(track, "pan")];
   const gain_db = volume === null ? track.gain_db : volumeAt(volume);
   const pan = across === null ? track.pan : panAt(across);
   const set = (change: Partial<Settings>, join = false) => {
-    const settings = { name, gain_db: track.gain_db, pan: track.pan, mute, solo, ...change };
-    attempt({ type: "track.set", track: id, settings }, join);
+    attempt({ type: "track.set", track: id, settings: { ...settingsOf(track), ...change } }, join);
   };
   return (
     <li
@@ -240,6 +289,11 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
     </button>
   );
   const move = (to: number) => attempt({ type: "track.move", track: chosen, to });
+  const track = tracks[at];
+  const freeze = () => {
+    const settings = track && { ...settingsOf(track), frozen: !track.frozen };
+    if (settings) attempt({ type: "track.set", track: chosen, settings });
+  };
   const add = () => {
     const [made] = attempt({ type: "track.add", after: at < 0 ? null : chosen });
     if (made !== undefined) choose(made);
@@ -250,6 +304,17 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
         <button type="button" className="quiet" title="Add a track under this one" onClick={add}>
           <Icon name="add" />
           Track
+        </button>
+        <button
+          type="button"
+          className="quiet"
+          aria-label="Freeze the track"
+          aria-pressed={track?.frozen ?? false}
+          title="Freeze the track: it plays as a recording, for far less work, and sounds the same"
+          disabled={!track}
+          onClick={freeze}
+        >
+          <Icon name="freeze" />
         </button>
         {act("up", "Move the track up", at <= 0, () => move(at - 1))}
         {act("down", "Move the track down", at < 0 || at === tracks.length - 1, () => move(at + 1))}
@@ -264,6 +329,7 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
       >
         Output
         <Meter track={0} />
+        <Load />
       </div>
       <ul ref={rows}>
         {tracks.map((track, i) => (

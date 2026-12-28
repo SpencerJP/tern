@@ -4,9 +4,12 @@
 
 use std::cell::RefCell;
 
-use tern_song::{Clip, File, TempoMap};
+use tern_song::{Clip, File, Target, TempoMap};
 
-use crate::{Player, load};
+use crate::{
+    Player, load,
+    recording::{PIECE, pack},
+};
 
 /// The longest the last note may ring on after the song.
 const LONGEST_TAIL_SECONDS: f32 = 30.0;
@@ -55,6 +58,18 @@ impl Bounce {
             left: Vec::new(),
             right: Vec::new(),
         }
+    }
+
+    /// One track by itself as a recording has it: before its volume and pan.
+    pub fn stem(mut file: File, rate: f32) -> Self {
+        for track in &mut file.song.tracks {
+            (track.gain_db, track.pan) = (0.0, 0.0);
+            (track.mute, track.solo) = (false, false);
+            track
+                .lanes
+                .retain(|l| !matches!(l.target, Target::Volume | Target::Pan));
+        }
+        Self::new(&file, rate)
     }
 
     /// Adds the next `block` frames or fewer to `out`, left and right by turns. False once there
@@ -115,6 +130,8 @@ struct Worker {
     rate: u32,
     samples: Vec<f32>,
     text: Vec<u8>,
+    /// Pieces of a recording, as `pack` writes them.
+    packed: Vec<u8>,
 }
 
 thread_local! {
@@ -139,12 +156,25 @@ pub extern "C" fn bounce_input(len: usize) -> *mut u8 {
 /// what will not sound as it should.
 #[unsafe(no_mangle)]
 pub extern "C" fn bounce_start(rate: u32) -> bool {
+    start(rate as f32, |file, rate| Bounce::new(&file, rate))
+}
+
+/// As `bounce_start`, for a song of one track that is to be frozen. Then come `bounce_pack`s.
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_stem(rate: f32) -> bool {
+    start(rate, Bounce::stem)
+}
+
+fn start(rate: f32, open: impl FnOnce(File, f32) -> Bounce) -> bool {
     with(|worker| {
         let text = String::from_utf8_lossy(&std::mem::take(&mut worker.input)).into_owned();
-        worker.rate = rate.clamp(22_050, 192_000);
+        // A browser can have a rate that is not a whole number, though none is known to.
+        let rate = rate.clamp(8_000.0, 192_000.0);
+        worker.rate = rate as u32;
+        worker.samples.clear();
         let (says, opened) = match File::parse(&text) {
             Ok((file, mut warnings)) => {
-                let bounce = Bounce::new(&file, worker.rate as f32);
+                let bounce = open(file, rate);
                 warnings.extend_from_slice(&bounce.warnings);
                 worker.bounce = Some(bounce);
                 (warnings.join("\n"), true)
@@ -175,6 +205,35 @@ pub extern "C" fn bounce_step() -> usize {
         }
         worker.samples.len()
     })
+}
+
+/// Makes a third of a second or so of a recording. Returns how many bytes of it are at `bounce_packed`, for
+/// `studio_record`. See `bounce_progress`.
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_pack() -> usize {
+    with(|worker| {
+        worker.packed.clear();
+        let Some(bounce) = &mut worker.bounce else {
+            return 0;
+        };
+        let more = (0..PIECE * 2 / BLOCK).all(|_| bounce.step(BLOCK, &mut worker.samples));
+        // What is left over waits for the next call, or for ever if there is none.
+        let whole = worker.samples.len() / (PIECE * 2) * PIECE * 2;
+        let ready = if more { whole } else { worker.samples.len() };
+        for piece in worker.samples[..ready].chunks(PIECE * 2) {
+            pack(piece, &mut worker.packed);
+        }
+        worker.samples.drain(..ready);
+        if !more {
+            worker.bounce = None;
+        }
+        worker.packed.len()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_packed() -> *const u8 {
+    with(|worker| worker.packed.as_ptr())
 }
 
 #[unsafe(no_mangle)]

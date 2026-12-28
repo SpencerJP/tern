@@ -396,7 +396,8 @@ timeline of clips and a piano roll, which edits several tracks while they play, 
 of its own, records what you play, and has automation and tempo changes. It serves that to this computer at
 <http://127.0.0.1:5182/studio/>. It is also published, at
 <https://spencerjp.github.io/tern/studio/>. The song's name in its header opens the list of songs,
-and imports and exports them as files. The studio can also play a song file into a WAV:
+and imports and exports them as files. On a slow device, freeze tracks (the snowflake) or turn on Light;
+the percentage beside Output says how busy the sound is. The studio can also play a song file into a WAV:
 
 ```powershell
 cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o demo.wav

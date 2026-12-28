@@ -235,6 +235,26 @@
   text-overflow: ellipsis;
 }
 
+.frost {
+  flex: none;
+  display: grid;
+  margin-left: var(--space-1);
+  color: var(--quiet);
+}
+
+.frost svg {
+  width: 14px;
+  height: 14px;
+}
+
+.frost.playing {
+  color: var(--accent);
+}
+
+.frost.failed {
+  color: var(--danger);
+}
+
 .mute,
 .solo {
   min-width: var(--chip);
@@ -354,11 +374,34 @@
   flex: none;
   padding: 0 var(--space-2);
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr 32px auto;
   align-items: center;
   gap: var(--space-2);
   color: var(--quiet);
   font: var(--type-label);
+}
+
+.load {
+  font: var(--type-hint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.load.over {
+  color: var(--danger);
+}
+
+.light {
+  min-height: var(--chip);
+  padding: 0 var(--space-2);
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.light[aria-pressed="true"],
+.acts [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .studio > header {

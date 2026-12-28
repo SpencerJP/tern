@@ -40,6 +40,8 @@ pub struct Settings {
     pub pan: f32,
     pub mute: bool,
     pub solo: bool,
+    #[serde(default)]
+    pub frozen: bool,
 }
 
 /// One thing a person did. The page sends these.
@@ -285,6 +287,7 @@ fn settings(track: &Track) -> Settings {
         pan: track.pan,
         mute: track.mute,
         solo: track.solo,
+        frozen: track.frozen,
     }
 }
 
@@ -659,7 +662,8 @@ impl Editor {
                 let mut tracks = self.song.tracks.iter_mut();
                 if let Some(t) = tracks.find(|t| t.id == *track) {
                     t.name.clone_from(&to.name);
-                    (t.gain_db, t.pan, t.mute, t.solo) = (to.gain_db, to.pan, to.mute, to.solo);
+                    (t.gain_db, t.pan) = (to.gain_db, to.pan);
+                    (t.mute, t.solo, t.frozen) = (to.mute, to.solo, to.frozen);
                 }
             }
         }
@@ -981,6 +985,7 @@ mod tests {
                             name: format!("Name {}", dice(3)),
                             gain_db: dice(100) as f32 - 80.0,
                             mute: dice(2) == 0,
+                            frozen: dice(2) == 0,
                             ..settings(&any)
                         },
                     },

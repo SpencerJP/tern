@@ -28,6 +28,8 @@ type FromWorklet =
   | { kind: "messages" | "sound"; track: number; bytes: Uint8Array<ArrayBuffer> }
   | { kind: "opened" }
   | { kind: "flushed" }
+  | ({ kind: "frozen" } & Frozen)
+  | ({ kind: "load" } & Load)
   | ({ kind: "place" } & Place);
 
 /** Where the song was as the block at `time` was made, on the audio clock. `wait` is how many beats
@@ -36,12 +38,19 @@ type Place = { beat: number; wait: number; playing: boolean; time: number };
 /** A key going down or, with no velocity, up. `time` is as `heard` gives it. */
 export type Key = { note: number; velocity: number; time: number };
 
+/** Whether a track now plays a recording. If not, its sound was changed after that was made. */
+export type Frozen = { track: number; version: number; plays: boolean };
+/** How much of its time the audio thread worked in the last second, and whether it was too slow. */
+export type Load = { share: number; late: boolean };
+
 /** Places kept, so that one can be found from before the output's delay. */
 const PLACES = 64;
 /** How long to wait for the audio thread to hand over the sounds, in case it has stopped. */
 const FLUSH_MS = 1000;
 
 const COMPLAINT_MS = 8000;
+/** How long the sound breaks up before the page says what to do. Once can be anything. */
+const LATE_SECONDS = 3;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -141,7 +150,41 @@ function aim(text: string, track: number): number {
   return held;
 }
 
-const post = (message: Record<string, unknown>) => node?.port.postMessage(message);
+export const post = (message: Record<string, unknown>, transfer: Transferable[] = []) =>
+  node?.port.postMessage(message, transfer);
+
+/** Samples a second, once there is sound. */
+export const rate = () => context?.sampleRate;
+
+type Tracks = { started: () => void; sound: (track: number) => void; frozen: (says: Frozen) => void };
+let tracksHeard: Tracks | undefined;
+
+/** Hears when the sound starts, when a track's sound was changed, and what came of `record`. */
+export function hearTracks(listener: Tracks) {
+  tracksHeard = listener;
+}
+
+let load: Load = { share: 0, late: false };
+/** Seconds in a row that the sound broke up while playing. */
+let lateFor = 0;
+const weighing = new Set<() => void>();
+
+export const audioLoad = {
+  subscribe(listener: () => void) {
+    weighing.add(listener);
+    return () => void weighing.delete(listener);
+  },
+  get: () => load,
+};
+
+function takeLoad({ share, late }: Load) {
+  lateFor = late && playing ? lateFor + 1 : 0;
+  if (lateFor === LATE_SECONDS) {
+    complain("this device cannot keep up: freeze a track, or turn on Light");
+  }
+  load = { share, late };
+  for (const listener of weighing) listener();
+}
 
 let complaint = "";
 let forgetting: ReturnType<typeof setTimeout> | undefined;
@@ -298,6 +341,7 @@ async function keep(id: number, text: string) {
   // A file made by hand may have given another track that key.
   while (song.get()?.info.tracks.some((t) => t.id !== id && t.patch === key)) key += "-";
   sounds.set(key, text);
+  tracksHeard?.sound(id);
   const { id: open } = library.get().now;
   await keepSound(key, text);
   // Another song may be open by now, whose tracks have the same IDs.
@@ -320,6 +364,7 @@ function heedPreset(id: number, line: string) {
 function take(message: FromWorklet) {
   if (message.kind === "opened") return void (opening -= 1);
   if (message.kind === "flushed") return flushed?.();
+  if (message.kind === "load") return takeLoad(message);
   if (opening && message.kind !== "presets") return;
   if (message.kind === "place") {
     places.push(message);
@@ -329,6 +374,7 @@ function take(message: FromWorklet) {
     if (playing && message.playing && over) stop();
     return;
   }
+  if (message.kind === "frozen") return tracksHeard?.frozen(message);
   if (message.kind === "levels") return takeLevels(message.bytes);
   // How many there are, and then each.
   if (message.kind === "taken") return setTaken(new Uint32Array(message.bytes.buffer).subarray(1));
@@ -365,6 +411,9 @@ function whole(file: Uint8Array, tracks: readonly TrackInfo[]) {
   all.set(rest, file.length - 1);
   return all;
 }
+
+/** One track of the open song as a file of its own. */
+export const wholeTrack = (track: TrackInfo) => whole(trackFile(track.id), [track]);
 
 const tracksNow = () => song.get()?.info.tracks ?? [];
 
@@ -452,8 +501,9 @@ export async function startSound() {
   node.connect(audio.destination);
   await resumed;
   context = audio;
-  settings.subscribe(metronome);
-  metronome();
+  settings.subscribe(prefer);
+  prefer();
+  tracksHeard?.started();
   // A phone stops the sound when the page is left; the next touch brings it back.
   document.addEventListener("pointerdown", () => void audio.resume(), { capture: true });
   link.readyState = WebSocket.OPEN;
@@ -461,7 +511,11 @@ export async function startSound() {
   if (lost) complain(lost);
 }
 
-const metronome = () => post({ to: "metronome", on: settings.get().metronome });
+function prefer() {
+  const { metronome, light } = settings.get();
+  post({ to: "metronome", on: metronome });
+  post({ to: "lean", on: light });
+}
 
 /** Sends another song to the player. */
 function sendWhole(tracks: readonly TrackInfo[]) {
@@ -475,7 +529,7 @@ function sendWhole(tracks: readonly TrackInfo[]) {
   if (node) {
     opening += 1;
     post({ to: "open", bytes: wholeSong(), tracks: tracks.map((t) => t.id), track });
-    metronome();
+    prefer();
   }
   show(track);
 }
@@ -500,7 +554,7 @@ export function followSong() {
       before.delete(id);
       if (!was) {
         fresh.add(id);
-        post({ to: "add", track: id, bytes: whole(trackFile(id), [track]) });
+        post({ to: "add", track: id, bytes: wholeTrack(track) });
       } else if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
         post({ to: "strip", track: id, gain, pan, mute, solo });
         // The player will say the same. Until then the slider would jump back to the lane.

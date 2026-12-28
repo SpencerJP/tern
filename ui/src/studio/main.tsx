@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { installKeyboardRouting } from "../keyboard";
 import "../style.css";
 import { installSecondFingerTaps } from "../touch";
+import { followFrozen } from "./freeze";
 import { complain, followSong, startSound } from "./player";
 import { followKeys } from "./record";
 import { loadCode } from "./song";
@@ -12,6 +13,7 @@ import "./studio.css";
 async function open() {
   await loadCode();
   followSong();
+  followFrozen();
   const lost = await openLast();
   followKeys();
   installKeyboardRouting();

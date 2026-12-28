@@ -34,6 +34,8 @@ export type Settings = {
   automation: boolean;
   /** Whether the velocities are on show under the notes. */
   velocity: boolean;
+  /** Whether synths play with fewer voices, to spare a slow machine. Files are made in full. */
+  light: boolean;
 };
 
 const KEY = "tern-studio";
@@ -46,6 +48,7 @@ const usual: Settings = {
   metronome: false,
   automation: false,
   velocity: roomy,
+  light: false,
 };
 
 function read(): Settings {

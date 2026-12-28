@@ -1,14 +1,17 @@
 //! One track as the audio thread has it: an instrument, the notes it plays and how loud it is.
 //!
 //! A track works from its own copy of the playhead and shares nothing it can change, so tracks can
-//! later be left out, frozen or spread over threads.
+//! later be spread over threads.
 
 use tern_dsp::{LinearSmoother, db_to_gain};
 use tern_engine::{Event, Position, Transport};
 use tern_session::synth::Audio;
-use tern_song::{Id, Played, TICKS, TempoMap};
+use tern_song::{Id, Played, Point, TICKS, TempoMap};
 
-use crate::lane::{Lane, Move, Now, STEP, Target, pan_at, real, volume_at};
+use crate::{
+    lane::{Lane, Move, Now, STEP, Target, pan_at, real, volume_at},
+    recording::Recording,
+};
 
 /// The most samples rendered in one go.
 pub const FRAMES: usize = 1024;
@@ -28,6 +31,10 @@ pub trait Source: Send {
     fn automate(&mut self, _param: usize, _value: f32, _samples: u32) {}
     /// Gives a parameter back to whoever sets it by hand.
     fn release(&mut self, _param: usize) {}
+    /// Silences it at once, tails and all.
+    fn reset(&mut self) {}
+    /// Has it do less work for a thinner sound.
+    fn set_lean(&mut self, _lean: bool) {}
     /// Whether it is silent and will stay so until a note starts.
     fn asleep(&self) -> bool;
 }
@@ -57,10 +64,23 @@ impl Source for Audio {
         Audio::release(self, param);
     }
 
+    fn reset(&mut self) {
+        Audio::reset(self);
+    }
+
+    fn set_lean(&mut self, lean: bool) {
+        Audio::set_lean(self, lean);
+    }
+
     fn asleep(&self) -> bool {
         Audio::asleep(self)
     }
 }
+
+/// How long a track goes unheard before it stops playing along.
+const REST_SECONDS: f64 = 1.0;
+/// How long it takes to get over a jump in the sound where a recording begins, ends or is cut.
+const JOIN_SECONDS: f64 = 0.005;
 
 /// Stands in for an instrument this version does not have.
 pub struct Silence;
@@ -164,11 +184,63 @@ pub struct Track {
     jump: bool,
     /// The loudest it has been on each side since someone last asked.
     peaks: [f32; 2],
+    /// Samples for which nobody could hear it. After a second it rests: it starts no more notes, so
+    /// its instrument falls asleep.
+    unheard: u32,
+    resting: bool,
+    /// What plays in place of its notes, if it is frozen. Always what they would sound like: whatever
+    /// changes that drops it.
+    recording: Option<Recording>,
+    /// One that was dropped, to be freed elsewhere.
+    spent: Option<Recording>,
+    /// Its notes play again from here, and those that should be sounding have to be started.
+    late: bool,
+    join: Join,
+}
+
+/// Hides the jump where one sound is cut and another begins. The new one is moved to start where the
+/// old ended, and moves back in a few milliseconds. A fade in would take the edge off a drum.
+#[derive(Default)]
+struct Join {
+    wanted: bool,
+    /// The last sample on each side.
+    last: [f32; 2],
+    jump: [f32; 2],
+    left: u32,
+    length: u32,
+}
+
+impl Join {
+    fn mend(&mut self, [left, right]: [&mut [f32]; 2]) {
+        let ([first, ..], [second, ..]) = (&*left, &*right) else {
+            return;
+        };
+        if std::mem::take(&mut self.wanted) {
+            self.jump = [self.last[0] - first, self.last[1] - second];
+            self.left = self.length;
+        }
+        let frames = left.len();
+        for ((side, last), jump) in [left, right].into_iter().zip(&mut self.last).zip(self.jump) {
+            for (sample, left) in side.iter_mut().zip((1..=self.left).rev()) {
+                *sample += jump * left as f32 / self.length as f32;
+            }
+            *last = side.last().copied().unwrap_or(0.0);
+        }
+        self.left = self.left.saturating_sub(frames as u32);
+    }
 }
 
 /// The largest of these samples and what came before.
 pub fn loudest(before: f32, side: &[f32]) -> f32 {
     side.iter().fold(before, |most, s| most.max(s.abs()))
+}
+
+/// The lanes that a recording has in it, but not the volume and the pan.
+fn knobs(lanes: &[Lane]) -> impl Iterator<Item = (Target, &[Point])> {
+    let knobs = lanes
+        .iter()
+        .filter(|l| matches!(l.target, Target::Param(_)));
+    knobs.map(|l| (l.target, l.points()))
 }
 
 /// The first note on or after a sample. `notes` are by time.
@@ -202,7 +274,57 @@ impl Track {
             since: 0,
             jump: true,
             peaks: [0.0; 2],
+            unheard: 0,
+            resting: false,
+            recording: None,
+            spent: None,
+            late: false,
+            join: Join {
+                length: ((JOIN_SECONDS * f64::from(rate)) as u32).max(1),
+                ..Join::default()
+            },
         }
+    }
+
+    /// See `Engine::set_lean`.
+    pub fn set_lean(&mut self, lean: bool) {
+        self.instrument.set_lean(lean);
+    }
+
+    /// Plays a recording of itself from now on, until something changes what it would sound like.
+    /// Keys that someone plays still sound. False, and it does not, while someone has a knob that
+    /// automation moves in the recording.
+    pub fn freeze(&mut self, recording: Recording, playing: bool) -> bool {
+        let mut lanes = self.lanes.iter();
+        if lanes.any(|l| l.taken && matches!(l.target, Target::Param(_))) {
+            self.spent = Some(recording);
+            return false;
+        }
+        self.spent = self.recording.replace(recording);
+        if playing {
+            // The recording has the tails too.
+            self.count = 0;
+            self.instrument.reset();
+            self.join.wanted = true;
+        }
+        true
+    }
+
+    /// Plays its notes again.
+    pub fn thaw(&mut self) {
+        if let Some(recording) = self.recording.take() {
+            self.spent = Some(recording);
+            (self.late, self.jump, self.join.wanted) = (true, true, true);
+        }
+    }
+
+    pub fn frozen(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// The recording it no longer plays, for freeing where there is time to.
+    pub fn take_spent(&mut self) -> Option<Recording> {
+        self.spent.take()
     }
 
     pub fn asleep(&self) -> bool {
@@ -260,6 +382,10 @@ impl Track {
             let mut old = self.lanes.iter().filter(|l| l.target == lane.target);
             lane.taken = old.any(|l| l.taken);
         }
+        // The volume and the pan are not in a recording.
+        if !knobs(&self.lanes).eq(knobs(&lanes)) {
+            self.thaw();
+        }
         let old = std::mem::replace(&mut self.lanes, lanes);
         for lane in &old {
             if let Target::Param(param) = lane.target
@@ -286,7 +412,10 @@ impl Track {
         lane.taken = true;
         lane.sent = None;
         match target {
-            Target::Param(param) => self.instrument.release(param),
+            Target::Param(param) => {
+                self.instrument.release(param);
+                self.thaw();
+            }
             _ => self.level(),
         }
         true
@@ -317,7 +446,11 @@ impl Track {
         let mut strip = self.strip;
         let mut both: [Option<(Strip, u32)>; 2] = [None, None];
         let mut rest = 0;
+        let idle = self.resting || self.recording.is_some();
         for lane in &mut self.lanes {
+            if idle && matches!(lane.target, Target::Param(_)) {
+                continue;
+            }
             let moves = lane.step(&now);
             if let Target::Param(param) = lane.target {
                 for Move { to, samples } in moves.into_iter().flatten() {
@@ -355,6 +488,7 @@ impl Track {
     /// Replaces the notes, which must be by time, and returns the old ones for freeing elsewhere.
     /// Of the notes that are sounding, those still in the list go on, to their new ends.
     pub fn swap_notes(&mut self, notes: Vec<Played>, clock: &Clock) -> Vec<Played> {
+        self.thaw();
         let old = std::mem::replace(&mut self.notes, notes);
         self.next = first_from(&self.notes, clock);
         let mut i = 0;
@@ -382,6 +516,36 @@ impl Track {
         self.silence();
         self.next = first_from(&self.notes, clock);
         self.jump = true;
+        self.late = false;
+        self.join.wanted |= self.recording.is_some();
+    }
+
+    /// Starts the notes that would be sounding by now, had it played along.
+    fn catch_up(&mut self, clock: &Clock) {
+        self.silence();
+        self.next = first_from(&self.notes, clock);
+        let now = clock.map.moment(clock.at, clock.rate).beats * f64::from(TICKS);
+        for i in 0..self.next {
+            if let Some(&note) = self.notes.get(i).filter(|n| f64::from(n.end) > now) {
+                self.start(note);
+            }
+        }
+    }
+
+    /// Starts and stops playing along, by whether anyone can hear it.
+    fn attend(&mut self, clock: &Clock, frames: usize) {
+        if self.heard.target() > 0.0 || self.heard.current() > 0.0 {
+            self.unheard = 0;
+            if std::mem::take(&mut self.resting) {
+                (self.late, self.jump) = (true, true);
+            }
+        } else if !self.resting {
+            self.unheard = self.unheard.saturating_add(frames as u32);
+            if f64::from(self.unheard) >= REST_SECONDS * clock.rate {
+                self.resting = true;
+                self.silence();
+            }
+        }
     }
 
     /// Ends every note it started. Keys that someone is holding are not among them.
@@ -410,32 +574,37 @@ impl Track {
                 i += 1;
             }
         }
-        while let Some(&Played {
+        while let Some(&note) = self.notes.get(self.next)
+            && due(note.at)
+        {
+            self.next += 1;
+            self.start(note);
+        }
+    }
+
+    fn start(&mut self, played: Played) {
+        let Played {
             at,
             end,
             velocity,
             note,
-        }) = self.notes.get(self.next)
-            && due(at)
-        {
-            self.next += 1;
-            let ringing = &self.sounding[..self.count];
-            if let Some(same) = ringing.iter().position(|s| s.note == note) {
-                self.stop(same);
-            }
-            // Always so for a compiled list; checked because the list may come from outside.
-            if note > 127 || self.count == self.sounding.len() {
-                continue;
-            }
-            self.sounding[self.count] = Sounding {
-                note,
-                start: at,
-                end,
-            };
-            self.count += 1;
-            let note = note as u8;
-            self.instrument.play(Event::NoteOn { note, velocity });
+        } = played;
+        let ringing = &self.sounding[..self.count];
+        if let Some(same) = ringing.iter().position(|s| s.note == note) {
+            self.stop(same);
         }
+        // Always so for a compiled list; checked because the list may come from outside.
+        if note > 127 || self.count == self.sounding.len() {
+            return;
+        }
+        self.sounding[self.count] = Sounding {
+            note,
+            start: at,
+            end,
+        };
+        self.count += 1;
+        let note = note as u8;
+        self.instrument.play(Event::NoteOn { note, velocity });
     }
 
     /// The sample of the next thing to act on.
@@ -449,6 +618,8 @@ impl Track {
     pub fn render(&mut self, mut clock: Clock, frames: usize) {
         let frames = frames.min(FRAMES);
         self.instrument.begin();
+        self.attend(&clock, frames);
+        let idle = self.resting || self.recording.is_some();
         let mut done = 0;
         while done < frames {
             let mut most = frames - done;
@@ -470,20 +641,31 @@ impl Track {
                     let until = change.saturating_sub(clock.at).max(1);
                     most = most.min(usize::try_from(until).unwrap_or(usize::MAX));
                 }
-                self.act(&clock);
+                if !idle {
+                    if std::mem::take(&mut self.late) {
+                        self.catch_up(&clock);
+                    }
+                    self.act(&clock);
+                }
                 transport.position = Some(Position {
                     beats: moment.beats,
                     seconds: moment.seconds,
                 });
-                if let Some(event) = self.next_event(&clock) {
+                if let Some(event) = self.next_event(&clock).filter(|_| !idle) {
                     let until = event.saturating_sub(clock.at).max(1);
                     most = most.min(usize::try_from(until).unwrap_or(usize::MAX));
                 }
             }
+            let (at, playing) = (clock.at, clock.playing);
             let (moved, back) = clock.advance(most);
             let part = done..done + moved;
             let out = [&mut self.left[part.clone()], &mut self.right[part.clone()]];
             self.instrument.render(out, &transport);
+            let [left, right] = [&mut self.left[part.clone()], &mut self.right[part.clone()]];
+            if let Some(recording) = self.recording.as_ref().filter(|_| playing && !self.resting) {
+                recording.add(at, left, right);
+            }
+            self.join.mend([left, right]);
             self.fade(part);
             self.since = (self.since + moved as u32) % STEP;
             done += moved;
