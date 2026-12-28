@@ -17,7 +17,7 @@ pub use fft::{Fft, fft};
 pub use filter::{Filter, FilterKind, FilterSettings, MorphCoefficients, MorphFilter, soft_clip};
 pub use halfband::HalfBand;
 pub use random::Random;
-pub use wavetable::{FRAME, Harmonics, MAX_FRAMES, Reader, Wavetable};
+pub use wavetable::{FRAME, Harmonics, MAX_FRAMES, Reader, TableData, Wavetable};
 
 /// MIDI note number to frequency in Hz (A4 = note 69 = 440 Hz).
 pub fn note_to_hz(note: f32) -> f32 {

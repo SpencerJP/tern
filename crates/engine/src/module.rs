@@ -49,6 +49,8 @@ pub struct BlockCtx<'a> {
     pub imported: Option<&'a Wavetable>,
     /// The recording loaded by the user, if any.
     pub sample: Option<&'a Sample>,
+    /// Do less where that is thinner but still the same sound (`Engine::set_lean`).
+    pub lean: bool,
 }
 
 /// Per-voice sound source. It writes stereo at full level; the engine applies level and pan.

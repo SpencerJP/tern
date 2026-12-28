@@ -177,6 +177,11 @@ impl Rack {
         self.quiet as f32 >= SLEEP_AFTER_SECONDS * self.sample_rate
     }
 
+    /// Asleep, and with no new order to take on.
+    pub fn resting(&self) -> bool {
+        self.asleep() && self.next.is_none()
+    }
+
     pub fn forget_modulation(&mut self) {
         self.offsets.fill(0.0);
     }
@@ -231,7 +236,7 @@ impl Rack {
         // Running effects on silence is not free: in a browser, where tiny numbers cannot be
         // flushed to zero, it can cost more than playing.
         let silent_in = left.iter().chain(right.iter()).all(|s| *s == 0.0);
-        if silent_in && self.asleep() && self.next.is_none() {
+        if silent_in && self.resting() {
             return;
         }
 

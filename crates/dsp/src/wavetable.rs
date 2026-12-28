@@ -31,11 +31,42 @@ struct Level {
     start: usize,
 }
 
+/// Levels, then frames, then samples.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TableData {
+    Whole(Vec<f32>),
+    /// In half the room, which adds noise 96 dB below the loudest. The number is what 1 stands for.
+    Half(f32, Vec<i16>),
+}
+
+impl TableData {
+    /// The same in half the room.
+    pub fn halved(self) -> Self {
+        let Self::Whole(data) = self else {
+            return self;
+        };
+        let peak = data.iter().fold(0.0f32, |most, v| most.max(v.abs()));
+        let scale = peak.max(1e-9) / f32::from(i16::MAX);
+        let halves = data.iter().map(|v| (v / scale).round() as i16);
+        Self::Half(scale, halves.collect())
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Whole(data) => data.len(),
+            Self::Half(_, data) => data.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 pub struct Wavetable {
     frames: usize,
     levels: Vec<Level>,
-    /// Levels, then frames, then samples.
-    data: Vec<f32>,
+    data: TableData,
 }
 
 fn level_tops() -> Vec<usize> {
@@ -134,22 +165,22 @@ impl Wavetable {
         Self {
             frames,
             levels,
-            data,
+            data: TableData::Whole(data),
         }
     }
 
     /// Everything in the table, for `from_data` to make the same one from.
-    pub fn data(&self) -> &[f32] {
+    pub fn data(&self) -> &TableData {
         &self.data
     }
 
-    pub fn into_data(self) -> Vec<f32> {
+    pub fn into_data(self) -> TableData {
         self.data
     }
 
     /// A table built somewhere else, such as on another thread that shares no memory with this one.
     /// `None` if this is not what `data` gives. Quick: it copies nothing.
-    pub fn from_data(data: Vec<f32>) -> Option<Self> {
+    pub fn from_data(data: TableData) -> Option<Self> {
         let frames = data.len() / levels(1).1;
         let (levels, size) = levels(frames);
         ((1..=MAX_FRAMES).contains(&frames) && size == data.len()).then_some(Self {
@@ -166,9 +197,19 @@ impl Wavetable {
             .levels
             .get(1)
             .map_or(self.data.len(), |next| next.start);
-        let peak = self.data[..end].iter().fold(0.0f32, |p, v| p.max(v.abs()));
-        if peak > 1e-9 {
-            self.data.iter_mut().for_each(|v| *v /= peak);
+        match &mut self.data {
+            TableData::Whole(data) => {
+                let peak = data[..end].iter().fold(0.0f32, |p, v| p.max(v.abs()));
+                if peak > 1e-9 {
+                    data.iter_mut().for_each(|v| *v /= peak);
+                }
+            }
+            TableData::Half(scale, data) => {
+                let peak = data[..end].iter().map(|v| v.unsigned_abs()).max();
+                if let Some(peak) = peak.filter(|p| *p > 0) {
+                    *scale = 1.0 / f32::from(peak);
+                }
+            }
         }
     }
 
@@ -287,7 +328,24 @@ impl Reader<'_> {
         let Some(&Level { len, start, .. }) = self.table.levels.get(level) else {
             return [0.0; LANES];
         };
-        let data = self.table.data.as_slice();
+        match &self.table.data {
+            TableData::Whole(data) => Self::cubic(data, |v| v, len, start, frame, phase),
+            TableData::Half(scale, data) => {
+                let value = Self::cubic(data, f32::from, len, start, frame, phase);
+                value.map(|v| v * scale)
+            }
+        }
+    }
+
+    #[inline]
+    fn cubic<T: Copy>(
+        data: &[T],
+        number: impl Fn(T) -> f32,
+        len: usize,
+        start: usize,
+        frame: &[usize; LANES],
+        phase: &[f32; LANES],
+    ) -> [f32; LANES] {
         let (size, limit) = (len as f32, len as f32 - 0.001);
         let mut t = [0.0; LANES];
         // The four neighbours of every lane, turned on their side.
@@ -299,7 +357,7 @@ impl Reader<'_> {
             let first = start + frame[i] * (len + GUARD) + index;
             if let Some(four) = data.get(first..).and_then(|d| d.first_chunk::<4>()) {
                 for (row, value) in near.iter_mut().zip(four) {
-                    row[i] = *value;
+                    row[i] = number(*value);
                 }
             }
         }
@@ -333,7 +391,14 @@ impl Reader<'_> {
         let index = at as usize;
         let t = at - index as f32;
         let start = start + frame * (len + GUARD) + index;
-        let Some(&[a, b, c, d]) = self.table.data.get(start..start + 4) else {
+        let four = match &self.table.data {
+            TableData::Whole(data) => data.get(start..).and_then(|d| d.first_chunk()).copied(),
+            TableData::Half(scale, data) => {
+                let four = data.get(start..).and_then(|d| d.first_chunk::<4>());
+                four.map(|f| f.map(|v| f32::from(v) * scale))
+            }
+        };
+        let Some([a, b, c, d]) = four else {
             return 0.0;
         };
         let c1 = 0.5 * (c - a);
@@ -363,6 +428,9 @@ mod tests {
             .map(|frame| Box::new(move |h| harmonic(frame, h)) as Harmonics)
             .collect();
         let table = Wavetable::from_harmonics(&frames);
+        let TableData::Whole(data) = table.data() else {
+            unreachable!()
+        };
         for level in &table.levels {
             for frame in 0..3 {
                 for i in [0, 1, level.len / 3, level.len + GUARD - 1] {
@@ -374,7 +442,7 @@ mod tests {
                             sine * sin + cosine * cos
                         })
                         .sum();
-                    let got = table.data[level.start + frame * (level.len + GUARD) + i];
+                    let got = data[level.start + frame * (level.len + GUARD) + i];
                     assert!((f64::from(got) - wanted).abs() < 1e-5, "{got} {wanted}");
                 }
             }
@@ -384,11 +452,38 @@ mod tests {
     #[test]
     fn a_table_can_be_taken_apart_and_put_together() {
         let table = Wavetable::from_frames(&[[0.5f32; 100], [-0.5; 100]]);
-        let same = Wavetable::from_data(table.data().to_vec()).unwrap();
+        let same = Wavetable::from_data(table.data().clone()).unwrap();
         assert_eq!((same.frames(), same.data()), (2, table.data()));
         let read = |t: &Wavetable| t.reader(0.01).sample(0.3, 0.6);
         assert_eq!(read(&same), read(&table));
-        assert!(Wavetable::from_data(Vec::new()).is_none());
-        assert!(Wavetable::from_data(table.data()[1..].to_vec()).is_none());
+        let from = |data| Wavetable::from_data(TableData::Whole(data));
+        assert!(from(Vec::new()).is_none());
+        assert!(from(vec![0.0; table.data().len() - 1]).is_none());
+    }
+
+    #[test]
+    fn a_halved_table_differs_by_less_than_can_be_heard() {
+        let frames: Vec<Harmonics> = (0..5)
+            .map(|frame| Box::new(move |h| harmonic(frame, h)) as Harmonics)
+            .collect();
+        let mut whole = Wavetable::from_harmonics(&frames);
+        let mut half = Wavetable::from_harmonics(&frames);
+        half = Wavetable::from_data(half.into_data().halved()).unwrap();
+        whole.normalize();
+        half.normalize();
+        let at: Vec<f32> = (0..4001).map(|i| i as f32 / 4001.0).collect();
+        for step in [0.0005, 0.003, 0.02] {
+            let read = |table: &Wavetable| {
+                let mut out = vec![0.0; at.len()];
+                table.reader(step).render(&at, &at, &mut out);
+                assert_eq!(out[4000], table.reader(step).sample(at[4000], at[4000]));
+                out
+            };
+            let power = |v: &[f32]| v.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
+            let (whole, half) = (read(&whole), read(&half));
+            let apart: Vec<f32> = whole.iter().zip(&half).map(|(a, b)| a - b).collect();
+            let noise = 10.0 * (power(&apart) / power(&whole)).log10();
+            assert!((-120.0..-80.0).contains(&noise), "{noise}");
+        }
     }
 }

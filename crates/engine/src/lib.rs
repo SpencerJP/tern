@@ -27,11 +27,13 @@ pub use setup::Setup;
 pub use user_sample::{MAX_SAMPLES, Sample, UserSample};
 pub use user_table::{FrameEdit, UserTable, harmonics};
 
-pub use tern_dsp::Wavetable as Table;
 use tern_dsp::{FlushToZero, LinearSmoother, Random, Wavetable, db_to_gain};
+pub use tern_dsp::{TableData, Wavetable as Table};
 use voice::{Chunk, Voice};
 
 pub const MAX_VOICES: usize = 32;
+/// Notes that can sound at once when it is lean.
+pub const LEAN_VOICES: usize = 8;
 /// The most voices whose playheads are shown.
 pub const SHOWN_VOICES: usize = 8;
 /// Headroom, so a chord does not clip.
@@ -151,6 +153,10 @@ pub struct Engine {
     /// The master gain the last chunk ended on, in dB.
     gain: Option<f32>,
     rack: rack::Rack,
+    /// Chunks in a row in which it was asleep and nothing moved. After two, another would leave
+    /// everything as it is.
+    still: u8,
+    lean: bool,
 }
 
 impl Default for Engine {
@@ -190,7 +196,15 @@ impl Engine {
             last_note: None,
             gain: None,
             rack: rack::Rack::new(),
+            still: 0,
+            lean: false,
         }
+    }
+
+    /// Has it do with fewer voices and copies of them, for a machine that cannot keep up. It
+    /// sounds thinner. Real-time safe.
+    pub fn set_lean(&mut self, lean: bool) {
+        self.lean = lean;
     }
 
     /// Replaces the modulation matrix. Real-time safe, but the returned one must be dropped off
@@ -200,6 +214,7 @@ impl Engine {
             voice.refresh();
         }
         self.rack.forget_modulation();
+        self.still = 0;
         std::mem::replace(&mut self.mods, mods)
     }
 
@@ -286,6 +301,7 @@ impl Engine {
     /// Changes the order of the effects. Real-time safe.
     pub fn set_fx_order(&mut self, order: FxOrder) {
         self.rack.set_order(order);
+        self.still = 0;
     }
 
     /// How long the effects that are on may ring after the notes end. Allocates: for offline use.
@@ -316,6 +332,7 @@ impl Engine {
         self.last_note = None;
         self.gain = None;
         self.rack.reset();
+        self.still = 0;
     }
 
     /// Changes a parameter, by its position in `layout()`, in real units. Real-time safe.
@@ -328,6 +345,9 @@ impl Engine {
         }
         let value = param.desc.range.clamp(value);
         let smoother = &mut self.smoothers[index];
+        if value != smoother.target() {
+            self.still = 0;
+        }
         if param.desc.smoothing_ms > 0.0 {
             smoother.set_target(value);
         } else {
@@ -349,6 +369,7 @@ impl Engine {
             return self.set_param(index, value);
         }
         if let Some(smoother) = self.smoothers.get_mut(index) {
+            self.still = 0;
             smoother.glide(param.desc.range.clamp(value), samples);
         }
     }
@@ -390,6 +411,7 @@ impl Engine {
     }
 
     fn note_on(&mut self, note: u8, velocity: f32) {
+        self.still = 0;
         self.held.retain(|(n, _)| *n != note);
         if self.held.len() < self.held.capacity() {
             self.held.push((note, velocity));
@@ -451,10 +473,12 @@ impl Engine {
 
     /// A free voice, else the oldest released one, else the oldest.
     fn pick_voice(&self) -> usize {
+        let full = self.lean && self.voices.iter().filter(|v| v.is_active()).count() >= LEAN_VOICES;
         let free = self.voices.iter().position(|v| !v.is_active());
-        free.unwrap_or_else(|| {
+        free.filter(|_| !full).unwrap_or_else(|| {
             let ranked = self.voices.iter().enumerate();
             ranked
+                .filter(|(_, v)| v.is_active())
                 .min_by_key(|(_, v)| (v.is_held(), v.age()))
                 .map_or(0, |(i, _)| i)
         })
@@ -467,6 +491,12 @@ impl Engine {
         self.tempo = transport.tempo;
         let [left, right] = out;
         let len = left.len().min(right.len());
+        if events.is_empty() && self.still >= 2 {
+            left[..len].fill(0.0);
+            right[..len].fill(0.0);
+            self.clock += len as u64;
+            return;
+        }
         let mut events = events.iter().peekable();
         let mut pos = 0;
         while pos < len {
@@ -499,9 +529,11 @@ impl Engine {
     /// At most `CHUNK` samples.
     fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
         let len = left.len();
+        let mut moving = false;
         for (i, smoother) in self.smoothers.iter_mut().enumerate() {
             self.start[i] = smoother.current();
             self.end[i] = smoother.advance(len as u32);
+            moving |= self.start[i] != smoother.target();
         }
         left.fill(0.0);
         right.fill(0.0);
@@ -519,6 +551,7 @@ impl Engine {
             modwheel: self.modwheel,
             bend: self.bend,
             aftertouch: self.aftertouch,
+            lean: self.lean,
         };
         // Settings of the whole synth follow the newest voice's modulation.
         let gain_param = modules::master::GAIN;
@@ -551,6 +584,10 @@ impl Engine {
             *r = safe(*r * gain);
         }
         self.clock += len as u64;
+        self.still = match !moving && self.rack.resting() && self.asleep() {
+            true => self.still.saturating_add(1),
+            false => 0,
+        };
     }
 }
 
