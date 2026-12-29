@@ -59,6 +59,8 @@ pub struct MixReport {
     pub clicks: Vec<f64>,
     /// The level in each stretch that was asked for, as RMS in dB.
     pub parts_db: Vec<Option<f64>>,
+    /// The average frequency in each of those, as `brightness_hz`. None in very short ones.
+    pub parts_hz: Vec<Option<f64>>,
 }
 
 /// One stage of the filter that stands in for the ear.
@@ -144,6 +146,9 @@ pub struct Meter {
     /// The frame that each part ends at, and the sums of squares in those begun.
     ends: Vec<usize>,
     parts: Vec<f64>,
+    /// How many looks there have been, and `level` and `by_bin` of those wholly in each part.
+    looks: usize,
+    parts_by_bin: Vec<[f64; 2]>,
 }
 
 impl Meter {
@@ -170,6 +175,8 @@ impl Meter {
             loudest: Vec::new(),
             jumps: Default::default(),
             parts: vec![0.0; ends.len()],
+            looks: 0,
+            parts_by_bin: vec![[0.0; 2]; ends.len()],
             ends,
         }
     }
@@ -235,14 +242,30 @@ impl Meter {
         };
         let (mut real, mut imaginary): (Vec<f64>, Vec<f64>) = (of(0), of(1));
         tern_dsp::fft(&mut real, &mut imaginary);
-        for bin in 0..=SPECTRUM / 2 {
+        let (mut level, mut by_bin) = (0.0, 0.0);
+        for (bin, sum) in self.power.iter_mut().enumerate() {
             let square = |i: usize| real[i] * real[i] + imaginary[i] * imaginary[i];
             let mirror = (SPECTRUM - bin) % SPECTRUM;
             let power = square(bin) + if mirror == bin { 0.0 } else { square(mirror) };
-            self.power[bin] += power;
+            *sum += power;
             if bin > 0 {
-                self.level += power.sqrt();
-                self.by_bin += power.sqrt() * bin as f64;
+                level += power.sqrt();
+                by_bin += power.sqrt() * bin as f64;
+            }
+        }
+        self.level += level;
+        self.by_bin += by_bin;
+        self.looks += 1;
+        // The first is of a step of sound after silence.
+        let end = self.looks * STEP;
+        if let Some(start) = end.checked_sub(SPECTRUM) {
+            let part = self.ends.partition_point(|&e| e <= start);
+            // One that sees two parts would mix them.
+            if self.ends.get(part).is_some_and(|&e| end <= e)
+                && let Some(sums) = self.parts_by_bin.get_mut(part)
+            {
+                sums[0] += level;
+                sums[1] += by_bin;
             }
         }
         self.recent.drain(..STEP);
@@ -287,8 +310,14 @@ impl Meter {
         let [sub, low, mid, high, air] = bands.map(|power| db(power.sqrt()));
         let starts = std::iter::once(0).chain(self.ends.iter().copied());
         let parts = starts.zip(&self.ends).zip(&self.parts);
-        let parts_db = parts
+        let parts_db: Vec<Option<f64>> = parts
             .map(|((start, end), sum)| db((sum / (end - start).max(1) as f64).sqrt()))
+            .collect();
+        let parts_hz = self.parts_by_bin.iter().zip(&parts_db);
+        let parts_hz = parts_hz
+            .map(|([level, by_bin], db)| {
+                (db.is_some() && *level > 1e-3).then(|| hz(1) * by_bin / level)
+            })
             .collect();
         let [left, right] = &self.jumps;
         let mut clicks = left.clicks(self.rate);
@@ -319,6 +348,7 @@ impl Meter {
             pitch_hz: self.loudest.iter().find_map(|(s, _)| pitch(s, self.rate)),
             clicks,
             parts_db,
+            parts_hz,
         }
     }
 }
@@ -439,6 +469,19 @@ mod tests {
         near(report.parts_db[1], -9.03, 0.01);
         assert_eq!(report.parts_db[2..], [None, None]);
         near(Some(report.seconds), 2.0, 1e-9);
+    }
+
+    #[test]
+    fn each_part_has_its_own_brightness() {
+        let all = [
+            sines(300.0, [0.5; 2], 2.0),
+            sines(3000.0, [0.5; 2], 2.0),
+            vec![0.0; 192_000],
+        ];
+        let report = measure(&all.concat(), vec![96_000, 192_000, 288_000]);
+        near(report.parts_hz[0], 300.0, 30.0);
+        near(report.parts_hz[1], 3000.0, 300.0);
+        assert_eq!(report.parts_hz[2], None);
     }
 
     #[test]

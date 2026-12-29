@@ -19,7 +19,10 @@ const to = (places: number) => (value: number | null) =>
 function say(measured: Measured, warnings: string[]) {
   const { peakDb, dc, bands } = measured;
   if (peakDb === null) warnings.push("silent");
-  else if (peakDb > 0) warnings.push(`goes ${peakDb.toFixed(1)} dB over full scale, and will distort`);
+  else if (peakDb > 0) {
+    const over = (Math.ceil(peakDb * 10) / 10).toFixed(1);
+    warnings.push(`goes ${over} dB over full scale, and will distort: turn it down by more than that`);
+  }
   if (dc > 0.02) warnings.push(`the wave is off its middle by ${dc.toFixed(3)}`);
   const [tenth, whole] = [to(1), to(0)];
   return {
@@ -39,6 +42,7 @@ function say(measured: Measured, warnings: string[]) {
     pitch: pitchSaid(measured.pitchHz),
     clicks: measured.clicks.map(to(2)),
     barsDb: measured.partsDb.map(whole),
+    barsHz: measured.partsHz.map(whole),
     warnings,
   };
 }

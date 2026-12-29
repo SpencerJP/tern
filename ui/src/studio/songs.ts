@@ -182,11 +182,12 @@ export async function openLinked(): Promise<string> {
 }
 
 /** Returns the name of the file. */
-function download(what: Blob, extension: string) {
+/** `called` is a name for the file, or it has the song's. */
+function download(what: Blob, extension: string, called?: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(what);
   // Windows refuses these.
-  const name = library.get().now.name.replace(/[\\/:*?"<>|\p{Cc}]/gu, "-");
+  const name = (called || library.get().now.name).replace(/[\\/:*?"<>|\p{Cc}]/gu, "-");
   link.download = `${name}.${extension}`;
   link.click();
   // The browser may still be reading it.
@@ -194,19 +195,20 @@ function download(what: Blob, extension: string) {
   return link.download;
 }
 
-export async function exportSong() {
+export async function exportSong(called?: string) {
   await flush();
-  return download(new Blob([wholeSong()], { type: "application/json" }), "json");
+  return download(new Blob([wholeSong()], { type: "application/json" }), "json", called);
 }
 
-export const exportMidi = () => download(new Blob([songMidi()], { type: "audio/midi" }), "mid");
+export const exportMidi = (called?: string) =>
+  download(new Blob([songMidi()], { type: "audio/midi" }), "mid", called);
 
 /** Makes a WAV file on a worker, faster than it plays. Returns its name, how loud it gets with 1 as
  * full scale, and what there is to say of it. */
-export async function exportWav(progress: (part: number) => void, signal?: AbortSignal) {
+export async function exportWav(progress: (part: number) => void, signal?: AbortSignal, called?: string) {
   await flush();
   const { wav, warnings, peak } = await bounce("wav", wholeSong(), { progress, signal });
-  const file = download(wav, "wav");
+  const file = download(wav, "wav", called);
   const says = warnings ? warnings.split("\n") : [];
   if (peak > 1) {
     const over = (20 * Math.log10(peak)).toFixed(1);

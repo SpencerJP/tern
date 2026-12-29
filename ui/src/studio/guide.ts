@@ -17,20 +17,22 @@ console or by a program that drives the browser.
 - Everything except help() returns a promise. Calls run one at a time, in order.
 - Times are in beats (quarter notes) from 0. C4 is middle C, MIDI note 60.
 - No click is needed, except on "Tap to start" before tern.play().
-- Start with newSong: it keeps the song that was open. Songs are kept in this browser only, so export
-  before closing it.
+- A song that you were given a link to is open once the page is. Otherwise start with newSong("Name",
+  { bpm: 96, meter: "3/4" }): it keeps the song that was open. Songs are kept in this browser only,
+  so export before closing it.
 - A mistake throws an error that says what would be right.
 
 Song:    song() songs() newSong(name, { bpm, meter }) openSong(name) importSong(json, name) rename(name)
          tempo(bpm, atBeat) loop(start, end) loop(false) undo() redo() play(fromBeat) stop()
-Tracks:  addTrack({ preset, name, gainDb, pan }) track(nameOrId) presets(filter)
-Results: analyze() exportWav() exportMidi() exportSong() link()
+Tracks:  addTrack({ preset, name, gainDb, pan }) track(nameOrId) presets(filter) turn(dB)
+Results: analyze() exportWav(name) exportMidi(name) exportSong(name) link()
 Raw:     edit(change) help(topic)
 A track: info() notes(text, { at, length, loop }) read() clear() mix({ gainDb, pan, mute, solo, name })
          preset(name) sound() params(filter) get(id) set(id, value) set({ id: value })
          modulate(source, id, amount) automate(id, points) savePreset(name) analyze() remove() ask(command)
 
-More: tern.help("notes"), "sound", "automation", "analysis", "files", "playwright" or "raw".`;
+More: tern.help("notes"), "sound", "automation", "analysis", "files", "playwright" or "raw", or "all"
+for all of it at once, which is also at https://spencerjp.github.io/tern/llms.txt.`;
 
 const TOPICS: Record<string, string> = {
   notes: `track.notes(text, { at, length, loop }) puts a clip on the track, in place of whatever is there.
@@ -38,8 +40,9 @@ const TOPICS: Record<string, string> = {
 - text: NOTE:START:LENGTH[:VELOCITY], with spaces between. Times are from the clip's start and may be
   fractions, such as 1/3 or 3+1/3. Velocity is 0.01 to 1, or 0.8 if left out. Notes joined by + are a chord.
 - at: the beat the clip starts at, or 0.
-- loop: how many beats of notes repeat. If left out, whole bars, enough for the notes.
-- length: how long the clip is. If left out, one time through. Longer repeats the notes.
+- length: how long the clip is. If left out, whole bars, enough for the notes.
+- loop: how many beats of notes repeat. If left out, whole bars, enough for the notes, as long as length is
+  a whole number of those. If it is not, nothing repeats, and silence follows the notes.
 
 A song is several clips on each track:
 
@@ -51,7 +54,9 @@ A song is several clips on each track:
   await keys.notes([{ note: "C4", at: 0, length: 1, velocity: 0.8 }], { at: 32 })
 
 track.read() gives every clip with its notes in the same form, and track.clear() removes them all.
-A track plays any number of notes at once. A note cuts off the same note if that still sounds.`,
+Drums are presets as well, one to a track: Kick Round follows the note, so tune it (C2 or lower is deep),
+while Snare Paper and Hat Tick sound much the same on any. A track plays any number of notes at once. A
+note cuts off the same note if that still sounds.`,
 
   sound: `Each track is a synth with three oscillators, two filters, effects and modulation.
 
@@ -59,7 +64,7 @@ A track plays any number of notes at once. A note cuts off the same note if that
   const lead = await tern.addTrack({ preset: "Init" })            // a plain start
   await lead.preset("Glass Choir")
   await lead.sound()                                              // how it differs from Init
-  await lead.params("filter1")                                    // with values and ranges
+  await lead.params("filter1")                                    // { id: { value, min, max, unit } or { value, choices } }
   await lead.set("filter1.cutoff", 800)
   await lead.set({ "filter1.on": true, "filter1.type": "Low 24", "env1.attack": 0.05 })
   await lead.modulate("lfo1", "filter1.cutoff", 0.4, { bipolar: true })
@@ -67,8 +72,17 @@ A track plays any number of notes at once. A note cuts off the same note if that
 - Values are in the parameter's own unit, or the name of a choice.
 - Groups: osc1 to osc3, sub, noise, filter1, filter2, env1 to env4, lfo1 to lfo8, macro1 to macro4,
   master, and effects such as fx.distortion, fx.chorus, fx.delay, fx.reverb and fx.compressor.
+- presets() says only names and tags: Bass, Drum, FX, Keys, Lead, Pad and Pluck. To know how one sounds,
+  play a note and see track.analyze(). Presets are loud by themselves, and chords add up, so begin
+  tracks at a gainDb of about -8.
+- A part whose "on" is false does nothing, whatever else is set or automated in it.
 - env1 shapes the volume of every note.
-- modulate moves a parameter by -1 to 1 of its range; 0 removes it. sound() lists the sources.`,
+- modulate moves a parameter by -1 to 1 of its range; 0 removes it. sound() lists the sources.
+- There is no sidechain. An LFO in time with the song can duck a track on every beat instead:
+
+  const pad = await tern.addTrack({ preset: "Warm Room" })
+  await pad.set({ "lfo1.sync": true, "lfo1.division": "1/4", "lfo1.shape": "Saw Up", "master.gain": -14 })
+  await pad.modulate("lfo1", "master.gain", 0.25)                 // up to 16 dB, from each note's start`,
 
   automation: `track.automate(target, points) moves something along the song, in straight lines between points.
 
@@ -78,9 +92,15 @@ A track plays any number of notes at once. A note cuts off the same note if that
   await pad.automate("volume", [[0, -70], [8, 0]])                // dB, and -70 is silence
   await pad.automate("pan", [[0, -1], [4, 1]])                    // -1 is left, 1 is right
   await pad.automate("pan", [])                                   // removes it
+  await pad.automate("volume")                                    // only says the points it has
   await tern.tempo(140, 16)                                       // from beat 16 on
 
-Beats are the song's, not the clip's. It replaces what the target had. Two points on one beat are a jump.`,
+Beats are the song's, not the clip's. It replaces what the target had. Two points on one beat are a jump.
+
+- Volume and pan take the place of the track's gainDb and pan, and are not added to them.
+- A line is straight along the knob's travel. For a cutoff that is by pitch, so halfway from 200 to 8000
+  is about 1300 Hz.
+- track.analyze() has barsHz, the brightness of each bar, to see a sweep in.`,
 
   analysis: `tern.analyze() measures the song and then each track by itself: { song, tracks }. track.analyze() measures
 one, even if it is muted.
@@ -96,19 +116,29 @@ one, even if it is muted.
   balance as it is heard.
 - bands: RMS level in dB of sub (below 60 Hz), low (to 250), mid (to 2000), high (to 6000) and air. Two
   tracks that are loud in the same band cover each other.
-- brightnessHz: the average frequency. widthPercent: 0 is mono, and above 100 may vanish on one speaker.
+- brightnessHz: the average frequency, and barsHz the same for each bar. widthPercent: 0 is mono, and above 100 may vanish on one speaker.
 - pitch: of the loudest moment that has a clear one, with cents. Chords and drums may have none, or the
   wrong one.
 - barsDb: the RMS level of each bar, null for silence. It shows the shape of the song, and gaps.
 - clicks: beats at which the wave jumps. A drum's sharp start can count as one.
-- warnings: what is surely wrong.`,
+- warnings: what is surely wrong.
+
+To mix, first set the tracks against each other by their loudness, and then the whole of it by its peak:
+
+  await low.mix({ gainDb: -8 })
+  await tern.turn(-3)                                             // every track, in dB, automation too
+
+In a common balance the kick is the loudest at about -16, the bass and the lead 2 to 5 below it, chords and
+snare 4 to 8 below, and hats 10 to 14 below. Kick, bass and snare are near the middle. There is no master
+volume or limiter: peaks of tracks add up, so the song's is above that of any of them.`,
 
   files: `Each of these but link() downloads a file named after the song, and returns { file }.
 
   const tune = await tern.addTrack({ preset: "Toy Organ" })
   await tune.notes("C4:0:1 E4:1:1 G4:2:2")
   await tern.exportWav()     // { file, peakDb, warnings }
-  await tern.exportMidi()    // the notes and tempo, without sounds
+  await tern.exportWav("take 2")    // called take 2.wav, and not after the song
+  await tern.exportMidi()    // notes, tempo and meter only: no sounds, volumes or automation
   await tern.exportSong()    // all of it with its sounds, as JSON
   await tern.link()          // an address that opens a copy of the song, on any device
 
@@ -134,9 +164,10 @@ and then:
     playwright-cli run-code --filename=song.js
     playwright-cli eval "() => tern.song()"
 
-Exports are saved in the folder .playwright-cli, and the reply says where. The browser forgets its songs
+Exports are saved in the folder .playwright-cli, with a dash for each space in the name, and the reply says
+where unless there is --raw. One of the same name takes the place of the last. The browser forgets its songs
 when it is closed; exportSong() or link() keeps one that can be opened again.
-In \`eval\`, return what you want to see. A track can be had again with tern.track("Reese Wall").`,
+Running a file again makes its song again beside the last, which does no harm. In \`eval\`, return what you want to see. A track can be had again with tern.track("Reese Wall").`,
 
   raw: `For what has no command of its own:
 
@@ -154,6 +185,7 @@ In \`eval\`, return what you want to see. A track can be had again with tern.tra
 
 export function guide(topic?: string): string {
   if (topic === undefined) return START;
+  if (topic === "all") return manual();
   return TOPICS[topic] ?? `There is no help on "${topic}". Try ${Object.keys(TOPICS).join(", ")}.`;
 }
 
@@ -168,7 +200,7 @@ export function manual(): string {
 
 > A web page for making songs with wavetable synths: tracks, clips, notes, automation, and WAV, MIDI and
 > song files out. It runs wholly in the browser at https://spencerjp.github.io/tern/studio/ and has
-> commands, \`window.tern\`, that do everything its buttons do. It needs a browser that runs JavaScript.
+> commands, \`window.tern\`, that do nearly all that its buttons do. It needs a browser that runs JavaScript.
 > This is also what \`tern.help()\` says there.
 
 ## Start

@@ -21,6 +21,7 @@ export type Measured = {
   clicks: number[];
   /** One for each bar. */
   partsDb: (number | null)[];
+  partsHz: (number | null)[];
 };
 
 /** Samples a second in a WAV file, which `tern-studio render` makes too unless told otherwise. */

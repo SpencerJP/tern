@@ -375,5 +375,14 @@ A title that tells headless browsers of `tern.help()`, a link that people can se
 ### A4. Fresh agents
 Give agents only the address and a task, and mend what they trip over.
 
+**Status: done.** Three agents that knew nothing of Tern wrote a 16-bar song, put a spoilt mix right, and made a waltz with a filter sweep as MIDI. Each took about ten calls, and no command failed. What they had to guess or work around was mended:
+
+- **`tern.turn(dB)`** turns every track, automation too. Two of the three had turned each track down by hand, for want of a master volume.
+- **Notes repeat only if the clip is a whole number of loops long.** Otherwise silence follows them. A part that ended a bar early had started again in the last one.
+- **`automate(target)` gives the points back**, and analysis has the brightness of each bar (`barsHz`), so that a sweep can be checked without a WAV.
+- **Setting or automating something in a part that is off says so**, as it does nothing.
+- **Exports take a file name**, as one of the same name takes the place of the last.
+- **The guide** now says what they looked for in vain: common levels for a mix, how drums are tuned, that volume automation replaces the track's volume, that a cutoff's line is straight by pitch, what MIDI leaves out, and how to duck without a sidechain.
+
 ### Then: publish, or not
 Decide whether the studio goes on the web beside the synth, and whether the pages link to each other. Tern by itself stays available on the web and in Ableton in every case.

@@ -5,7 +5,7 @@
 import type { Command, ParamInfo, RouteInfo, ServerMessage } from "../generated/protocol";
 import type { ClipInfo, Edit, Point, SongInfo, TrackInfo } from "./generated/song";
 import { guide } from "./guide";
-import { keyOf, LOUDEST, QUIETEST, targetOf, travelOf } from "./lanes";
+import { keyOf, LOUDEST, panAt, QUIETEST, realAt, targetOf, travelOf, volumeAt } from "./lanes";
 import { nameOf } from "./draw";
 import { parseNotes, pitch, type TypedNote, VELOCITY } from "./notation";
 import { analyze, together } from "./analysis";
@@ -87,6 +87,17 @@ async function describe(track: number): Promise<Described> {
   return reply;
 }
 
+/** Says so if any of these parameters are of a part that is off, and so do nothing yet. */
+function offNote(params: readonly ParamInfo[], ids: readonly string[]) {
+  const off = params.filter((p) => {
+    const part = p.id.slice(0, -"on".length);
+    return p.id.endsWith(".on") && !p.value && ids.some((id) => id !== p.id && id.startsWith(part));
+  });
+  if (!off.length) return {};
+  const says = off.map((p) => `"${p.id}": true`).join(", ");
+  return { note: `not heard while the part it is in is off: set({ ${says} })` };
+}
+
 /** For commands that say what they could not do, but not as an error. */
 async function insist(track: number, command: Command) {
   const reply = await ask(track, command);
@@ -104,7 +115,8 @@ const clipSaid = (clip: ClipInfo) => ({
 const trackSaid = (track: TrackInfo) => ({
   id: track.id,
   name: track.title,
-  preset: track.preset,
+  // A song file may not say.
+  preset: track.preset || null,
   gainDb: short(track.gain_db),
   pan: short(track.pan),
   mute: track.mute,
@@ -156,14 +168,18 @@ class Track {
         velocity: finite(n.velocity ?? VELOCITY, "a note's velocity", 0.01, 1),
       }));
       const end = Math.max(1, ...notes.map((n) => n.at + n.length));
-      const round = loop === undefined ? Math.ceil(end / bar()) * bar() : ticks(loop, "loop");
+      const whole = Math.ceil(end / bar()) * bar();
+      const long = length === undefined ? whole : ticks(length, "length");
+      // Notes that would start again and be cut off are more likely meant to be followed by silence.
+      const fits = long < whole || long % whole === 0;
+      const round = loop === undefined ? (fits ? whole : long) : ticks(loop, "loop");
       if (notes.some((n) => n.at >= round)) {
         throw new Error(`a note starts after the loop of ${inBeats(round)} beats has ended`);
       }
       const clip = {
         track: track.id,
         at: ticks(at, "at"),
-        length: length === undefined ? round : ticks(length, "length"),
+        length: length === undefined ? round : long,
         loop: round,
         offset: 0,
         // Playing stops at the end of the loop in any case.
@@ -207,7 +223,8 @@ class Track {
         return { ...param, value: real(param, to) };
       });
       for (const param of all) await ask(id, { type: "set", id: param.id, value: param.value });
-      return Object.fromEntries(all.map((p) => [p.id, plain(p)]));
+      const now = Object.fromEntries(all.map((p) => [p.id, plain(p)]));
+      return { ...now, ...offNote((await describe(id)).params, Object.keys(now)) };
     });
   }
 
@@ -297,17 +314,31 @@ class Track {
   }
 
   /** Has "volume", "pan" or a parameter go from point to point, in place of any automation it has.
-   * With no points it has none. */
-  automate(target: string, points: readonly (readonly [beat: number, value: Setting])[]) {
+   * With an empty list it has none, and without one nothing changes. Returns the points there are. */
+  automate(target: string, points?: readonly (readonly [beat: number, value: Setting])[]) {
     return this.#act(async (track) => {
       let along: (value: Setting) => number;
+      let back: (value: number) => Setting;
+      let note = {};
       if (target === "volume") {
         along = (v) => (finite(v, "volume", QUIETEST, LOUDEST) - QUIETEST) / (LOUDEST - QUIETEST);
-      } else if (target === "pan") along = (v) => (finite(v, "pan", -1, 1) + 1) / 2;
-      else {
-        const param = pick(await describe(track.id), target);
+        back = volumeAt;
+      } else if (target === "pan") {
+        along = (v) => (finite(v, "pan", -1, 1) + 1) / 2;
+        back = panAt;
+      } else {
+        const described = await describe(track.id);
+        const param = pick(described, target);
         along = (v) => travelOf(param, real(param, v));
+        back = (v) => plain({ ...param, value: param.choices.length ? Math.round(realAt(param, v)) : realAt(param, v) });
+        note = offNote(described.params, [target]);
       }
+      const said = () => {
+        const now = this.#info().lanes.find((l) => keyOf(l.target) === target)?.points ?? [];
+        const rounded = (v: Setting) => (typeof v === "number" ? Math.round(v * 100) / 100 : v);
+        return { points: now.map((p) => [inBeats(p.at), rounded(back(p.value))]), ...note };
+      };
+      if (!points) return said();
       const made: Point[] = points.map(([at, value]) => ({
         at: ticks(at, "a point's time"),
         value: along(value),
@@ -317,6 +348,7 @@ class Track {
       else if (made.length) {
         edit({ type: "lane.add", track: track.id, target: targetOf(target), points: made });
       }
+      return said();
     });
   }
 
@@ -396,6 +428,7 @@ const tern = {
   ) =>
     inTurn(async () => {
       noOther(rest, "bpm, meter");
+      if (!/^\d+\/\d+$/.test(meter)) throw new Error(`meter must be such as "3/4", not "${meter}"`);
       const [beats, unit] = meter.split("/").map(Number);
       const empty = {
         song: {
@@ -465,6 +498,32 @@ const tern = {
       return new Track(added.id);
     }),
 
+  /** Turns the whole song up or down by turning every track, with its volume automation. */
+  turn: (db: number) =>
+    inTurn(() => {
+      const by = finite(db, "the change in dB", QUIETEST, -QUIETEST);
+      const { tracks } = info();
+      const by01 = by / (LOUDEST - QUIETEST);
+      const volume = (t: TrackInfo) => t.lanes.find((l) => l.target.kind === "volume");
+      for (const t of tracks) {
+        const most = Math.max(t.gain_db, ...(volume(t)?.points ?? []).map((p) => volumeAt(p.value)));
+        if (most + by > LOUDEST) {
+          throw new Error(`"${t.title}" can be turned up by ${short(LOUDEST - most)} dB at most`);
+        }
+      }
+      let join = false;
+      for (const t of tracks) {
+        setMix(t, { gainDb: Math.max(QUIETEST, t.gain_db + by) }, join);
+        join = true;
+        const lane = volume(t);
+        if (!lane?.points.length) continue;
+        // Silence stays that.
+        const points = lane.points.map((p) => ({ ...p, value: p.value && Math.max(0, p.value + by01) }));
+        edit({ type: "lane.draw", lane: lane.id, start: 0, end: LONGEST, points }, true);
+      }
+      return Object.fromEntries(info().tracks.map((t) => [t.title, short(t.gain_db)]));
+    }),
+
   /** A track by its ID or name. */
   track: (which: number | string) => inTurn(() => find(which)),
 
@@ -496,13 +555,13 @@ const tern = {
     }),
 
   /** These download a file, and return its name. */
-  exportWav: () =>
+  exportWav: (name?: string) =>
     inTurn(async () => {
-      const { file, peak, says } = await exportWav(() => {});
+      const { file, peak, says } = await exportWav(() => {}, undefined, name);
       return { file, peakDb: peak > 0 ? short(20 * Math.log10(peak)) : null, warnings: says };
     }),
-  exportMidi: () => inTurn(() => ({ file: exportMidi() })),
-  exportSong: () => inTurn(async () => ({ file: await exportSong() })),
+  exportMidi: (name?: string) => inTurn(() => ({ file: exportMidi(name) })),
+  exportSong: (name?: string) => inTurn(async () => ({ file: await exportSong(name) })),
 
   /** A link that opens a copy of the song anywhere. */
   link: () => inTurn(shareSong),

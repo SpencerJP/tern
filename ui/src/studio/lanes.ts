@@ -58,7 +58,7 @@ const PAN: Scale = {
 
 export const travelOf = (p: Pick<Param, "min" | "max" | "skew">, value: number) =>
   within(((value - p.min) / (p.max - p.min)) ** p.skew);
-const realAt = (p: Param, value: number) => p.min + (p.max - p.min) * value ** (1 / p.skew);
+export const realAt = (p: Pick<Param, "min" | "max" | "skew">, value: number) => p.min + (p.max - p.min) * value ** (1 / p.skew);
 
 function scaleOf(key: string, params: ReadonlyMap<string, Param>): Scale {
   if (key === "volume") return VOLUME;
