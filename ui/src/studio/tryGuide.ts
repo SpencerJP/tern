@@ -169,8 +169,11 @@ await attempt("the synth's own page points here", async () => {
 });
 
 clearTimeout(overdue);
-await send("Browser.close");
-server.close();
+// It may be gone before it can answer.
+const gone = new Promise((resolve) => browser.once("exit", resolve));
+void send("Browser.close");
+await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 5000))]);
+browser.kill();
 // The synth's own page asks for an icon that there is not.
 const errors = wrong.filter((line) => !line.includes("404"));
 if (errors.length) {
