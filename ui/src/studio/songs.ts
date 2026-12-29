@@ -1,5 +1,6 @@
 // What can be done with whole songs: opening, copying and deleting them, and files in and out.
 
+import { bounce } from "./bouncing";
 import {
   type About,
   copySong,
@@ -9,6 +10,7 @@ import {
   type Patches,
   readSong,
 } from "./files";
+import { linkTo, songIn } from "./link";
 import { complain, couldNotSave, flush, replaceSounds, stop, usedSounds, wholeSong } from "./player";
 import { changed, claim, forgetChanges, fresh, library, save, tidy, unsaved, unused } from "./saving";
 import { type Opening, openSong, song, songMidi } from "./song";
@@ -17,8 +19,6 @@ export const saying = (e: unknown) => (e instanceof Error ? e.message : String(e
 
 /** The largest file that is read, as in Rust. */
 const LONGEST = 1 << 26;
-/** Samples a second in a WAV file, which `tern-studio render` makes too unless told otherwise. */
-const RATE = 48_000;
 
 /** Has all of the open song on disk, or throws. */
 async function settle() {
@@ -161,6 +161,26 @@ export async function importFile(file: File): Promise<string[]> {
   return warnings;
 }
 
+/** A link that opens a copy of the song, for anyone. */
+export async function shareSong(): Promise<string> {
+  await flush();
+  return linkTo(library.get().now.name, wholeSong());
+}
+
+/** Opens the song in the page's address, if there is one, as a new song. Returns what went wrong. */
+export async function openLinked(): Promise<string> {
+  const { hash } = location;
+  try {
+    const file = await songIn(hash);
+    if (!file) return "";
+    // Or opening the page again would make another.
+    history.replaceState(null, "", location.pathname);
+    return (await importFile(file))[0] ?? "";
+  } catch (error) {
+    return saying(error);
+  }
+}
+
 /** Returns the name of the file. */
 function download(what: Blob, extension: string) {
   const link = document.createElement("a");
@@ -181,40 +201,18 @@ export async function exportSong() {
 
 export const exportMidi = () => download(new Blob([songMidi()], { type: "audio/midi" }), "mid");
 
-type FromBouncer =
-  | { progress: number }
-  | { error: string }
-  | { wav: Blob; warnings: string; peak: number };
-
 /** Makes a WAV file on a worker, faster than it plays. Returns its name, how loud it gets with 1 as
  * full scale, and what there is to say of it. */
 export async function exportWav(progress: (part: number) => void, signal?: AbortSignal) {
   await flush();
-  const bytes = wholeSong();
-  const worker = new Worker("./bouncer.js");
-  try {
-    const { wav, warnings, peak } = await new Promise<Extract<FromBouncer, { wav: Blob }>>(
-      (resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(new Error("Stopped.")));
-        worker.onerror = (e) => reject(new Error(e.message || "part of the page is missing"));
-        worker.onmessage = ({ data }: MessageEvent<FromBouncer>) => {
-          if ("progress" in data) progress(data.progress);
-          else if ("error" in data) reject(new Error(data.error));
-          else resolve(data);
-        };
-        worker.postMessage({ song: bytes, rate: RATE }, [bytes.buffer]);
-      },
-    );
-    const file = download(wav, "wav");
-    const says = warnings ? warnings.split("\n") : [];
-    if (peak > 1) {
-      const over = (20 * Math.log10(peak)).toFixed(1);
-      says.push(`It goes ${over} dB over full scale, and will distort unless turned down by that.`);
-    }
-    return { file, peak, says };
-  } finally {
-    worker.terminate();
+  const { wav, warnings, peak } = await bounce("wav", wholeSong(), { progress, signal });
+  const file = download(wav, "wav");
+  const says = warnings ? warnings.split("\n") : [];
+  if (peak > 1) {
+    const over = (20 * Math.log10(peak)).toFixed(1);
+    says.push(`It goes ${over} dB over full scale, and will distort unless turned down by that.`);
   }
+  return { file, peak, says };
 }
 
 /** The names of the wavetables and recordings in the song that did not come with Tern. */

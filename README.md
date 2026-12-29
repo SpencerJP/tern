@@ -397,7 +397,8 @@ timeline of clips and a piano roll, which edits several tracks while they play, 
 of its own, records what you play, and has automation and tempo changes. It serves that to this computer at
 <http://127.0.0.1:5182/studio/>. It is also published, at
 <https://spencerjp.github.io/tern/studio/>. The song's name in its header opens the list of songs,
-and imports and exports them as files. On a slow device, freeze tracks (the snowflake) or turn on Light;
+and imports and exports them as files. Link there copies an address with the whole song in it, which opens a copy
+of it on any device. On a slow device, freeze tracks (the snowflake) or turn on Light;
 the percentage beside Output says how busy the sound is.
 
 Everything in the studio can also be done from the browser's console, or by a program that drives a browser:
@@ -421,6 +422,7 @@ cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o
 
 ```text
 crates/dsp        DSP maths
+crates/measure    loudness, pitch, brightness and so on, for `tern analyze` and the studio
 crates/engine     voices, parameters and patches; no I/O. One file per module in src/modules
 crates/protocol   messages shared by the UI, CLI and plugin
 crates/control    WebSocket server and client, instance discovery

@@ -11,7 +11,8 @@ console or by a program that drives the browser.
   const bass = await tern.addTrack({ preset: "Reese Wall", gainDb: -6 })
   await bass.notes("C2:0:1 C2:1:0.5 Eb2:2:1.5", { length: 16 })   // NOTE:START:LENGTH, repeated for 16 beats
   await bass.set("filter1.cutoff", 400)
-  await tern.exportWav()                                          // downloads Demo.wav, says how loud it is
+  await tern.analyze()                                            // what it sounds like, in numbers
+  await tern.exportWav()                                          // downloads Demo.wav
 
 - Everything except help() returns a promise. Calls run one at a time, in order.
 - Times are in beats (quarter notes) from 0. C4 is middle C, MIDI note 60.
@@ -23,13 +24,13 @@ console or by a program that drives the browser.
 Song:    song() songs() newSong(name, { bpm, meter }) openSong(name) importSong(json, name) rename(name)
          tempo(bpm, atBeat) loop(start, end) loop(false) undo() redo() play(fromBeat) stop()
 Tracks:  addTrack({ preset, name, gainDb, pan }) track(nameOrId) presets(filter)
-Files:   exportWav() exportMidi() exportSong()
+Results: analyze() exportWav() exportMidi() exportSong() link()
 Raw:     edit(change) help(topic)
 A track: info() notes(text, { at, length, loop }) read() clear() mix({ gainDb, pan, mute, solo, name })
          preset(name) sound() params(filter) get(id) set(id, value) set({ id: value })
-         modulate(source, id, amount) automate(id, points) savePreset(name) remove() ask(command)
+         modulate(source, id, amount) automate(id, points) savePreset(name) analyze() remove() ask(command)
 
-More: tern.help("notes"), "sound", "automation", "files", "playwright" or "raw".`;
+More: tern.help("notes"), "sound", "automation", "analysis", "files", "playwright" or "raw".`;
 
 const TOPICS: Record<string, string> = {
   notes: `track.notes(text, { at, length, loop }) puts a clip on the track, in place of whatever is there.
@@ -81,17 +82,41 @@ A track plays any number of notes at once. A note cuts off the same note if that
 
 Beats are the song's, not the clip's. It replaces what the target had. Two points on one beat are a jump.`,
 
-  files: `Each of these downloads a file named after the song, and returns { file }.
+  analysis: `tern.analyze() measures the song and then each track by itself: { song, tracks }. track.analyze() measures
+one, even if it is muted.
+
+  const low = await tern.addTrack({ preset: "Sub Floor" })
+  await low.notes("C2:0:2 G1:2:2", { length: 16 })
+  await low.analyze()
+  await tern.analyze()
+
+- peakDb: above 0 it distorts. A finished song is often between -3 and -0.5.
+- loudness: LUFS over the whole of it, as streaming services count it. They aim for about -14, and club
+  music is often -10 to -6. loudest is its loudest 400 ms. The difference between two tracks is their
+  balance as it is heard.
+- bands: RMS level in dB of sub (below 60 Hz), low (to 250), mid (to 2000), high (to 6000) and air. Two
+  tracks that are loud in the same band cover each other.
+- brightnessHz: the average frequency. widthPercent: 0 is mono, and above 100 may vanish on one speaker.
+- pitch: of the loudest moment that has a clear one, with cents. Chords and drums may have none, or the
+  wrong one.
+- barsDb: the RMS level of each bar, null for silence. It shows the shape of the song, and gaps.
+- clicks: beats at which the wave jumps. A drum's sharp start can count as one.
+- warnings: what is surely wrong.`,
+
+  files: `Each of these but link() downloads a file named after the song, and returns { file }.
 
   const tune = await tern.addTrack({ preset: "Toy Organ" })
   await tune.notes("C4:0:1 E4:1:1 G4:2:2")
   await tern.exportWav()     // { file, peakDb, warnings }
   await tern.exportMidi()    // the notes and tempo, without sounds
   await tern.exportSong()    // all of it with its sounds, as JSON
+  await tern.link()          // an address that opens a copy of the song, on any device
 
 - The WAV is 48 kHz and 32-bit float, from the start to the end of the last clip and what rings on after
   it. It is made faster than it plays. Above a peakDb of 0 it will distort when played, so turn tracks
   down with mix({ gainDb }).
+- link() is the best way to hand a song to a person. The song is in the address itself, so it is long, and
+  a song with imported wavetables does not fit.
 - tern.importSong(json, name) opens such a JSON file as a new song, or the bytes of a MIDI file.`,
 
   playwright: `With playwright-cli (github.com/microsoft/playwright-cli), write what you want to a file, song.js:
@@ -110,7 +135,7 @@ and then:
     playwright-cli eval "() => tern.song()"
 
 Exports are saved in the folder .playwright-cli, and the reply says where. The browser forgets its songs
-when it is closed; exportSong() keeps one that can be imported again.
+when it is closed; exportSong() or link() keeps one that can be opened again.
 In \`eval\`, return what you want to see. A track can be had again with tern.track("Reese Wall").`,
 
   raw: `For what has no command of its own:

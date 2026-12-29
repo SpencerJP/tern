@@ -360,7 +360,17 @@ A title that tells headless browsers of `tern.help()`, a link that people can se
 - **Tested.** `cargo xtask studio --test` runs every example in the guide in a headless Edge or Chrome, and compares its lists of commands with those there are. It is run by hand at the end of a milestone, not by `check`, as it builds the page first.
 
 ### A3. Hearing without ears
-`tern.analyze()`: loudness, pitch, brightness and clicks, for the song and each track. Links with a song in them, if they are still wanted.
+`tern.analyze()`: loudness, pitch, brightness and clicks, for the song and each track. Links with a song in them.
+
+**Done when:** the loudness of a song is what another program says it is, and a link opens the same song in another browser.
+
+**Status: done.** Decisions made on the way:
+
+- **One place for measuring.** `crates/measure` has what `tern analyze` measures, moved from the CLI without a change to its output, and `Meter`, which measures a mix as it is made. The CLI and the studio both use it, and it knows of neither.
+- **No file.** The worker that makes WAV files measures what it renders and keeps none of it, so a long song takes no more memory than a short one. Tracks are measured by themselves, up to four at a time.
+- **Checked against others.** For the demo song, loudness (LUFS) and peak are those that ffmpeg gives, and width and the level of each band are within 0.3 dB of NumPy's over the whole file.
+- **A link has the song in the part after the #**, which browsers do not send to the server. It opens as a new song. Those over 30,000 characters are refused, which rules out songs with imported wavetables or recordings.
+- **Options that there are not are refused**, as a misspelt one did nothing and said nothing.
 
 ### A4. Fresh agents
 Give agents only the address and a task, and mend what they trip over.

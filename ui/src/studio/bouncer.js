@@ -1,8 +1,8 @@
 // Plays a song into a WAV file (crates/studio/src/bounce.rs), on a thread of its own and as fast as
-// it can. It uses the player that the page plays with. Or, with `freeze`, makes a recording of a song
+// it can. It uses the player that the page plays with. Or it measures the song. Or, with `freeze`, makes a recording of a song
 // of one track, for the player to play in place of its notes.
 
-onmessage = async ({ data: { song, rate, freeze } }) => {
+onmessage = async ({ data: { song, rate, freeze, into, alone } }) => {
   const response = await fetch("./studio.wasm");
   if (!response.ok) throw new Error(`part of the page is missing (${response.status})`);
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
@@ -12,7 +12,8 @@ onmessage = async ({ data: { song, rate, freeze } }) => {
     new Uint8Array(wasm.memory.buffer, wasm.bounce_text(), wasm.bounce_text_length()).slice();
   const at = wasm.bounce_input(song.length);
   new Uint8Array(wasm.memory.buffer, at, song.length).set(song);
-  const opened = freeze ? wasm.bounce_stem(rate) : wasm.bounce_start(rate);
+  const open = freeze ? wasm.bounce_stem : alone ? wasm.bounce_alone : wasm.bounce_start;
+  const opened = open(rate);
   const text = new TextDecoder().decode(said());
   if (!opened) return postMessage({ error: text });
 
@@ -23,6 +24,12 @@ onmessage = async ({ data: { song, rate, freeze } }) => {
       parts.push(new Uint8Array(wasm.memory.buffer, wasm.bounce_packed(), length).slice());
     }
     return postMessage({ parts }, parts.map((part) => part.buffer));
+  }
+
+  if (into === "measure") {
+    while (!wasm.bounce_measure());
+    const report = JSON.parse(new TextDecoder().decode(said()));
+    return postMessage({ done: { report, warnings: text } });
   }
 
   // The browser can put these on disk: ten minutes take 230 MB.
@@ -41,7 +48,7 @@ onmessage = async ({ data: { song, rate, freeze } }) => {
     return postMessage({ error: "the song is too long for a WAV file" });
   }
   const wav = new Blob([said(), ...parts], { type: "audio/wav" });
-  postMessage({ wav, warnings: text, peak });
+  postMessage({ done: { wav, warnings: text, peak } });
 };
 // A promise that fails is not an error to the page unless thrown again.
 onunhandledrejection = ({ reason }) => setTimeout(() => { throw reason; });

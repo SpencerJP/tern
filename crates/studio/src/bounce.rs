@@ -4,7 +4,8 @@
 
 use std::cell::RefCell;
 
-use tern_song::{Clip, File, Target, TempoMap};
+use tern_measure::{Meter, MixReport};
+use tern_song::{Clip, File, TICKS, Target, TempoMap};
 
 use crate::{
     Player, load,
@@ -18,6 +19,8 @@ const SILENT: f32 = 0.00001;
 /// Frames to a block. The sound is the same to the last bit for one length of block only, so every
 /// file is made with this one.
 pub const BLOCK: usize = 512;
+/// Bars that are measured each by itself.
+const MOST_BARS: u32 = 10_000;
 /// Longest input, as for `studio_input`.
 const LONGEST: usize = 1 << 26;
 
@@ -34,6 +37,9 @@ pub struct Bounce {
     held: Vec<f32>,
     /// The loudest it has been.
     pub peak: f32,
+    tempo: TempoMap,
+    /// The frame that each bar of the song ends at.
+    bars: Vec<usize>,
     left: Vec<f32>,
     right: Vec<f32>,
 }
@@ -46,7 +52,14 @@ impl Bounce {
         loaded.player.play();
         let clips = file.song.tracks.iter().flat_map(|t| &t.clips);
         let last = clips.map(Clip::end).max().unwrap_or(0);
-        let length = TempoMap::new(&file.song.tempo).sample(last, rate.into()) as usize;
+        let tempo = TempoMap::new(&file.song.tempo);
+        let frame = |tick| tempo.sample(tick, rate.into()) as usize;
+        let meter = file.song.meter.first();
+        let bar = meter
+            .map_or(4 * TICKS, |m| m.beats * 4 * TICKS / m.unit)
+            .max(1);
+        let bars = (1..=last.div_ceil(bar).min(MOST_BARS)).map(|n| frame(n.saturating_mul(bar)));
+        let (length, bars) = (frame(last), bars.collect());
         Self {
             player: loaded.player,
             warnings: loaded.warnings,
@@ -55,9 +68,19 @@ impl Bounce {
             longest: length + (LONGEST_TAIL_SECONDS * rate) as usize,
             held: Vec::new(),
             peak: 0.0,
+            tempo,
+            bars,
             left: Vec::new(),
             right: Vec::new(),
         }
+    }
+
+    /// One track by itself, whether it is muted or not.
+    pub fn alone(mut file: File, rate: f32) -> Self {
+        for track in &mut file.song.tracks {
+            (track.mute, track.solo) = (false, false);
+        }
+        Self::new(&file, rate)
     }
 
     /// One track by itself as a recording has it: before its volume and pan.
@@ -95,6 +118,20 @@ impl Bounce {
         true
     }
 
+    /// To measure what `step` makes, with each bar as a part.
+    pub fn meter(&self, rate: f32) -> Meter {
+        Meter::new(rate.into(), self.bars.clone())
+    }
+
+    /// Has the clicks in beats, as everything else in a song is.
+    pub fn in_beats(&self, mut report: MixReport, rate: f32) -> MixReport {
+        let rate = f64::from(rate);
+        for at in &mut report.clicks {
+            *at = self.tempo.moment((*at * rate) as u64, rate).beats;
+        }
+        report
+    }
+
     /// How much of the song is done, up to 1.
     pub fn progress(&self) -> f64 {
         (self.done as f64 / self.length.max(1) as f64).min(1.0)
@@ -130,6 +167,7 @@ struct Worker {
     rate: u32,
     samples: Vec<f32>,
     text: Vec<u8>,
+    meter: Option<Meter>,
     /// Pieces of a recording, as `pack` writes them.
     packed: Vec<u8>,
 }
@@ -159,6 +197,12 @@ pub extern "C" fn bounce_start(rate: u32) -> bool {
     start(rate as f32, |file, rate| Bounce::new(&file, rate))
 }
 
+/// As `bounce_start`, for a song of one track that is to be heard even if it is muted.
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_alone(rate: u32) -> bool {
+    start(rate as f32, Bounce::alone)
+}
+
 /// As `bounce_start`, for a song of one track that is to be frozen. Then come `bounce_pack`s.
 #[unsafe(no_mangle)]
 pub extern "C" fn bounce_stem(rate: f32) -> bool {
@@ -176,6 +220,7 @@ fn start(rate: f32, open: impl FnOnce(File, f32) -> Bounce) -> bool {
             Ok((file, mut warnings)) => {
                 let bounce = open(file, rate);
                 warnings.extend_from_slice(&bounce.warnings);
+                worker.meter = Some(bounce.meter(rate));
                 worker.bounce = Some(bounce);
                 (warnings.join("\n"), true)
             }
@@ -204,6 +249,32 @@ pub extern "C" fn bounce_step() -> usize {
             worker.bounce = None;
         }
         worker.samples.len()
+    })
+}
+
+/// Makes about a second of sound and measures it. Once there is no more, returns the length of the
+/// report in `bounce_text`, which is a `MixReport` with the clicks in beats, and until then 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_measure() -> usize {
+    with(|worker| {
+        let (Some(bounce), Some(meter)) = (&mut worker.bounce, &mut worker.meter) else {
+            return 0;
+        };
+        for _ in 0..worker.rate as usize / BLOCK {
+            let more = bounce.step(BLOCK, &mut worker.samples);
+            meter.push(&worker.samples);
+            worker.samples.clear();
+            if !more {
+                let (bounce, meter) = (worker.bounce.take(), worker.meter.take());
+                let (Some(bounce), Some(meter)) = (bounce, meter) else {
+                    return 0;
+                };
+                let report = bounce.in_beats(meter.finish(), worker.rate as f32);
+                worker.text = serde_json::to_vec(&report).unwrap_or_default();
+                return worker.text.len();
+            }
+        }
+        0
     })
 }
 
@@ -303,6 +374,21 @@ mod tests {
         assert!(left.len() >= 88_200, "{}", left.len());
         assert_eq!((bounce_step(), bounce_header(left.len() as f64)), (0, 44));
         assert_eq!(bounce_header(1e9), 0);
+
+        // Measured, it is the same sound.
+        bounce_input(SONG.len());
+        with(|w| w.input.copy_from_slice(SONG.as_bytes()));
+        assert!(bounce_start(44_100));
+        while bounce_measure() == 0 {}
+        let report: serde_json::Value = with(|w| serde_json::from_slice(&w.text).unwrap());
+        let seconds = left.len() as f64 / 44_100.0;
+        assert_eq!(report["seconds"].as_f64(), Some(seconds));
+        let peak = all.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let db = 20.0 * f64::from(peak).log10();
+        assert!((report["peakDb"].as_f64().unwrap() - db).abs() < 1e-6);
+        assert_eq!(report["partsDb"].as_array().unwrap().len(), 1);
+        assert!(report["loudness"].is_f64());
+        assert_eq!((bounce_measure(), bounce_step()), (0, 0));
 
         bounce_input(3);
         assert!(!bounce_start(48_000));

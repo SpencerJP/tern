@@ -15,6 +15,7 @@ import {
   remove,
   rename,
   saying,
+  shareSong,
 } from "./songs";
 
 /** iPhones go by the types, and the rest by the endings. */
@@ -95,6 +96,14 @@ function Panel({ close }: { close: () => void }) {
     }
     setBusy(false);
   };
+  const link = () =>
+    run(async () => {
+      const made = shareSong();
+      // Safari only lets a click copy what is yet to come in this way.
+      const text = made.then((address) => new Blob([address], { type: "text/plain" }));
+      await Promise.all([made, navigator.clipboard.write([new ClipboardItem({ "text/plain": text })])]);
+      return ["Copied a link that opens a copy of this song."];
+    });
   const wav = () =>
     run(async () => {
       making.current = new AbortController();
@@ -137,6 +146,9 @@ function Panel({ close }: { close: () => void }) {
         </button>
         <button type="button" disabled={busy} title="The notes alone, for other programs" onClick={() => run(() => void exportMidi())}>
           MIDI
+        </button>
+        <button type="button" disabled={busy} title="Copies a link that opens a copy of the song" onClick={link}>
+          Link
         </button>
       </div>
       {part !== undefined && (

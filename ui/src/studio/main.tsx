@@ -6,7 +6,7 @@ import { followFrozen } from "./freeze";
 import { complain, followSong, startSound } from "./player";
 import { followKeys } from "./record";
 import { loadCode } from "./song";
-import { openLast } from "./songs";
+import { openLast, openLinked } from "./songs";
 import { Studio } from "./Studio";
 import { installTern } from "./tern";
 import "./studio.css";
@@ -15,7 +15,8 @@ async function openSaved() {
   await loadCode();
   followSong();
   followFrozen();
-  return openLast();
+  const lost = await openLast();
+  return (await openLinked()) || lost;
 }
 
 async function open() {
@@ -25,6 +26,10 @@ async function open() {
   followKeys();
   installKeyboardRouting();
   installSecondFingerTaps();
+  // A link that is pasted while the page is open.
+  window.addEventListener("hashchange", () => {
+    void openLinked().then((wrong) => wrong && complain(wrong));
+  });
   const begin = async () => {
     await startSound();
     if (lost) complain(lost);

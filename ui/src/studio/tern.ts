@@ -8,10 +8,11 @@ import { guide } from "./guide";
 import { keyOf, LOUDEST, QUIETEST, targetOf, travelOf } from "./lanes";
 import { nameOf } from "./draw";
 import { parseNotes, pitch, type TypedNote, VELOCITY } from "./notation";
-import { ask, listAllPresets, play, seek, sounding, stop } from "./player";
+import { analyze, together } from "./analysis";
+import { ask, flush, listAllPresets, play, seek, sounding, stop, wholeSong, wholeTrack } from "./player";
 import { library } from "./saving";
 import { edit, notesOf, redo, song, TICKS, undo } from "./song";
-import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename } from "./songs";
+import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename, shareSong } from "./songs";
 
 type Described = Extract<ServerMessage, { type: "described" }>;
 /** A number, or the name of a choice, or whether a switch is on. */
@@ -46,6 +47,12 @@ function ticks(beats: unknown, what: string): number {
 function finite(value: unknown, what: string, low: number, high: number): number {
   if (typeof value === "number" && value >= low && value <= high) return value;
   throw new Error(`${what} must be a number from ${low} to ${high}, not ${JSON.stringify(value)}`);
+}
+
+/** A misspelt option would otherwise do nothing, and nobody would know. */
+function noOther(rest: object, options: string) {
+  const [first] = Object.keys(rest);
+  if (first !== undefined) throw new Error(`there is no option "${first}": there is ${options}`);
 }
 
 /** Ticks in a bar. */
@@ -136,9 +143,12 @@ class Track {
   /** Puts a clip with these notes at `at`, in place of whatever is there. */
   notes(
     what: string | readonly TypedNote[],
-    { at = 0, length, loop }: { at?: number; length?: number; loop?: number } = {},
+    { at = 0, length, loop, ...rest }: { at?: number; length?: number; loop?: number } = {},
   ) {
     return this.#act((track) => {
+      // With what `read` says of a clip, it makes the same again.
+      const { clip: _clip, notes: _notes, ...others } = rest as { clip?: unknown; notes?: unknown };
+      noOther(others, "at, length, loop");
       const notes = (typeof what === "string" ? parseNotes(what) : [...what]).map((n) => ({
         at: ticks(n.at, "a note's start"),
         length: Math.max(1, ticks(n.length, "a note's length")),
@@ -251,9 +261,10 @@ class Track {
     src: string,
     dst: string,
     amount: number,
-    { bipolar = false, via = null }: { bipolar?: boolean; via?: string | null } = {},
+    { bipolar = false, via = null, ...rest }: { bipolar?: boolean; via?: string | null } = {},
   ) {
     return this.#act(async ({ id }) => {
+      noOther(rest, "bipolar, via");
       const described = await describe(id);
       for (const source of via === null ? [src] : [src, via]) {
         if (!described.sources.includes(source)) {
@@ -267,6 +278,14 @@ class Track {
       const { note } = await insist(id, { type: "mod.set", routes });
       if (note) throw new Error(note);
       return routes;
+    });
+  }
+
+  /** Measures it by itself, with its volume and pan, even if it is muted. */
+  analyze() {
+    return this.#act(async (track) => {
+      await flush();
+      return analyze(wholeTrack(track), true);
     });
   }
 
@@ -327,13 +346,15 @@ async function loadPreset(track: number, name: string) {
 
 /** With `join`, it undoes together with the edit before. */
 function setMix(track: TrackInfo, to: Mix, join = false) {
-  const { gain_db, pan, frozen } = track;
+  const { gain_db, frozen } = track;
+  const { name, gainDb, pan, mute, solo, ...rest } = to;
+  noOther(rest, "gainDb, pan, mute, solo, name");
   const settings = {
-    name: String(to.name ?? track.name),
-    gain_db: to.gainDb === undefined ? gain_db : finite(to.gainDb, "gainDb", QUIETEST, LOUDEST),
-    pan: to.pan === undefined ? pan : finite(to.pan, "pan", -1, 1),
-    mute: Boolean(to.mute ?? track.mute),
-    solo: Boolean(to.solo ?? track.solo),
+    name: String(name ?? track.name),
+    gain_db: gainDb === undefined ? gain_db : finite(gainDb, "gainDb", QUIETEST, LOUDEST),
+    pan: pan === undefined ? track.pan : finite(pan, "pan", -1, 1),
+    mute: Boolean(mute ?? track.mute),
+    solo: Boolean(solo ?? track.solo),
     frozen,
   };
   edit({ type: "track.set", track: track.id, settings }, join);
@@ -369,8 +390,12 @@ const tern = {
   songs: () => inTurn(() => library.get().songs.map((s) => s.name)),
 
   /** Opens a new song without tracks. What was open is kept. */
-  newSong: (name?: string, { bpm = 120, meter = "4/4" }: { bpm?: number; meter?: string } = {}) =>
+  newSong: (
+    name?: string,
+    { bpm = 120, meter = "4/4", ...rest }: { bpm?: number; meter?: string } = {},
+  ) =>
     inTurn(async () => {
+      noOther(rest, "bpm, meter");
       const [beats, unit] = meter.split("/").map(Number);
       const empty = {
         song: {
@@ -457,6 +482,19 @@ const tern = {
     }),
   stop: () => inTurn(() => stop()),
 
+  /** Measures the song, and each track by itself. */
+  analyze: () =>
+    inTurn(async () => {
+      await flush();
+      const { tracks } = info();
+      const [whole, ...each] = await together([undefined, ...tracks], async (track) =>
+        track
+          ? { track: track.title, ...(await analyze(wholeTrack(track), true)) }
+          : analyze(wholeSong()),
+      );
+      return { song: whole, tracks: each };
+    }),
+
   /** These download a file, and return its name. */
   exportWav: () =>
     inTurn(async () => {
@@ -465,6 +503,9 @@ const tern = {
     }),
   exportMidi: () => inTurn(() => ({ file: exportMidi() })),
   exportSong: () => inTurn(async () => ({ file: await exportSong() })),
+
+  /** A link that opens a copy of the song anywhere. */
+  link: () => inTurn(shareSong),
 
   /** Makes any change there is to the song (crates/song/src/edit.rs), with times in ticks. */
   edit: (change: Edit) => inTurn(() => edit(change)),
