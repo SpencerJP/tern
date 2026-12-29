@@ -7,6 +7,12 @@ pub struct Audio {
     pub right: Vec<f32>,
 }
 
+impl Audio {
+    pub fn measure(&self) -> tern_measure::Report {
+        tern_measure::analyze(&self.left, &self.right, self.rate)
+    }
+}
+
 pub fn encode(audio: &Audio) -> Vec<u8> {
     let data = audio.left.len() * 8;
     let mut out = Vec::with_capacity(44 + data);

@@ -62,6 +62,7 @@ fn dependency_rules() -> Result {
     const PLUGIN: &[&str] = &["nice-plug", "wry"];
     let rules = [
         ("tern-dsp", IO),
+        ("tern-measure", IO),
         ("tern-engine", IO),
         ("tern-protocol", IO),
         // No sockets or random tokens: it also runs in a web page.

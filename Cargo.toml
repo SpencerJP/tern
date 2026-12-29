@@ -16,6 +16,7 @@ base64 = "=0.23.1"
 rtrb = "=0.4.1"
 miniz_oxide = "=0.9.1"
 tern-host-dev = { path = "crates/host-dev" }
+tern-measure = { path = "crates/measure" }
 tern-control = { path = "crates/control" }
 tern-session = { path = "crates/session" }
 serde = { version = "1.0.228", features = ["derive"] }

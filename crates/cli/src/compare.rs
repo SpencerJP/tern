@@ -1,11 +1,9 @@
 //! How alike two sounds are: what `analyze` cannot say, because it looks at one.
 
 use serde::Serialize;
+use tern_measure::Report;
 
-use crate::{
-    analyze::{Report, analyze},
-    wav::Audio,
-};
+use crate::wav::Audio;
 
 /// Both sounds are brought to this rate, so that slices and bands mean the same for each.
 const RATE: f64 = 48_000.0;
@@ -148,7 +146,7 @@ pub fn compare(a: &Audio, b: &Audio) -> Comparison {
     );
     let outline_db = distance((0..slices).map(|t| (level(&one, t), level(&two, t))));
 
-    let (x, y): (Report, Report) = (analyze(a), analyze(b));
+    let (x, y): (Report, Report) = (a.measure(), b.measure());
     let pitch_semitones = x.f0_hz.zip(y.f0_hz).map(|(x, y)| 12.0 * (x / y).log2());
     // Silence is nothing like a sound, whatever their shapes.
     let one_silent = x.peak_db.is_none() != y.peak_db.is_none();

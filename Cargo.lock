@@ -2337,6 +2337,7 @@ dependencies = [
  "tern-dsp",
  "tern-engine",
  "tern-host-dev",
+ "tern-measure",
  "tern-protocol",
  "tern-serum",
 ]
@@ -2382,6 +2383,14 @@ dependencies = [
  "tern-engine",
  "tern-protocol",
  "tern-session",
+]
+
+[[package]]
+name = "tern-measure"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tern-dsp",
 ]
 
 [[package]]
@@ -2445,6 +2454,7 @@ dependencies = [
  "serde_json",
  "tern-dsp",
  "tern-engine",
+ "tern-measure",
  "tern-protocol",
  "tern-session",
  "tern-song",

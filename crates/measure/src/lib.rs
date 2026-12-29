@@ -1,8 +1,10 @@
-//! Measurements that stand in for listening.
+//! Measurements that stand in for listening: `analyze` for one short sound, and `Meter` for a mix.
+
+mod meter;
+
+pub use meter::{Bands, Meter, MixReport};
 
 use serde::Serialize;
-
-use crate::wav::Audio;
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -33,9 +35,10 @@ fn rms(samples: impl ExactSizeIterator<Item = f64>) -> f64 {
     (samples.map(|s| s * s).sum::<f64>() / count).sqrt()
 }
 
-pub fn analyze(audio: &Audio) -> Report {
-    let rate = f64::from(audio.rate);
-    let pairs = audio.left.iter().zip(&audio.right);
+/// `left` and `right` are the same for a mono sound.
+pub fn analyze(left: &[f32], right: &[f32], rate: u32) -> Report {
+    let rate = f64::from(rate);
+    let pairs = left.iter().zip(right);
     let mono: Vec<f64> = pairs
         .clone()
         .map(|(l, r)| (f64::from(*l) + f64::from(*r)) / 2.0)
@@ -43,14 +46,13 @@ pub fn analyze(audio: &Audio) -> Report {
     let side: Vec<f64> = pairs
         .map(|(l, r)| (f64::from(*l) - f64::from(*r)) / 2.0)
         .collect();
-    let channels = audio.left.iter().chain(&audio.right);
+    let channels = left.iter().chain(right);
     let peak = channels.fold(0.0f64, |m, s| m.max(f64::from(s.abs())));
 
     // Timing follows whichever channel is louder, as the peak does.
-    let outline: Vec<f64> = audio
-        .left
+    let outline: Vec<f64> = left
         .iter()
-        .zip(&audio.right)
+        .zip(right)
         .map(|(l, r)| f64::from(l.abs().max(r.abs())))
         .collect();
     let loud = |s: &f64, part: f64| *s > peak * part;
@@ -77,7 +79,7 @@ pub fn analyze(audio: &Audio) -> Report {
             0.0
         },
         dc: mono.iter().sum::<f64>() / mono.len().max(1) as f64,
-        clicks: clicks(&audio.left, rate).max(clicks(&audio.right, rate)),
+        clicks: clicks(left, rate).max(clicks(right, rate)),
     }
 }
 
@@ -157,25 +159,50 @@ fn centroid(samples: &[f64], rate: f64) -> Option<f64> {
     (total > 1e-6).then(|| weighted / total)
 }
 
-/// A jump counts when it is far bigger than any other within 50 ms, so the steps of a saw wave,
-/// which repeat, do not.
 fn clicks(samples: &[f32], rate: f64) -> usize {
+    let mut jumps = Jumps::default();
+    samples.iter().for_each(|s| jumps.push(*s));
+    jumps.clicks(rate).len()
+}
+
+/// The largest jump from one sample to the next in each block of them.
+#[derive(Default)]
+struct Jumps {
+    last: Option<f32>,
+    count: usize,
+    largest: Vec<f32>,
+}
+
+impl Jumps {
     const BLOCK: usize = 64;
-    let jumps: Vec<f32> = samples.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
-    let largest: Vec<f32> = jumps
-        .chunks(BLOCK)
-        .map(|c| c.iter().fold(0.0f32, |m, j| m.max(*j)))
-        .collect();
-    let reach = (rate * 0.05) as usize / BLOCK;
-    (0..largest.len())
-        .filter(|&i| {
+
+    fn push(&mut self, sample: f32) {
+        if let Some(last) = self.last.replace(sample) {
+            let jump = (sample - last).abs();
+            if self.count.is_multiple_of(Self::BLOCK) {
+                self.largest.push(0.0);
+            }
+            self.count += 1;
+            if let Some(largest) = self.largest.last_mut() {
+                *largest = largest.max(jump);
+            }
+        }
+    }
+
+    /// When there are clicks, in seconds. A jump counts when it is far bigger than any other within
+    /// 50 ms, so the steps of a saw wave, which repeat, do not.
+    fn clicks(&self, rate: f64) -> Vec<f64> {
+        let largest = &self.largest;
+        let reach = (rate * 0.05) as usize / Self::BLOCK;
+        let found = (0..largest.len()).filter(|&i| {
             let near = i.saturating_sub(reach)..(i + reach + 1).min(largest.len());
             // The blocks either side may hold part of the same jump.
             let others = near.filter(|&j| j.abs_diff(i) > 1);
             let around = others.fold(0.0f32, |m, j| m.max(largest[j]));
             largest[i] > 0.05 && largest[i] > 3.0 * around
-        })
-        .count()
+        });
+        found.map(|i| (i * Self::BLOCK) as f64 / rate).collect()
+    }
 }
 
 impl Report {
@@ -210,18 +237,14 @@ mod tests {
             .collect()
     }
 
-    fn mono(samples: Vec<f32>) -> Audio {
-        Audio {
-            rate: 48_000,
-            right: samples.clone(),
-            left: samples,
-        }
+    fn mono(samples: &[f32]) -> Report {
+        analyze(samples, samples, 48_000)
     }
 
     #[test]
     fn a_sine_is_measured_correctly() {
         for hz in [65.4, 440.0, 2093.0] {
-            let report = analyze(&mono(sine(hz, 1.0)));
+            let report = mono(&sine(hz, 1.0));
             let f0 = report.f0_hz.unwrap();
             assert!((f0 - hz).abs() / hz < 0.005, "{f0} for {hz}");
             let centroid = report.centroid_hz.unwrap();
@@ -238,7 +261,7 @@ mod tests {
         for value in &mut samples[24_000..] {
             *value += 0.4;
         }
-        assert_eq!(analyze(&mono(samples)).clicks, 1);
+        assert_eq!(mono(&samples).clicks, 1);
     }
 
     #[test]
@@ -247,12 +270,8 @@ mod tests {
         for (i, value) in right[..4800].iter_mut().enumerate() {
             *value *= i as f32 / 4800.0;
         }
-        let left = right.iter().map(|s| s * 0.2).collect();
-        let report = analyze(&Audio {
-            rate: 48_000,
-            left,
-            right,
-        });
+        let left: Vec<f32> = right.iter().map(|s| s * 0.2).collect();
+        let report = analyze(&left, &right, 48_000);
         assert!(
             (report.attack_ms - 90.0).abs() < 3.0,
             "{}",
@@ -263,7 +282,7 @@ mod tests {
     #[test]
     fn silence_does_not_break_anything() {
         for length in [0, 1, 48_000] {
-            let report = analyze(&mono(vec![0.0; length]));
+            let report = mono(&vec![0.0; length]);
             assert_eq!(
                 (report.peak_db, report.f0_hz, report.clicks),
                 (None, None, 0)
