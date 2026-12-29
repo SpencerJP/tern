@@ -2,13 +2,14 @@
 // playhead is. It also stands in for the socket that the synth's own parts talk through, a new one
 // for each track they are shown, so those need not know that they are in the studio. See worklet.js.
 
-import { type Socket, start } from "../connection";
+import { listPresets, type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
-import type { ServerMessage } from "../generated/protocol";
+import type { Command, ServerMessage } from "../generated/protocol";
 import type { Patches } from "./files";
 import { changed, keepSound, library, save } from "./saving";
 import { settings } from "./settings";
 import type { SongInfo, TrackInfo } from "./generated/song";
+import { openSilent, type Silent } from "./silent";
 import { forgetLanes, keyOf, showLane } from "./lanes";
 import {
   automation,
@@ -51,6 +52,8 @@ const FLUSH_MS = 1000;
 const COMPLAINT_MS = 8000;
 /** How long the sound breaks up before the page says what to do. Once can be anything. */
 const LATE_SECONDS = 3;
+/** How long the audio thread may take to answer. A preset of megabytes takes it a while. */
+const ANSWER_MS = 10_000;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -343,11 +346,80 @@ async function keep(id: number, text: string) {
   sounds.set(key, text);
   tracksHeard?.sound(id);
   const { id: open } = library.get().now;
-  await keepSound(key, text);
-  // Another song may be open by now, whose tracks have the same IDs.
-  if (library.get().now.id !== open) return;
-  // It may have been removed, and too long ago to come back.
-  if (find() && find()?.patch !== key) edit({ type: "track.patch", track: id, patch: key });
+  try {
+    await keepSound(key, text);
+  } finally {
+    // Another song may be open by now, whose tracks have the same IDs. And the track may have been
+    // removed, too long ago to come back.
+    if (library.get().now.id === open && find() && find()?.patch !== key) {
+      edit({ type: "track.patch", track: id, patch: key });
+    }
+  }
+}
+
+/** As `keep`, and `flush` waits for it. */
+function keepSoon(id: number, text: string): Promise<void> {
+  const kept = keep(id, text)
+    .catch(couldNotSave)
+    .finally(() => keeping.delete(kept));
+  keeping.add(kept);
+  return kept;
+}
+
+/** Answers still to come from the audio thread, by the numbers of their questions. The synth's own
+ * editor counts from 1. */
+const asked = new Map<number, (reply: ServerMessage) => void>();
+let lastAsked = 2 ** 31;
+/** What answers before there is an audio thread. */
+let silent: Promise<Silent> | undefined;
+
+/** Has a track's synth do or tell something, whether there is sound or not. Throws if it will not.
+ * Wait for each before the next. */
+export async function ask(track: number, command: Command): Promise<ServerMessage> {
+  const mute = node ? undefined : await (silent ??= openSilent((await keptPresets()).saved));
+  const info = tracksNow().find((t) => t.id === track);
+  if (!info) throw new Error("that track is gone");
+  if (info.patch === null) throw new Error("that track's instrument is from a later version of Tern");
+  let reply: ServerMessage;
+  // It may have started since.
+  if (node || !mute) {
+    reply = await new Promise<ServerMessage>((resolve, reject) => {
+      const seq = (lastAsked += 1);
+      asked.set(seq, resolve);
+      setTimeout(() => {
+        if (asked.delete(seq)) reject(new Error("the sound does not answer; reload the page"));
+      }, ANSWER_MS);
+      post({ to: "synth", track, bytes: encoder.encode(JSON.stringify({ ...command, seq })) });
+    });
+  } else {
+    const sound = sounds.get(info.patch) ?? info.patch;
+    const answer = mute.ask(track, sound, () => wholeTrack(info), command);
+    reply = answer.reply;
+    if (answer.sound) await keepSoon(track, answer.sound);
+    if (answer.presets.length) await presets?.keepPresets(answer.presets).catch(couldNotSave);
+  }
+  if (reply.type === "error") throw new Error(reply.message);
+  const { type } = command;
+  if (type === "preset.load" || type === "preset.save" || type === "patch.rename") {
+    // Of its own accord, only the track on show says so.
+    edit({ type: "track.preset", track, name: command.name });
+  }
+  if (type === "preset.save" || type === "preset.delete") {
+    presetList = undefined;
+    listPresets();
+  }
+  return reply;
+}
+
+/** Whether a message was the answer to `ask`. */
+function answered(line: string): boolean {
+  if (!asked.size || !line.includes('"seq":')) return false;
+  const reply = JSON.parse(line) as ServerMessage;
+  const heard = "seq" in reply ? asked.get(reply.seq) : undefined;
+  if (!heard || !("seq" in reply)) return false;
+  asked.delete(reply.seq);
+  heard(reply);
+  return true;
 }
 
 /** Tells the song what a track's preset is called, for those tracks that go by that. */
@@ -380,12 +452,11 @@ function take(message: FromWorklet) {
   if (message.kind === "taken") return setTaken(new Uint32Array(message.bytes.buffer).subarray(1));
   const text = decoder.decode(message.bytes);
   if (message.kind === "sound") {
-    const kept = keep(message.track, text).catch(couldNotSave);
-    keeping.add(kept);
-    void kept.finally(() => keeping.delete(kept));
+    void keepSoon(message.track, text);
   } else if (message.kind === "messages") {
     for (const line of text.split("\n")) {
       if (line.includes('"type":"presets"')) presetList = line;
+      if (answered(line)) continue;
       heedPreset(message.track, line);
       if (line && message.track === link.track) link.onmessage?.({ data: line });
     }
@@ -465,6 +536,19 @@ function startBuilder(bytes: ArrayBuffer): MessagePort | undefined {
   }
 }
 
+/** The presets that the browser has kept, and what went wrong if it will not keep any. */
+async function keptPresets() {
+  let lost = "";
+  presets ??= await openStorage().catch((e: unknown) => {
+    lost = `this browser will not keep anything: ${saying(e)}`;
+    return undefined;
+  });
+  return { saved: (await presets?.read())?.presets ?? [], lost };
+}
+
+/** Whether there is sound yet. */
+export const sounding = () => node !== undefined;
+
 /** Call from a tap or a click: browsers only start sound when asked by one. */
 export async function startSound() {
   const audio = new AudioContext({ latencyHint: "interactive" });
@@ -476,13 +560,10 @@ export async function startSound() {
     audio.audioWorklet.addModule("./worklet.js"),
   ]);
   if (!response.ok) throw new Error(`part of the page is missing (${response.status})`);
-  let lost = "";
-  presets = await openStorage().catch((e: unknown) => {
-    lost = `this browser will not keep anything: ${saying(e)}`;
-    return undefined;
-  });
-  const saved = (await presets?.read())?.presets ?? [];
   const bytes = await response.arrayBuffer();
+  const { saved, lost } = await keptPresets();
+  // What `ask` changed until now is in the song that the audio thread opens.
+  while (keeping.size) await Promise.all(keeping);
   const builder = startBuilder(bytes);
   const tracks = tracksNow();
   node = new AudioWorkletNode(audio, "tern-studio", {

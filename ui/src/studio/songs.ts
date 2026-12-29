@@ -52,9 +52,9 @@ async function opened(id: string, patches: Patches): Promise<string> {
   return "";
 }
 
-async function openFresh() {
-  const about = fresh(unused("Song", 1));
-  replace(about, {}, new Map());
+async function openFresh(name = unused("Song", 1), opening: Opening = {}) {
+  const about = fresh(name);
+  replace(about, opening, new Map());
   await claim(about.id);
 }
 
@@ -97,12 +97,13 @@ export async function openKept(about: About, discard = false) {
   if (careful) complain(careful);
 }
 
-export async function newSong(discard = false) {
+/** `opening` is what is in it, if not what a new song has. */
+export async function newSong(discard = false, name?: string, opening?: Opening) {
   stop();
   await flush();
   if (discard) forgetChanges();
   else await settle();
-  await openFresh();
+  await openFresh(name, opening);
 }
 
 /** Names the open song. */
@@ -160,6 +161,7 @@ export async function importFile(file: File): Promise<string[]> {
   return warnings;
 }
 
+/** Returns the name of the file. */
 function download(what: Blob, extension: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(what);
@@ -169,11 +171,12 @@ function download(what: Blob, extension: string) {
   link.click();
   // The browser may still be reading it.
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  return link.download;
 }
 
 export async function exportSong() {
   await flush();
-  download(new Blob([wholeSong()], { type: "application/json" }), "json");
+  return download(new Blob([wholeSong()], { type: "application/json" }), "json");
 }
 
 export const exportMidi = () => download(new Blob([songMidi()], { type: "audio/midi" }), "mid");
@@ -183,31 +186,32 @@ type FromBouncer =
   | { error: string }
   | { wav: Blob; warnings: string; peak: number };
 
-/** Makes a WAV file on a worker, faster than it plays. Returns what there is to say of it. */
-export async function exportWav(progress: (part: number) => void, signal: AbortSignal) {
+/** Makes a WAV file on a worker, faster than it plays. Returns its name, how loud it gets with 1 as
+ * full scale, and what there is to say of it. */
+export async function exportWav(progress: (part: number) => void, signal?: AbortSignal) {
   await flush();
-  const file = wholeSong();
+  const bytes = wholeSong();
   const worker = new Worker("./bouncer.js");
   try {
     const { wav, warnings, peak } = await new Promise<Extract<FromBouncer, { wav: Blob }>>(
       (resolve, reject) => {
-        signal.addEventListener("abort", () => reject(new Error("Stopped.")));
+        signal?.addEventListener("abort", () => reject(new Error("Stopped.")));
         worker.onerror = (e) => reject(new Error(e.message || "part of the page is missing"));
         worker.onmessage = ({ data }: MessageEvent<FromBouncer>) => {
           if ("progress" in data) progress(data.progress);
           else if ("error" in data) reject(new Error(data.error));
           else resolve(data);
         };
-        worker.postMessage({ song: file, rate: RATE }, [file.buffer]);
+        worker.postMessage({ song: bytes, rate: RATE }, [bytes.buffer]);
       },
     );
-    download(wav, "wav");
+    const file = download(wav, "wav");
     const says = warnings ? warnings.split("\n") : [];
     if (peak > 1) {
       const over = (20 * Math.log10(peak)).toFixed(1);
       says.push(`It goes ${over} dB over full scale, and will distort unless turned down by that.`);
     }
-    return says;
+    return { file, peak, says };
   } finally {
     worker.terminate();
   }

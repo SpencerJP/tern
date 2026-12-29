@@ -8,13 +8,20 @@ import { followKeys } from "./record";
 import { loadCode } from "./song";
 import { openLast } from "./songs";
 import { Studio } from "./Studio";
+import { installTern } from "./tern";
 import "./studio.css";
 
-async function open() {
+async function openSaved() {
   await loadCode();
   followSong();
   followFrozen();
-  const lost = await openLast();
+  return openLast();
+}
+
+async function open() {
+  const opened = openSaved();
+  installTern(opened);
+  const lost = await opened;
   followKeys();
   installKeyboardRouting();
   installSecondFingerTaps();

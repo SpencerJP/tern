@@ -332,5 +332,30 @@ Measure on a phone and a slow laptop first, then do what the numbers favour, che
 
 Not made, until a phone's numbers ask for it: reading the text of presets off the audio thread (about 10 ms for the few over 2 MB), and threads, which need HTTP headers that GitHub Pages cannot send.
 
+## Agents
+
+The page can be used from the browser's console, by people and by programs that drive a browser, so that an agent can be told "go to this address and make me such a song" and come back with a WAV or MIDI file. `playwright-cli` is what it is built and tested for: it saves downloads to disk, and shows whole results.
+
+### A1. The studio as commands
+`window.tern`, for songs, tracks, notes, sounds, automation and files, with a short `tern.help()`.
+
+**Done when:** a script in a fresh browser makes a song and exports it without a click, and what it does shows in the page.
+
+**Status:** built 2026-12-30 in `feat/studio`.
+- **One way in.** The commands use the same functions as the buttons, so their changes show at once, are saved, and undo. `tern.ts` has the commands, `guide.ts` the help and `notation.ts` the notes as text, such as `C4+E4:0:1`.
+- **Without sound.** A browser gives a page no sound until a click. Until then `silent.ts` has a second copy of `studio.wasm` answer for the synths, on the page's own thread and one track at a time. After the click the audio thread answers, by the messages that knobs send. A script did everything both ways, and the two WAV files were the same to the byte.
+- **In turn.** Commands run one after another even if nobody waits for them, and wait for the page to have loaded.
+
+Known: an imported wavetable is unpacked on the page's thread while there is no sound, which holds the page up. A sound changed after the click is on disk a second later, as with a knob.
+
+### A2. Finding the guide
+A title that tells headless browsers of `tern.help()`, a link that people can see, a line in the console, text in the page's HTML and `llms.txt`. The guide's examples run as tests.
+
+### A3. Hearing without ears
+`tern.analyze()`: loudness, pitch, brightness and clicks, for the song and each track. Links with a song in them, if they are still wanted.
+
+### A4. Fresh agents
+Give agents only the address and a task, and mend what they trip over.
+
 ### Then: publish, or not
 Decide whether the studio goes on the web beside the synth, and whether the pages link to each other. Tern by itself stays available on the web and in Ableton in every case.

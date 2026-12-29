@@ -114,7 +114,11 @@ pub fn check() -> Result {
             ));
         }
     }
-    Ok(())
+    // Node reads TypeScript by itself, so these need no test runner.
+    let mut tests = Command::new("node");
+    tests.current_dir(&ui);
+    let args = ["--test", "--test-reporter=dot", "src/studio/*.test.ts"];
+    run(tests, args)
 }
 
 /// Adds every file under a folder, leaving out what builds make.

@@ -1,0 +1,485 @@
+// The studio from the browser's console, as `tern`, for people and for programs that drive a page. It
+// does what the buttons do, by the same code, so what it changes is seen at once and can be undone.
+// None of it needs sound. See guide.ts for what it tells its users.
+
+import type { Command, ParamInfo, RouteInfo, ServerMessage } from "../generated/protocol";
+import type { ClipInfo, Edit, Point, SongInfo, TrackInfo } from "./generated/song";
+import { guide } from "./guide";
+import { keyOf, LOUDEST, QUIETEST, targetOf, travelOf } from "./lanes";
+import { nameOf } from "./draw";
+import { parseNotes, pitch, type TypedNote, VELOCITY } from "./notation";
+import { ask, play, seek, sounding, stop } from "./player";
+import { library } from "./saving";
+import { edit, notesOf, redo, song, TICKS, undo } from "./song";
+import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename } from "./songs";
+
+type Described = Extract<ServerMessage, { type: "described" }>;
+/** A number, or the name of a choice, or whether a switch is on. */
+type Setting = number | string | boolean;
+type Mix = Partial<{ name: string; gainDb: number; pan: number; mute: boolean; solo: boolean }>;
+
+/** As `crates/song`: the last moment of a song. */
+const LONGEST = 1 << 28;
+
+let last: Promise<unknown> = Promise.resolve();
+
+/** Does one thing at a time, in the order they were asked for, even if nobody waited. The first waits
+ * for the page to have its song. */
+function inTurn<T>(act: () => T | Promise<T>): Promise<T> {
+  const done = last.then(act);
+  last = done.catch(() => {});
+  return done;
+}
+
+const info = (): SongInfo => song.get()!.info;
+/** Fine enough that a third of a beat comes back as what it was. */
+const short = (value: number) => Math.round(value * 1e4) / 1e4;
+const inBeats = (ticks: number) => short(ticks / TICKS);
+const quoted = (names: readonly string[]) => names.map((n) => `"${n}"`).join(", ");
+
+function ticks(beats: unknown, what: string): number {
+  const at = Math.round(Number(beats) * TICKS);
+  if (typeof beats === "number" && at >= 0 && at <= LONGEST) return at;
+  throw new Error(`${what} must be a number of beats from 0, not ${JSON.stringify(beats)}`);
+}
+
+function finite(value: unknown, what: string, low: number, high: number): number {
+  if (typeof value === "number" && value >= low && value <= high) return value;
+  throw new Error(`${what} must be a number from ${low} to ${high}, not ${JSON.stringify(value)}`);
+}
+
+/** Ticks in a bar. */
+const bar = () => (info().beats * 4 * TICKS) / info().unit;
+
+/** What a parameter is to be, as the synth counts it. */
+function real(param: ParamInfo, value: Setting): number {
+  const { id, choices, min, max } = param;
+  if (typeof value === "string" && choices.length) {
+    const found = choices.findIndex((c) => c.toLowerCase() === value.trim().toLowerCase());
+    if (found >= 0) return found;
+    throw new Error(`${id} has no "${value}": it can be ${quoted(choices)}`);
+  }
+  return finite(typeof value === "boolean" ? Number(value) : value, id, min, max);
+}
+
+/** The other way round. */
+const plain = ({ choices, value }: ParamInfo): Setting => choices[value] ?? short(value);
+
+function pick(described: Described, id: string): ParamInfo {
+  const found = described.params.find((p) => p.id === id);
+  if (found) return found;
+  const part = id.split(".").at(-1)!.toLowerCase();
+  const near = described.params.filter((p) => p.id.includes(part)).slice(0, 8);
+  const says = near.length ? `; did you mean ${near.map((p) => p.id).join(", ")}?` : "";
+  throw new Error(`there is no parameter "${id}"${says} See track.params("filter1")`);
+}
+
+async function describe(track: number): Promise<Described> {
+  const reply = await ask(track, { type: "describe" });
+  if (reply.type !== "described") throw new Error("the synth did not describe itself");
+  return reply;
+}
+
+/** For commands that say what they could not do, but not as an error. */
+async function insist(track: number, command: Command) {
+  const reply = await ask(track, command);
+  return reply.type === "ok" && reply.note ? { note: reply.note } : {};
+}
+
+const clipSaid = (clip: ClipInfo) => ({
+  clip: clip.id,
+  at: inBeats(clip.at),
+  length: inBeats(clip.length),
+  loop: inBeats(clip.loop),
+  ...(clip.offset ? { offset: inBeats(clip.offset) } : {}),
+});
+
+const trackSaid = (track: TrackInfo) => ({
+  id: track.id,
+  name: track.title,
+  preset: track.preset,
+  gainDb: short(track.gain_db),
+  pan: short(track.pan),
+  mute: track.mute,
+  solo: track.solo,
+  clips: track.clips.map((clip) => ({ ...clipSaid(clip), notes: notesOf(clip.id).count })),
+  automated: track.lanes.map((lane) => keyOf(lane.target)),
+});
+
+/** One track of the open song. Its ID and name are what is seen of it where only plain values are. */
+class Track {
+  readonly id: number;
+  declare readonly name: string;
+  /** IDs mean nothing in another song. */
+  readonly #song = song.get()!.opened;
+
+  constructor(id: number) {
+    this.id = id;
+    const get = () => this.#info().title;
+    Object.defineProperty(this, "name", { get, enumerable: true });
+  }
+
+  #info(): TrackInfo {
+    const found = info().tracks.find((t) => t.id === this.id);
+    if (found && song.get()!.opened === this.#song) return found;
+    throw new Error("that track is gone, or was in a song that is no longer open: use tern.track()");
+  }
+
+  #act<T>(act: (track: TrackInfo) => T | Promise<T>): Promise<T> {
+    return inTurn(() => act(this.#info()));
+  }
+
+  info() {
+    return this.#act(trackSaid);
+  }
+
+  /** Puts a clip with these notes at `at`, in place of whatever is there. */
+  notes(
+    what: string | readonly TypedNote[],
+    { at = 0, length, loop }: { at?: number; length?: number; loop?: number } = {},
+  ) {
+    return this.#act((track) => {
+      const notes = (typeof what === "string" ? parseNotes(what) : [...what]).map((n) => ({
+        at: ticks(n.at, "a note's start"),
+        length: Math.max(1, ticks(n.length, "a note's length")),
+        note: pitch(n.note),
+        velocity: finite(n.velocity ?? VELOCITY, "a note's velocity", 0.01, 1),
+      }));
+      const end = Math.max(1, ...notes.map((n) => n.at + n.length));
+      const round = loop === undefined ? Math.ceil(end / bar()) * bar() : ticks(loop, "loop");
+      if (notes.some((n) => n.at >= round)) {
+        throw new Error(`a note starts after the loop of ${inBeats(round)} beats has ended`);
+      }
+      const clip = {
+        track: track.id,
+        at: ticks(at, "at"),
+        length: length === undefined ? round : ticks(length, "length"),
+        loop: round,
+        offset: 0,
+        // Playing stops at the end of the loop in any case.
+        notes: notes.map((n) => ({ ...n, length: Math.min(n.length, round - n.at) })),
+      };
+      const [id] = edit({ type: "clips.add", clips: [clip] });
+      const made = this.#info().clips.find((c) => c.id === id)!;
+      return { ...clipSaid(made), notes: notesOf(made.id).count };
+    });
+  }
+
+  /** Its clips, with their notes as `notes` takes them. */
+  read() {
+    return this.#act((track) =>
+      track.clips.map((clip) => {
+        const notes = notesOf(clip.id);
+        const said = Array.from({ length: notes.count }, (_, i) => {
+          const [at, length] = [inBeats(notes.at(i)), inBeats(notes.length(i))];
+          return `${nameOf(notes.note(i))}:${at}:${length}:${short(notes.velocity(i))}`;
+        });
+        return { ...clipSaid(clip), notes: said.join(" ") };
+      }),
+    );
+  }
+
+  /** Takes all its clips away. */
+  clear() {
+    return this.#act(({ clips }) => {
+      if (clips.length) edit({ type: "clips.remove", clips: clips.map((c) => c.id) });
+    });
+  }
+
+  /** Sets one parameter, or several at once. */
+  set(what: string | Record<string, Setting>, value?: Setting) {
+    return this.#act(async ({ id }) => {
+      const described = await describe(id);
+      const wanted = typeof what === "string" ? { [what]: value as Setting } : what;
+      // All of them are looked at before any is set.
+      const all = Object.entries(wanted).map(([name, to]) => {
+        const param = pick(described, name);
+        return { ...param, value: real(param, to) };
+      });
+      for (const param of all) await ask(id, { type: "set", id: param.id, value: param.value });
+      return Object.fromEntries(all.map((p) => [p.id, plain(p)]));
+    });
+  }
+
+  get(name: string) {
+    return this.#act(async ({ id }) => plain(pick(await describe(id), name)));
+  }
+
+  /** The parameters with this in their IDs or names. */
+  params(filter = "") {
+    return this.#act(async ({ id }) => {
+      const wanted = filter.toLowerCase();
+      const { params } = await describe(id);
+      const found = params.filter((p) => `${p.id} ${p.name}`.toLowerCase().includes(wanted));
+      return Object.fromEntries(
+        found.map((p) => {
+          const { choices, min, max, unit } = p;
+          const range = choices.length ? { choices } : { min, max, ...(unit ? { unit } : {}) };
+          return [p.id, { value: plain(p), ...range }];
+        }),
+      );
+    });
+  }
+
+  /** What makes its sound differ from that of a new synth. */
+  sound() {
+    return this.#act(async ({ id }) => {
+      const { patch, params, routes, lfos, sources, fx_order: effects } = await describe(id);
+      const changed = params.filter((p) => Math.abs(p.value - p.default) > 1e-6);
+      return {
+        preset: patch,
+        changed: Object.fromEntries(changed.map((p) => [p.id, plain(p)])),
+        routes,
+        drawnLfos: lfos.map((l) => l.lfo),
+        effects,
+        sources,
+      };
+    });
+  }
+
+  preset(name: string) {
+    return this.#act(({ id }) => loadPreset(id, name));
+  }
+
+  /** Keeps its sound in this browser as a preset, in place of any that has the name. */
+  savePreset(name: string, tags: string[] = []) {
+    return this.#act(({ id }) => insist(id, { type: "preset.save", name, tags }));
+  }
+
+  /** Has a source move a parameter, or with an amount of 0 no longer do so. */
+  modulate(
+    src: string,
+    dst: string,
+    amount: number,
+    { bipolar = false, via = null }: { bipolar?: boolean; via?: string | null } = {},
+  ) {
+    return this.#act(async ({ id }) => {
+      const described = await describe(id);
+      for (const source of via === null ? [src] : [src, via]) {
+        if (!described.sources.includes(source)) {
+          throw new Error(`there is no source "${source}": use one of ${described.sources.join(", ")}`);
+        }
+      }
+      if (!pick(described, dst).modulatable) throw new Error(`${dst} cannot be modulated`);
+      const others = described.routes.filter((r) => r.src !== src || r.dst !== dst);
+      const route: RouteInfo = { src, dst, amount: finite(amount, "amount", -1, 1), bipolar, via };
+      const routes = amount ? [...others, route] : others;
+      const { note } = await insist(id, { type: "mod.set", routes });
+      if (note) throw new Error(note);
+      return routes;
+    });
+  }
+
+  mix(to: Mix) {
+    return this.#act((track) => {
+      setMix(track, to);
+      return trackSaid(this.#info());
+    });
+  }
+
+  /** Has "volume", "pan" or a parameter go from point to point, in place of any automation it has.
+   * With no points it has none. */
+  automate(target: string, points: readonly (readonly [beat: number, value: Setting])[]) {
+    return this.#act(async (track) => {
+      let along: (value: Setting) => number;
+      if (target === "volume") {
+        along = (v) => (finite(v, "volume", QUIETEST, LOUDEST) - QUIETEST) / (LOUDEST - QUIETEST);
+      } else if (target === "pan") along = (v) => (finite(v, "pan", -1, 1) + 1) / 2;
+      else {
+        const param = pick(await describe(track.id), target);
+        along = (v) => travelOf(param, real(param, v));
+      }
+      const made: Point[] = points.map(([at, value]) => ({
+        at: ticks(at, "a point's time"),
+        value: along(value),
+      }));
+      const lane = track.lanes.find((l) => keyOf(l.target) === target);
+      if (lane) edit({ type: "lane.draw", lane: lane.id, start: 0, end: LONGEST, points: made });
+      else if (made.length) {
+        edit({ type: "lane.add", track: track.id, target: targetOf(target), points: made });
+      }
+    });
+  }
+
+  remove() {
+    return this.#act(({ id }) => void edit({ type: "track.remove", track: id }));
+  }
+
+  /** Sends the synth any message there is (crates/protocol). */
+  ask(command: Command) {
+    return this.#act(({ id }) => ask(id, command));
+  }
+}
+
+async function presetList(track: number) {
+  const reply = await ask(track, { type: "preset.list" });
+  if (reply.type !== "presets") throw new Error("the synth did not list its presets");
+  return reply;
+}
+
+async function loadPreset(track: number, name: string) {
+  const { names } = await presetList(track);
+  const wanted = name.toLowerCase();
+  const found = names.find((n) => n === name) ?? names.find((n) => n.toLowerCase() === wanted);
+  if (!found) throw new Error(`there is no preset "${name}": see tern.presets()`);
+  return insist(track, { type: "preset.load", name: found });
+}
+
+/** With `join`, it undoes together with the edit before. */
+function setMix(track: TrackInfo, to: Mix, join = false) {
+  const { gain_db, pan, frozen } = track;
+  const settings = {
+    name: String(to.name ?? track.name),
+    gain_db: to.gainDb === undefined ? gain_db : finite(to.gainDb, "gainDb", QUIETEST, LOUDEST),
+    pan: to.pan === undefined ? pan : finite(to.pan, "pan", -1, 1),
+    mute: Boolean(to.mute ?? track.mute),
+    solo: Boolean(to.solo ?? track.solo),
+    frozen,
+  };
+  edit({ type: "track.set", track: track.id, settings }, join);
+}
+
+function find(which: number | string): Track {
+  const { tracks } = info();
+  const found =
+    tracks.find((t) => t.id === which) ??
+    tracks.find((t) => t.title.toLowerCase() === String(which).toLowerCase());
+  if (found) return new Track(found.id);
+  const says = tracks.map((t) => `${t.id} "${t.title}"`).join(", ") || "none";
+  throw new Error(`there is no track ${JSON.stringify(which)}; there are: ${says}`);
+}
+
+function said() {
+  const { tempo, beats, unit, loop, tracks } = info();
+  const ends = tracks.flatMap((t) => t.clips.map((c) => c.at + c.length));
+  return {
+    name: library.get().now.name,
+    tempo: tempo.map((t) => ({ at: inBeats(t.at), bpm: short(t.bpm) })),
+    meter: `${beats}/${unit}`,
+    beats: inBeats(Math.max(0, ...ends)),
+    loop: loop?.on ? { start: inBeats(loop.start), end: inBeats(loop.end) } : null,
+    tracks: tracks.map(trackSaid),
+  };
+}
+
+const tern = {
+  help: (topic?: string) => guide(topic),
+
+  song: () => inTurn(said),
+  songs: () => inTurn(() => library.get().songs.map((s) => s.name)),
+
+  /** Opens a new song without tracks. What was open is kept. */
+  newSong: (name?: string, { bpm = 120, meter = "4/4" }: { bpm?: number; meter?: string } = {}) =>
+    inTurn(async () => {
+      const [beats, unit] = meter.split("/").map(Number);
+      const empty = {
+        song: {
+          format: 1,
+          tempo: [{ at: 0, bpm: finite(bpm, "bpm", 20, 999) }],
+          meter: [{ at: 0, beats, unit }],
+        },
+      };
+      await newSong(false, name, { song: new TextEncoder().encode(JSON.stringify(empty)) });
+      return said();
+    }),
+
+  openSong: (name: string) =>
+    inTurn(async () => {
+      const { songs } = library.get();
+      const found = songs.find((s) => s.name.toLowerCase() === name.toLowerCase());
+      if (!found) throw new Error(`there is no song "${name}"; there are: ${quoted(songs.map((s) => s.name))}`);
+      await openKept(found);
+      return said();
+    }),
+
+  /** Opens a song file, as text or an object, or the bytes of that or of a MIDI file. */
+  importSong: (what: string | object, name = "Imported") =>
+    inTurn(async () => {
+      const bytes = what instanceof ArrayBuffer || ArrayBuffer.isView(what) || what instanceof Blob;
+      const part = bytes ? (what as BlobPart) : typeof what === "string" ? what : JSON.stringify(what);
+      const warnings = await importFile(new File([part], `${name}.json`));
+      return { ...said(), warnings };
+    }),
+
+  rename: (name: string) => inTurn(() => rename(name)),
+
+  tempo: (bpm: number, at = 0) =>
+    inTurn(() => void edit({ type: "tempo.set", at: ticks(at, "at"), bpm: finite(bpm, "bpm", 20, 999) })),
+
+  /** Has playing repeat a part, or with false not. Exports never do. */
+  loop: (start: number | false, end = 0) =>
+    inTurn(() => {
+      const now = info().loop;
+      if (start !== false) {
+        edit({ type: "loop", start: ticks(start, "start"), end: ticks(end, "end"), on: true });
+      } else if (now) edit({ type: "loop", start: now.start, end: now.end, on: false });
+    }),
+
+  presets: (filter = "") =>
+    inTurn(async () => {
+      const [track] = info().tracks;
+      if (!track) throw new Error("add a track first: await tern.addTrack()");
+      const { names, tags } = await presetList(track.id);
+      const wanted = filter.toLowerCase();
+      const all = names.map((name) => [name, tags[name] ?? []] as const);
+      return Object.fromEntries(all.filter((p) => p.flat().join(" ").toLowerCase().includes(wanted)));
+    }),
+
+  /** Adds a track without clips. */
+  addTrack: ({ preset, ...mix }: Mix & { preset?: string } = {}) =>
+    inTurn(async () => {
+      const [id] = edit({ type: "track.add", after: null });
+      const added = info().tracks.find((t) => t.id === id)!;
+      edit({ type: "clips.remove", clips: added.clips.map((c) => c.id) }, true);
+      try {
+        setMix(added, mix, true);
+        if (preset !== undefined) await loadPreset(added.id, preset);
+      } catch (error) {
+        // All of it is one step.
+        undo();
+        throw error;
+      }
+      return new Track(added.id);
+    }),
+
+  /** A track by its ID or name. */
+  track: (which: number | string) => inTurn(() => find(which)),
+
+  undo: () => inTurn(() => undo()),
+  redo: () => inTurn(() => redo()),
+
+  /** Plays from a beat. */
+  play: (from = 0) =>
+    inTurn(() => {
+      if (!sounding()) {
+        throw new Error('there is no sound until "Tap to start" is clicked; everything else works without');
+      }
+      seek(ticks(from, "from"));
+      play();
+    }),
+  stop: () => inTurn(() => stop()),
+
+  /** These download a file, and return its name. */
+  exportWav: () =>
+    inTurn(async () => {
+      const { file, peak, says } = await exportWav(() => {});
+      return { file, peakDb: peak > 0 ? short(20 * Math.log10(peak)) : null, warnings: says };
+    }),
+  exportMidi: () => inTurn(() => ({ file: exportMidi() })),
+  exportSong: () => inTurn(async () => ({ file: await exportSong() })),
+
+  /** Makes any change there is to the song (crates/song/src/edit.rs), with times in ticks. */
+  edit: (change: Edit) => inTurn(() => edit(change)),
+};
+
+declare global {
+  interface Window {
+    tern: typeof tern;
+  }
+}
+
+/** Call as early as can be: what is asked before `ready` waits for it. */
+export function installTern(ready: Promise<unknown>) {
+  last = ready;
+  window.tern = tern;
+}

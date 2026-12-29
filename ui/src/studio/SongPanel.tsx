@@ -99,7 +99,7 @@ function Panel({ close }: { close: () => void }) {
       making.current = new AbortController();
       setPart(0);
       try {
-        return await exportWav(setPart, making.current.signal);
+        return (await exportWav(setPart, making.current.signal)).says;
       } finally {
         making.current = undefined;
         setPart(undefined);
@@ -128,13 +128,13 @@ function Panel({ close }: { close: () => void }) {
       </div>
       <div className="files" role="group" aria-label="Export this song">
         <span>Export</span>
-        <button type="button" disabled={busy} title="A copy of the song, with its sounds" onClick={() => run(exportSong)}>
+        <button type="button" disabled={busy} title="A copy of the song, with its sounds" onClick={() => run(async () => void (await exportSong()))}>
           Song file
         </button>
         <button type="button" disabled={busy} title="A sound file, 48 kHz and 32-bit float" onClick={wav}>
           WAV
         </button>
-        <button type="button" disabled={busy} title="The notes alone, for other programs" onClick={() => run(exportMidi)}>
+        <button type="button" disabled={busy} title="The notes alone, for other programs" onClick={() => run(() => void exportMidi())}>
           MIDI
         </button>
       </div>
