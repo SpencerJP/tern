@@ -411,6 +411,25 @@ export async function ask(track: number, command: Command): Promise<ServerMessag
   return reply;
 }
 
+/** For the presets when the song has no track to ask. */
+const LONE_TRACK = {
+  song: {
+    format: 1,
+    tempo: [{ at: 0, bpm: 120 }],
+    tracks: [{ id: 1, instrument: { kind: "tern", patch: "" } }],
+  },
+};
+
+/** Every preset there is. */
+export async function listAllPresets(): Promise<ServerMessage> {
+  const [track] = tracksNow().filter((t) => t.patch !== null);
+  if (track) return ask(track.id, { type: "preset.list" });
+  // A new one each time, as presets may have been saved since the last.
+  const mute = await openSilent((await keptPresets()).saved);
+  const file = () => encoder.encode(JSON.stringify(LONE_TRACK));
+  return mute.ask(1, "", file, { type: "preset.list" }).reply;
+}
+
 /** Whether a message was the answer to `ask`. */
 function answered(line: string): boolean {
   if (!asked.size || !line.includes('"seq":')) return false;

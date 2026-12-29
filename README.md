@@ -362,6 +362,7 @@ told about it, and the command says so.
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
 | `cargo xtask studio` | The synth and the studio in a browser, served to this computer |
+| `cargo xtask studio --test` | Builds that page, then runs the examples in its guide for scripts in headless Edge or Chrome |
 | `cargo xtask alone` | Builds and tests Tern from a copy without the studio's code, proving it does not need it. Slow |
 | `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
 | `cargo xtask soak [minutes]` | Random settings, notes and swaps at the engine, with allocation forbidden (default 10 minutes) |
@@ -406,6 +407,9 @@ type `tern.help()`. For example, with [playwright-cli](https://github.com/micros
 playwright-cli open https://spencerjp.github.io/tern/studio/
 playwright-cli eval "() => tern.help()"
 ```
+
+The same guide is at <https://spencerjp.github.io/tern/llms.txt>. `cargo xtask studio --test` runs its examples in
+a headless browser.
 
 The studio can also play a song file into a WAV:
 

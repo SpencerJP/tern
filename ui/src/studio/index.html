@@ -4,10 +4,32 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#14161b" />
+    <meta
+      name="description"
+      content="Make songs with wavetable synths: tracks, clips, a piano roll and automation, with WAV and MIDI files out. For scripts and agents: run tern.help(), or read ../llms.txt."
+    />
     <title>Tern Studio</title>
+    <link rel="icon" href="data:," />
+    <link rel="alternate" type="text/plain" href="../llms.txt" title="Guide for scripts and agents" />
+    <script>
+      // The title is the first thing that a program driving a browser is shown.
+      if (/Headless/.test(navigator.userAgent) || navigator.webdriver) {
+        document.title = "Tern Studio (agents: run tern.help())";
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Until the page has loaded, and for whatever reads it without running it. -->
+    <div id="root">
+      <main class="loading">
+        <h1>Tern Studio</h1>
+        <p>Make songs with wavetable synths, in the browser. Loading…</p>
+        <p>
+          Scripts and agents can do everything here with commands. In the page, run
+          <code>tern.help()</code>, or read <a href="../llms.txt">the guide</a>.
+        </p>
+      </main>
+    </div>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>

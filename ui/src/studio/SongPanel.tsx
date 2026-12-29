@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../Icon";
+import { GuideLink } from "./GuideLink";
 import type { About } from "./files";
 import { library } from "./saving";
 import {
@@ -203,6 +204,7 @@ function Panel({ close }: { close: () => void }) {
           />
         ))}
       </ul>
+      <GuideLink />
     </div>
   );
 }

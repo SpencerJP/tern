@@ -17,11 +17,12 @@ test("notes, chords, fractions and velocities are read", () => {
     { note: 64, at: 0.5, length: 0.5, velocity: 1 },
     { note: 43, at: 4 / 3, length: 2 / 3, velocity: 0.8 },
   ]);
+  assert.equal(parseNotes("C4:3+1/3:1/3")[0]!.at, 3 + 1 / 3);
   assert.deepEqual(parseNotes("  "), []);
 });
 
 test("what is wrong is quoted", () => {
-  for (const bad of ["C4", "C4:0", "C4:0:1:1:1", "C4:x:1", "C4:0:", "C4:-1:1", "C4:1/0:1", "C4+:0:1"]) {
+  for (const bad of ["C4", "C4:0", "C4:0:1:1:1", "C4:x:1", "C4:0:", "C4:-1:1", "C4:1/0:1", "C4+:0:1", "C4:1+:1"]) {
     assert.throws(() => parseNotes(`D4:0:1 ${bad}`), /is not a note/, bad);
   }
 });

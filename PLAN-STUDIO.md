@@ -99,7 +99,7 @@ Quicker checks, in every `cargo xtask check`:
 2. Nothing in `ui/src` outside `ui/src/studio/` may import from it.
 3. Shared code has no "is this the studio?" switch. Where the studio needs something different, it passes it in, as with the socket in 2.6.
 
-**Publishing.** `cargo xtask studio` serves the studio to this computer. `cargo xtask web --pack` builds only the synth, and `cargo xtask studio --pack` adds the studio in its own folder, which leaves the synth's address and files the same. Pushing to `main` publishes both, since 2026-12-26, so that S2 could be tried on a phone. A plain link between the two pages can come then.
+**Publishing.** `cargo xtask studio` serves the studio to this computer. `cargo xtask web --pack` builds only the synth, and `cargo xtask studio --pack` adds the studio in its own folder, which leaves the synth's address the same and only adds pointers to the studio to its page (A2). Pushing to `main` publishes both, since 2026-12-26, so that S2 could be tried on a phone. A plain link between the two pages can come then.
 
 ## 2.3 The song document
 
@@ -350,6 +350,14 @@ Known: an imported wavetable is unpacked on the page's thread while there is no 
 
 ### A2. Finding the guide
 A title that tells headless browsers of `tern.help()`, a link that people can see, a line in the console, text in the page's HTML and `llms.txt`. The guide's examples run as tests.
+
+**Done when:** a program that is given only the address is told of the commands by the first thing it is shown.
+
+**Status:** built 2026-12-30 in `feat/studio`.
+- **Who is told, and how.** `playwright-cli open` prints the title, which in a headless browser says to run `tern.help()`. Whatever reads the HTML without running it finds a few sentences and a link. People have the same link on the start screen and in the list of songs, and a line in the console. Nothing is hidden, since agents are right to distrust text that only they can see. A browser with a window, driven by a program, is not told apart from a person's.
+- **One text.** `guide.ts` holds the guide. The build writes `llms.txt` from it, beside the synth's page.
+- **The synth's page** gets the same pointers to the studio, added by the studio's build to the packed copy (`beside.html`). Its source and `cargo xtask web` know nothing of them.
+- **Tested.** `cargo xtask studio --test` runs every example in the guide in a headless Edge or Chrome, and compares its lists of commands with those there are. It is run by hand at the end of a milestone, not by `check`, as it builds the page first.
 
 ### A3. Hearing without ears
 `tern.analyze()`: loudness, pitch, brightness and clicks, for the song and each track. Links with a song in them, if they are still wanted.

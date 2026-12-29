@@ -24,11 +24,14 @@ export function pitch(name: string | number): number {
   );
 }
 
-/** A number, or a fraction such as 1/3. */
+/** A number, a fraction such as 1/3, or a sum of those such as 3+1/3. */
 function beats(text: string): number {
-  const [, over, under] = /^(\d*\.?\d+)\/(\d*\.?\d+)$/.exec(text) ?? [];
-  if (over) return Number(over) / Number(under);
-  return /^\d*\.?\d+$/.test(text) ? Number(text) : NaN;
+  let sum = 0;
+  for (const part of text.split("+")) {
+    const [, over, under = 1] = /^(\d*\.?\d+)(?:\/(\d*\.?\d+))?$/.exec(part) ?? [];
+    sum += over ? Number(over) / Number(under) : NaN;
+  }
+  return sum;
 }
 
 /** Reads notes written as `NOTE:START:LENGTH[:VELOCITY]`, with spaces or commas between them. Notes

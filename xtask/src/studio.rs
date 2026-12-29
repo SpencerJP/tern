@@ -58,7 +58,31 @@ pub fn pack() -> Result {
     ] {
         fs::copy(root().join(&from), out.join(to)).map_err(|e| format!("{from}: {e}"))?;
     }
+    let guide = ["src/studio/writeGuide.ts", "../target/web/llms.txt"];
+    run(node(), guide)?;
+    // Points from the synth's page to the studio, in the packed copy alone.
+    let page = root().join("target/web/index.html");
+    let fail = |e| format!("the synth's page: {e}");
+    let html = fs::read_to_string(&page).map_err(fail)?;
+    let beside = fs::read_to_string(root().join("ui/src/studio/beside.html")).map_err(fail)?;
+    let (body, end) = html
+        .rsplit_once("  </body>")
+        .ok_or("the synth's page has no end")?;
+    fs::write(&page, format!("{body}{beside}  </body>{end}")).map_err(fail)?;
     web::notices("tern-studio", &out)
+}
+
+/// Node, which reads TypeScript by itself.
+fn node() -> Command {
+    let mut command = Command::new("node");
+    command.current_dir(root().join("ui"));
+    command
+}
+
+/// Runs the examples in the studio's guide for scripts, in a browser.
+pub fn try_guide() -> Result {
+    pack()?;
+    run(node(), ["src/studio/tryGuide.ts", "../target/web"])
 }
 
 pub fn serve() -> Result {
@@ -114,11 +138,8 @@ pub fn check() -> Result {
             ));
         }
     }
-    // Node reads TypeScript by itself, so these need no test runner.
-    let mut tests = Command::new("node");
-    tests.current_dir(&ui);
-    let args = ["--test", "--test-reporter=dot", "src/studio/*.test.ts"];
-    run(tests, args)
+    let tests = ["--test", "--test-reporter=dot", "src/studio/*.test.ts"];
+    run(node(), tests)
 }
 
 /// Adds every file under a folder, leaving out what builds make.

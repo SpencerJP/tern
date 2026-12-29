@@ -6,6 +6,7 @@ import { title } from "../layout";
 import { MidiButton } from "../MidiButton";
 import { Piano } from "../Piano";
 import { Presets } from "../Presets";
+import { GuideLink } from "./GuideLink";
 import { type Actions, actions, attempt } from "./actions";
 import { barOf, type ClipActions, clipActions, describeClips, placeOf } from "./clips";
 import { roofOf } from "./drawSong";
@@ -33,9 +34,12 @@ function Start({ onStart }: { onStart: () => Promise<void> }) {
     );
   };
   return (
-    <button type="button" className="start" disabled={busy} onClick={start}>
-      {says}
-    </button>
+    <>
+      <button type="button" className="start" disabled={busy} onClick={start}>
+        {says}
+      </button>
+      <GuideLink />
+    </>
   );
 }
 

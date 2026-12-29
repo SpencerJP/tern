@@ -8,7 +8,7 @@ import { guide } from "./guide";
 import { keyOf, LOUDEST, QUIETEST, targetOf, travelOf } from "./lanes";
 import { nameOf } from "./draw";
 import { parseNotes, pitch, type TypedNote, VELOCITY } from "./notation";
-import { ask, play, seek, sounding, stop } from "./player";
+import { ask, listAllPresets, play, seek, sounding, stop } from "./player";
 import { library } from "./saving";
 import { edit, notesOf, redo, song, TICKS, undo } from "./song";
 import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename } from "./songs";
@@ -311,14 +311,14 @@ class Track {
   }
 }
 
-async function presetList(track: number) {
-  const reply = await ask(track, { type: "preset.list" });
+async function presetList() {
+  const reply = await listAllPresets();
   if (reply.type !== "presets") throw new Error("the synth did not list its presets");
   return reply;
 }
 
 async function loadPreset(track: number, name: string) {
-  const { names } = await presetList(track);
+  const { names } = await presetList();
   const wanted = name.toLowerCase();
   const found = names.find((n) => n === name) ?? names.find((n) => n.toLowerCase() === wanted);
   if (!found) throw new Error(`there is no preset "${name}": see tern.presets()`);
@@ -417,9 +417,7 @@ const tern = {
 
   presets: (filter = "") =>
     inTurn(async () => {
-      const [track] = info().tracks;
-      if (!track) throw new Error("add a track first: await tern.addTrack()");
-      const { names, tags } = await presetList(track.id);
+      const { names, tags } = await presetList();
       const wanted = filter.toLowerCase();
       const all = names.map((name) => [name, tags[name] ?? []] as const);
       return Object.fromEntries(all.filter((p) => p.flat().join(" ").toLowerCase().includes(wanted)));
@@ -482,4 +480,5 @@ declare global {
 export function installTern(ready: Promise<unknown>) {
   last = ready;
   window.tern = tern;
+  console.info("Everything here can be done from this console. Type tern.help()");
 }
