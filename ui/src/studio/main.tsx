@@ -3,7 +3,10 @@ import { installKeyboardRouting } from "../keyboard";
 import { fontsReady } from "../fonts";
 import "../style.css";
 import { installSecondFingerTaps } from "../touch";
+import { useOnly } from "./feature";
+import { features } from "./features";
 import { followFrozen } from "./freeze";
+import { addGuides } from "./guide";
 import { followMatched } from "./matching";
 import { complain, followSong, startSound } from "./player";
 import { followKeys } from "./record";
@@ -13,10 +16,14 @@ import { Studio } from "./Studio";
 import { installTern } from "./tern";
 import "./studio.css";
 
+useOnly(features);
+addGuides(features);
+
 async function openSaved() {
   await loadCode();
   followSong();
   followFrozen();
+  for (const { start } of features) start?.();
   followMatched((error) => complain(`could not match: ${saying(error)}`));
   const lost = await openLast();
   return (await openLinked()) || lost;

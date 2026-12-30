@@ -20,7 +20,7 @@ pub fn setup() -> Result {
         }
         println!("ok {name}");
     }
-    install_packages()?;
+    install_packages(&root().join("ui"))?;
     build::build_ui()?;
     println!("setup complete; try `cargo xtask test`");
     Ok(())

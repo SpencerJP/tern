@@ -2,7 +2,6 @@
 // playhead is. It also stands in for the socket that the synth's own parts talk through, a new one
 // for each track they are shown, so those need not know that they are in the studio. See worklet.js.
 
-import { byNote } from "./drums";
 import { listPresets, type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
 import type { Command, ServerMessage } from "../generated/protocol";
@@ -11,10 +10,11 @@ import { changed, keepSound, library, save } from "./saving";
 import { settings } from "./settings";
 import type { SongInfo, TrackInfo } from "./generated/song";
 import { openSilent, type Silent } from "./silent";
-import { forgetLanes, keyOf, showLane } from "./lanes";
+import { keyOf } from "./lanes";
 import {
   automation,
   beatsIn,
+  byNote,
   edit,
   follow,
   played,
@@ -112,7 +112,7 @@ function open(track: number) {
         if (type !== "preset.load") presetList = undefined;
       } else if (text.includes('"type":"note.')) to = aim(text, track);
       else if (text.includes('"type":"gesture.begin"')) {
-        showLane(track, (JSON.parse(text) as { id: string }).id);
+        touch(track, (JSON.parse(text) as { id: string }).id);
       }
       post({ to: "synth", track: to, bytes: encoder.encode(text) });
     },
@@ -137,6 +137,16 @@ function show(track: number) {
   link.onopen?.();
   // Forgets where modulation had the other track's knobs.
   old.onclose?.();
+}
+
+const touching = new Set<(track: number, key: string) => void>();
+
+/** Hears of each control that someone takes hold of: "volume", "pan" or a parameter's ID. */
+export const hearTouches = (listener: (track: number, key: string) => void) =>
+  void touching.add(listener);
+
+export function touch(track: number, key: string) {
+  for (const listener of touching) listener(track, key);
 }
 
 let key: ((key: Key) => void) | undefined;
@@ -687,14 +697,28 @@ async function keptPresets() {
 /** For what is to be heard past the mixer, once there is sound. */
 export const speakers = () => context;
 
+let stopOther: (() => void) | undefined;
+const hushing = new Set<() => void>();
+
+/** What ends the thing that is heard in place of the song, if there is one. */
+export const inPlace = {
+  subscribe(listener: () => void) {
+    hushing.add(listener);
+    return () => void hushing.delete(listener);
+  },
+  get: () => stopOther,
+};
+
 /** Has the song play on unheard while something else is heard in its place, or not. */
-export function hush(on: boolean) {
+export function hush(stop: (() => void) | undefined) {
+  stopOther = stop;
+  for (const listener of hushing) listener();
   if (!output || !context) return;
   const { gain } = output;
   const { currentTime: now } = context;
   gain.cancelScheduledValues(now);
   gain.setValueAtTime(gain.value, now);
-  gain.linearRampToValueAtTime(on ? 0 : 1, now + HUSH_SECONDS);
+  gain.linearRampToValueAtTime(stop ? 0 : 1, now + HUSH_SECONDS);
 }
 
 /** Whether there is sound yet. */
@@ -761,7 +785,6 @@ function sendWhole(tracks: readonly TrackInfo[]) {
   from = 0;
   places = [];
   setTaken([]);
-  forgetLanes();
   peaks.clear();
   holding.clear();
   leaving.clear();

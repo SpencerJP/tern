@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { everything, manual } from "./guide.ts";
+import "./loadGuides.ts";
 
 const BROWSERS = [
   process.env.TERN_BROWSER ?? "",

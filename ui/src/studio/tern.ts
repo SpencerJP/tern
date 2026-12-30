@@ -2,102 +2,44 @@
 // does what the buttons do, by the same code, so what it changes is seen at once and can be undone.
 // None of it needs sound. See guide.ts for what it tells its users.
 
-import type { Command, ParamInfo, RouteInfo, ServerMessage } from "../generated/protocol";
-import type { ClipInfo, Edit, Point, SongInfo, TrackInfo } from "./generated/song";
+import type { Command, ParamInfo, RouteInfo } from "../generated/protocol";
+import type { ClipInfo, Edit, SongInfo, TrackInfo } from "./generated/song";
+import {
+  alone,
+  describe,
+  finite,
+  inBeats,
+  inTicks,
+  inTurn,
+  LONGEST,
+  type Notes,
+  noOther,
+  offNote,
+  pick,
+  plain,
+  quoted,
+  real,
+  type Setting,
+  short,
+  ticks,
+  waitFor,
+} from "./asking";
+import { type Commands, features } from "./feature";
 import { guide } from "./guide";
-import { keyOf, LOUDEST, panAt, QUIETEST, realAt, targetOf, travelOf, volumeAt } from "./lanes";
+import { keyOf, LOUDEST, QUIETEST, realAt, travelOf, volumeAt } from "./lanes";
 import { nameOf } from "./draw";
-import { parseNotes, pitch, type TypedNote, VELOCITY } from "./notation";
-import { analyze, analyzeReference, compare, together, withNotes } from "./analysis";
+import { analyze, together } from "./analysis";
 import { ask, flush, listAllPresets, play, seek, sounding, stop, wholeSong, wholeTrack } from "./player";
 import { match } from "./matching";
-import {
-  addReference,
-  findReference,
-  openReferences,
-  type Part,
-  type Reference as Kept,
-  removeReference,
-  setPart,
-} from "./references";
 import { library } from "./saving";
 import { edit, notesOf, redo, song, TICKS, undo } from "./song";
-import { type Progress, seek as nearer } from "./seeking";
-import { addVariant, inUse, keepVariant, useVariant, variantsOf } from "./variants";
 import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename, shareSong } from "./songs";
 
-type Described = Extract<ServerMessage, { type: "described" }>;
-/** A number, or the name of a choice, or whether a switch is on. */
-type Setting = number | string | boolean;
 type Mix = Partial<{ name: string; gainDb: number; pan: number; mute: boolean; solo: boolean }>;
 
-/** As `crates/song`: the last moment of a song. */
-const LONGEST = 1 << 28;
-
-let last: Promise<unknown> = Promise.resolve();
-
-/** Does one thing at a time, in the order they were asked for, even if nobody waited. The first waits
- * for the page to have its song. */
-function inTurn<T>(act: () => T | Promise<T>): Promise<T> {
-  const done = last.then(act);
-  last = done.catch(() => {});
-  return done;
-}
-
 const info = (): SongInfo => song.get()!.info;
-/** Fine enough that a third of a beat comes back as what it was. */
-const short = (value: number) => Math.round(value * 1e4) / 1e4;
-const inBeats = (ticks: number) => short(ticks / TICKS);
-const quoted = (names: readonly string[]) => names.map((n) => `"${n}"`).join(", ");
-
-function ticks(beats: unknown, what: string): number {
-  const at = Math.round(Number(beats) * TICKS);
-  if (typeof beats === "number" && at >= 0 && at <= LONGEST) return at;
-  throw new Error(`${what} must be a number of beats from 0, not ${JSON.stringify(beats)}`);
-}
-
-function finite(value: unknown, what: string, low: number, high: number): number {
-  if (typeof value === "number" && value >= low && value <= high) return value;
-  throw new Error(`${what} must be a number from ${low} to ${high}, not ${JSON.stringify(value)}`);
-}
-
-/** A misspelt option would otherwise do nothing, and nobody would know. */
-function noOther(rest: object, options: string) {
-  const [first] = Object.keys(rest);
-  if (first !== undefined) throw new Error(`there is no option "${first}": there is ${options}`);
-}
-
 /** Ticks in a bar. */
 const bar = () => (info().beats * 4 * TICKS) / info().unit;
-
-/** What a parameter is to be, as the synth counts it. */
-function real(param: ParamInfo, value: Setting): number {
-  const { id, choices, min, max } = param;
-  if (typeof value === "string" && choices.length) {
-    const found = choices.findIndex((c) => c.toLowerCase() === value.trim().toLowerCase());
-    if (found >= 0) return found;
-    throw new Error(`${id} has no "${value}": it can be ${quoted(choices)}`);
-  }
-  return finite(typeof value === "boolean" ? Number(value) : value, id, min, max);
-}
-
-/** The other way round. */
-const plain = ({ choices, value }: ParamInfo): Setting => choices[value] ?? short(value);
-
-function pick(described: Described, id: string): ParamInfo {
-  const found = described.params.find((p) => p.id === id);
-  if (found) return found;
-  const part = id.split(".").at(-1)!.toLowerCase();
-  const near = described.params.filter((p) => p.id.includes(part)).slice(0, 8);
-  const says = near.length ? `; did you mean ${near.map((p) => p.id).join(", ")}?` : "";
-  throw new Error(`there is no parameter "${id}"${says} See track.params("filter1")`);
-}
-
-async function describe(track: number): Promise<Described> {
-  const reply = await ask(track, { type: "describe" });
-  if (reply.type !== "described") throw new Error("the synth did not describe itself");
-  return reply;
-}
 
 /** How far something moves a parameter: a share of its travel, or in the parameter's own unit. */
 type Amount = number | { semitones: number } | { hz: number } | { db: number } | { to: number };
@@ -129,17 +71,6 @@ function reaching(route: RouteInfo, params: readonly ParamInfo[]) {
   return { ...route, reach: real.sort((a, b) => a - b) };
 }
 
-/** Says so if any of these parameters are of a part that is off, and so do nothing yet. */
-function offNote(params: readonly ParamInfo[], ids: readonly string[]) {
-  const off = params.filter((p) => {
-    const part = p.id.slice(0, -"on".length);
-    return p.id.endsWith(".on") && !p.value && ids.some((id) => id !== p.id && id.startsWith(part));
-  });
-  if (!off.length) return {};
-  const says = off.map((p) => `"${p.id}": true`).join(", ");
-  return { note: `not heard while the part it is in is off: set({ ${says} })` };
-}
-
 /** For commands that say what they could not do, but not as an error. */
 async function insist(track: number, command: Command) {
   const reply = await ask(track, command);
@@ -167,80 +98,6 @@ const trackSaid = (track: TrackInfo) => ({
   automated: track.lanes.map((lane) => keyOf(lane.target)),
 });
 
-type Notes = string | readonly TypedNote[];
-
-/** Notes as they are typed, in ticks. */
-const inTicks = (what: Notes) =>
-  (typeof what === "string" ? parseNotes(what) : [...what]).map((n) => ({
-    at: ticks(n.at, "a note's start"),
-    length: Math.max(1, ticks(n.length, "a note's length")),
-    note: pitch(n.note),
-    velocity: finite(n.velocity ?? VELOCITY, "a note's velocity", 0.01, 1),
-  }));
-
-/** The track by itself as a song file: with its own notes, or with these from the song's start. */
-async function alone(track: TrackInfo, notes?: Notes): Promise<Uint8Array> {
-  await flush();
-  const file = wholeTrack(track);
-  if (notes === undefined) return file;
-  return withNotes(new TextDecoder().decode(file), inTicks(notes));
-}
-
-/** The variations of a track's sound. */
-function variantsSaid(track: TrackInfo) {
-  const used = inUse(track);
-  return variantsOf(track).map((v) => ({
-    name: v.name,
-    preset: v.preset || null,
-    inUse: v.patch === used?.patch,
-  }));
-}
-
-const referenceSaid = ({ name, seconds, start, length }: Kept) => ({
-  name,
-  seconds: short(seconds),
-  start: short(start),
-  length: short(length),
-});
-
-/** A recording that this browser keeps, to compare with. Its times are in seconds. */
-class Reference {
-  readonly name: string;
-
-  constructor(name: string) {
-    this.name = name;
-  }
-
-  info() {
-    return inTurn(async () => referenceSaid(await findReference(this.name)));
-  }
-
-  /** Measures the part of it that counts. */
-  analyze() {
-    return inTurn(async () => analyzeReference(await findReference(this.name)));
-  }
-
-  /** Has the browser forget it. */
-  remove() {
-    return inTurn(async () => removeReference((await findReference(this.name)).id));
-  }
-}
-
-type Match = {
-  notes?: Notes;
-  params?: string | readonly string[];
-  seconds?: number;
-  name?: string;
-  progress?: (now: Progress) => void;
-  signal?: AbortSignal;
-};
-
-function keptAs(reference: Reference | string, asker: string) {
-  const name = reference instanceof Reference ? reference.name : reference;
-  if (typeof name !== "string") throw new Error(`${asker}() takes a reference, or the name of one`);
-  return findReference(name);
-}
-
 /** One track of the open song. Its ID and name are what is seen of it where only plain values are. */
 class Track {
   readonly id: number;
@@ -262,6 +119,16 @@ class Track {
 
   #act<T>(act: (track: TrackInfo) => T | Promise<T>): Promise<T> {
     return inTurn(() => act(this.#info()));
+  }
+
+  /** Gives every track the commands of a feature. */
+  static add(commands: NonNullable<Commands["track"]>) {
+    for (const [name, act] of Object.entries(commands)) {
+      const value = function (this: Track, ...what: unknown[]) {
+        return this.#act((track) => act({ track, now: () => this.#info() }, ...what));
+      };
+      Object.defineProperty(Track.prototype, name, { value });
+    }
   }
 
   info() {
@@ -384,48 +251,20 @@ class Track {
     return this.#act(({ id }) => insist(id, { type: "preset.save", name, tags }));
   }
 
-  /** Copies its sound, and has it play the copy from now on. */
-  variant(name?: string) {
-    return this.#act(async ({ id }) => {
-      await addVariant(id, name);
-      return variantsSaid(this.#info());
-    });
-  }
-
-  variants() {
-    return this.#act(variantsSaid);
-  }
-
-  /** Has it play another of its variations. */
-  use(name: string) {
-    return this.#act(async ({ id }) => {
-      await useVariant(id, name);
-      return variantsSaid(this.#info());
-    });
-  }
-
-  /** Has it play one of its variations, and drops the others. */
-  keep(name: string) {
-    return this.#act(async ({ id }) => {
-      await keepVariant(id, name);
-      return variantsSaid(this.#info());
-    });
-  }
-
-  /** Has its variations and the reference heard as loud as the quietest of them, or no longer. Returns
-   * how loud each is, and how far it is turned down. */
+  /** Has its variations, and what features play beside them, heard as loud as the quietest of them, or
+   * no longer. Returns how loud each is, and how far it is turned down. */
   matchLoudness(on = true) {
     return this.#act(async ({ id }) => {
       const matched = await match(id, Boolean(on));
       if (!matched) return null;
-      const { loudness, reference, level } = matched;
+      const { loudness, others, level } = matched;
       const said = (l: number | null) => ({
         loudness: l === null ? null : short(l),
         turnedDb: l === null || level === null ? 0 : short(level - l),
       });
       return {
         variants: Object.fromEntries([...loudness].map(([name, l]) => [name, said(l)])),
-        reference: reference === null ? null : said(reference),
+        ...Object.fromEntries([...others].map(([name, l]) => [name, l === null ? null : said(l)])),
       };
     });
   }
@@ -486,82 +325,10 @@ class Track {
     });
   }
 
-  /** How near it is to a reference, from its first note, or with these notes instead of its own. With
-   * `detail`, also where in time and pitch the two differ. */
-  compare(
-    reference: Reference | string,
-    { notes, detail = false, ...rest }: { notes?: Notes; detail?: boolean } = {},
-  ) {
-    return this.#act(async (track) => {
-      noOther(rest, "notes, detail");
-      return compare(await alone(track, notes), await keptAs(reference, "compare"), detail);
-    });
-  }
-
-  /** Looks for settings of these parameters that bring it nearer to a reference, and makes the best a
-   * variation. */
-  match(
-    reference: Reference | string,
-    { notes, params, seconds, name, progress, signal, ...rest }: Match = {},
-  ) {
-    return this.#act(async (track) => {
-      noOther(rest, "notes, params, seconds, name, progress, signal");
-      const kept = await keptAs(reference, "match");
-      const named = typeof params === "string" ? [params] : params;
-      return nearer(track.id, kept, {
-        params: named,
-        seconds: seconds === undefined ? undefined : finite(seconds, "seconds", 1, 600),
-        name,
-        progress,
-        signal,
-        file: () => alone(this.#info(), notes),
-      });
-    });
-  }
-
   mix(to: Mix) {
     return this.#act((track) => {
       setMix(track, to);
       return trackSaid(this.#info());
-    });
-  }
-
-  /** Has "volume", "pan" or a parameter go from point to point, in place of any automation it has.
-   * With an empty list it has none, and without one nothing changes. Returns the points there are. */
-  automate(target: string, points?: readonly (readonly [beat: number, value: Setting])[]) {
-    return this.#act(async (track) => {
-      let along: (value: Setting) => number;
-      let back: (value: number) => Setting;
-      let note = {};
-      if (target === "volume") {
-        along = (v) => (finite(v, "volume", QUIETEST, LOUDEST) - QUIETEST) / (LOUDEST - QUIETEST);
-        back = volumeAt;
-      } else if (target === "pan") {
-        along = (v) => (finite(v, "pan", -1, 1) + 1) / 2;
-        back = panAt;
-      } else {
-        const described = await describe(track.id);
-        const param = pick(described, target);
-        along = (v) => travelOf(param, real(param, v));
-        back = (v) => plain({ ...param, value: param.choices.length ? Math.round(realAt(param, v)) : realAt(param, v) });
-        note = offNote(described.params, [target]);
-      }
-      const said = () => {
-        const now = this.#info().lanes.find((l) => keyOf(l.target) === target)?.points ?? [];
-        const rounded = (v: Setting) => (typeof v === "number" ? Math.round(v * 100) / 100 : v);
-        return { points: now.map((p) => [inBeats(p.at), rounded(back(p.value))]), ...note };
-      };
-      if (!points) return said();
-      const made: Point[] = points.map(([at, value]) => ({
-        at: ticks(at, "a point's time"),
-        value: along(value),
-      }));
-      const lane = track.lanes.find((l) => keyOf(l.target) === target);
-      if (lane) edit({ type: "lane.draw", lane: lane.id, start: 0, end: LONGEST, points: made });
-      else if (made.length) {
-        edit({ type: "lane.add", track: track.id, target: targetOf(target), points: made });
-      }
-      return said();
     });
   }
 
@@ -740,30 +507,6 @@ const tern = {
   /** A track by its ID or name. */
   track: (which: number | string) => inTurn(() => find(which)),
 
-  /** Keeps the bytes of an audio file to compare with, or finds one that is kept by its name. `start`
-   * and `length` say which part of it counts, in seconds. */
-  reference: (
-    what: string | ArrayBuffer | ArrayBufferView | Blob,
-    { name, start, length, ...rest }: Part & { name?: string } = {},
-  ) =>
-    inTurn(async () => {
-      noOther(rest, "name, start, length");
-      if (typeof what === "string") {
-        const found = await findReference(what);
-        if (start !== undefined || length !== undefined) await setPart(found.id, { start, length });
-        return new Reference(found.name);
-      }
-      if (!(what instanceof ArrayBuffer || ArrayBuffer.isView(what) || what instanceof Blob)) {
-        throw new Error("reference() takes the bytes of an audio file, or the name of one that is kept");
-      }
-      const called = name ?? (what instanceof File ? what.name : "Reference");
-      const added = await addReference(new Blob([what as BlobPart]), String(called), { start, length });
-      return new Reference(added.name);
-    }),
-
-  /** The references that this browser keeps. */
-  references: () => inTurn(async () => (await openReferences()).map(referenceSaid)),
-
   undo: () => inTurn(() => undo()),
   redo: () => inTurn(() => redo()),
 
@@ -815,7 +558,13 @@ declare global {
 
 /** Call as early as can be: what is asked before `ready` waits for it. */
 export function installTern(ready: Promise<unknown>) {
-  last = ready;
+  waitFor(ready);
+  for (const { commands = {} } of features()) {
+    for (const [name, act] of Object.entries(commands.page ?? {})) {
+      Object.assign(tern, { [name]: (...what: unknown[]) => inTurn(() => act(...what)) });
+    }
+    Track.add(commands.track ?? {});
+  }
   window.tern = tern;
   console.info("Everything here can be done from this console. Type tern.help()");
 }

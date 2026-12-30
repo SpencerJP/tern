@@ -1,13 +1,13 @@
 // A recording to hold a track's sound against: its wave, the part that counts, and how near the track is.
 
 import { type PointerEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Icon } from "../Icon";
-import { compare } from "./analysis";
-import { Field, Press } from "./controls";
-import { begin, readColours } from "./draw";
+import { Icon } from "../../../Icon";
+import { compare } from "./comparing";
+import { Field, Press } from "../../controls";
+import { begin, readColours } from "../../draw";
 import { followReference, hearing, playReference, stopReference } from "./hearing";
-import { matching, referenceTrim } from "./matching";
-import { flush, wholeTrack } from "./player";
+import { matching, trimOf } from "../../matching";
+import { flush, wholeTrack } from "../../player";
 import {
   addReference,
   BLOCK,
@@ -16,15 +16,15 @@ import {
   hear,
   LONGEST_PART,
   openReferences,
+  prefs,
   type Reference,
   references,
   removeReference,
   setPart,
 } from "./references";
 import { SECONDS, seek } from "./seeking";
-import { set } from "./settings";
-import { song } from "./song";
-import { saying } from "./songs";
+import { song } from "../../song";
+import { saying } from "../../songs";
 
 const FILES = "audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aiff";
 /** How near an edge of the part a finger or the mouse has to be to take it, in pixels. */
@@ -70,7 +70,7 @@ function refuse(why: string) {
 }
 
 async function take(file: File) {
-  set({ reference: true });
+  prefs.set({ reference: true });
   refuse("");
   await addReference(file, file.name).catch((error: unknown) => refuse(saying(error)));
 }
@@ -138,7 +138,7 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
   const playing = useSyncExternalStore(hearing.subscribe, hearing.get);
   const plays = playing?.id === id && !playing.instead;
   useSyncExternalStore(matching.subscribe, matching.get);
-  const db = referenceTrim(track?.id);
+  const db = trimOf("reference", track?.id);
   const fail = (error: unknown) => setSays({ wrong: true, text: saying(error) });
 
   useEffect(() => {

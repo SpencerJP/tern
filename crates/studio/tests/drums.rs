@@ -431,7 +431,7 @@ fn a_new_tern_pad_is_silent_until_its_synth_is_made() {
 /// The page's list of our sounds is written out, so it is checked here.
 #[test]
 fn the_page_offers_every_sound() {
-    let page = include_str!("../../../ui/src/studio/kits.ts");
+    let page = include_str!("../../../ui/src/studio/features/drums/kits.ts");
     for sound in SOUNDS {
         assert!(page.contains(&format!("[\"{sound}\"")), "{sound}");
     }

@@ -5,10 +5,10 @@ import { Icon, type IconName } from "../Icon";
 import { attempt } from "./actions";
 import type { Settings, TrackInfo } from "./generated/song";
 import { hueOf } from "./drawSong";
-import { KITS } from "./kits";
-import { panAt, showLane, side, valueAt, volumeAt } from "./lanes";
+import { Place } from "./Place";
+import { panAt, side, valueAt, volumeAt } from "./lanes";
 import { type Freezing, freezing } from "./freeze";
-import { audioLoad, takenOver, takePeaks } from "./player";
+import { audioLoad, takenOver, takePeaks, touch } from "./player";
 import { set as prefer, useSettings } from "./settings";
 import { choose } from "./song";
 import { startReorder } from "./reorder";
@@ -239,7 +239,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
             shown={`${loudness(gain_db)} dB`}
             range={[LOW, HIGH, 0.5]}
             usual={0}
-            onBegin={() => showLane(id, "volume")}
+            onBegin={() => touch(id, "volume")}
             onChange={(db, join) => set({ gain_db: db <= LOW ? SILENT : db }, join)}
           />
         </div>
@@ -251,7 +251,7 @@ function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: s
           shown={side(pan)}
           range={[-1, 1, 0.02]}
           usual={0}
-          onBegin={() => showLane(id, "pan")}
+          onBegin={() => touch(id, "pan")}
           // Close to the middle is the middle.
           onChange={(to, join) => set({ pan: Math.abs(to) < 0.05 ? 0 : to }, join)}
         />
@@ -296,22 +296,19 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
     const settings = track && { ...settingsOf(track), frozen: !track.frozen };
     if (settings) attempt({ type: "track.set", track: chosen, settings });
   };
-  const add = (drums = false) => {
+  const add = () => {
     const after = at < 0 ? null : chosen;
-    const [made] = attempt({ type: "track.add", after, pads: drums ? [...KITS[0]!.pads] : null });
+    const [made] = attempt({ type: "track.add", after, pads: null });
     if (made !== undefined) choose(made);
   };
   return (
     <section className="tracks" aria-label="Tracks" ref={list}>
       <div className="acts">
-        <button type="button" className="quiet" title="Add a synth track under this one" onClick={() => add()}>
+        <button type="button" className="quiet" title="Add a synth track under this one" onClick={add}>
           <Icon name="add" />
           Track
         </button>
-        <button type="button" className="quiet" title="Add a drum track under this one" onClick={() => add(true)}>
-          <Icon name="add" />
-          Drums
-        </button>
+        <Place name="tracks" track={track} />
         <button
           type="button"
           className="quiet"

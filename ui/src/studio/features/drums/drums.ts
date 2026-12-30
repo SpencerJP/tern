@@ -1,10 +1,18 @@
 // What the parts of a drum track's screens share: which pad is being worked on, and how to play one.
 
 import { useSyncExternalStore } from "react";
-import { noteOff, noteOn } from "../connection";
-import { attempt } from "./actions";
-import type { Pad } from "./generated/song";
-import { transport } from "./player";
+import { noteOff, noteOn } from "../../../connection";
+import { attempt } from "../../actions";
+import type { Pad } from "../../generated/song";
+import { transport } from "../../player";
+import { kept } from "../../settings";
+
+export const prefs = kept("drums", {
+  /** Whether the notes are shown on the piano roll, to place them off the steps. */
+  roll: false,
+  /** Which value of a step the bars under the grid show. */
+  value: "velocity" as "velocity" | "pitch" | "chance",
+});
 
 /** As `crates/song`: the notes that pads can be on. */
 export const LOWEST = 36;
@@ -43,10 +51,6 @@ export function hearPad(note: number, velocity = 0.8) {
 /** Changes a pad. With `join`, it undoes together with the change before. */
 export const setPad = (track: number, pad: Pad, join = false, note = pad.note) =>
   attempt({ type: "pad.set", track, note, pad }, join);
-
-/** The pads by their notes, as the computer's keys play them. The list of them may be in another
- * order, which is the player's own. */
-export const byNote = (pads: readonly Pad[]) => [...pads].sort((a, b) => a.note - b.note);
 
 /** Puts the pad that was at `from` in the list at `to`. */
 export function movePad(track: number, pads: readonly Pad[], from: number, to: number) {

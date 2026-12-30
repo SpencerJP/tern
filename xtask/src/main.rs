@@ -25,6 +25,8 @@ cargo xtask <command>
   studio              the synth and the studio in a browser, served to this computer
   studio --pack       write both to target/web, for a web host
   studio --test       that, then run the studio's guide for scripts in a browser
+  studio --without <feature>
+                      build that page in a copy with a feature taken out
   ui                  start the UI dev server (for Tern Dev, or a browser)
   gen                 rewrite the UI's types from the Rust protocol
   check               formatting, lints, TypeScript types, dependency rules
@@ -62,6 +64,7 @@ fn main() -> ExitCode {
         ["studio"] => studio::serve(),
         ["studio", "--pack"] => studio::pack(),
         ["studio", "--test"] => studio::try_guide(),
+        ["studio", "--without", feature] => studio::without(feature),
         ["gen"] => build::gen_types(),
         ["check"] => checks::check(),
         ["test"] => checks::test(),

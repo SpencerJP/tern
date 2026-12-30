@@ -1,7 +1,7 @@
 // The song as the page has it. The document itself is in song.wasm (crates/song), on this thread
 // and not the audio one. What changes in it goes to whoever listens: the player and the disk.
 
-import type { ClipInfo, Edit, SongInfo, SongReply, Tempo, TrackInfo } from "./generated/song";
+import type { ClipInfo, Edit, Pad, SongInfo, SongReply, Tempo, TrackInfo } from "./generated/song";
 
 /** As `crates/song`: ticks in a quarter note. */
 export const TICKS = 960;
@@ -91,6 +91,10 @@ export class Notes {
     return low;
   }
 }
+
+/** The pads by their notes, as the computer's keys play them. The list of them may be in another
+ * order, which is the player's own. */
+export const byNote = (pads: readonly Pad[]) => [...pads].sort((a, b) => a.note - b.note);
 
 export type SongState = {
   info: SongInfo;

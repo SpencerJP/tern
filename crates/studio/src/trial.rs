@@ -1,5 +1,6 @@
 //! Tries settings of a track's sound and says how near each comes to a recording. A page does this on
-//! workers, each with its own copy of this module, and chooses what to try next (ui/src/studio/searching.ts).
+//! workers, each with its own copy of this module, and chooses what to try next
+//! (ui/src/studio/features/reference/searching.ts).
 //! It writes a song file of one track into `bounce_input` and the recording into `bounce_reference`, calls
 //! `trial_open`, and then `trial_score` for each try.
 

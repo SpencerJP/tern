@@ -1,9 +1,9 @@
 // What a pad can be given: the kits that come with the studio, our own sounds and Tern's presets.
 
-import brokenBox from "../../../crates/studio/songs/drums-broken-box.json";
-import nightDrive from "../../../crates/studio/songs/drums-night-drive.json";
-import sampleFloor from "../../../crates/studio/songs/drums-sample-floor.json";
-import type { Pad } from "./generated/song";
+import brokenBox from "../../../../../crates/studio/songs/drums-broken-box.json";
+import nightDrive from "../../../../../crates/studio/songs/drums-night-drive.json";
+import sampleFloor from "../../../../../crates/studio/songs/drums-sample-floor.json";
+import type { Pad } from "../../generated/song";
 
 /** Our own sounds, by the keys that `crates/studio/src/drums/sounds.rs` has for them. */
 export const SOUNDS: readonly (readonly [key: string, name: string])[] = [
@@ -23,7 +23,7 @@ export const SOUNDS: readonly (readonly [key: string, name: string])[] = [
 
 /** The names of the presets that come with Tern. Only the names of the files are read. */
 export const PRESETS: readonly string[] = Object.keys(
-  import.meta.glob("../../../presets/factory/*.json"),
+  import.meta.glob("../../../../../presets/factory/*.json"),
 )
   .map((path) => path.slice(path.lastIndexOf("/") + 1, -".json".length))
   .sort((a, b) => a.localeCompare(b));

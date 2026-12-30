@@ -1,0 +1,19 @@
+/* As lit as in Live, because what is heard is not what is drawn. */
+.transport .back {
+  --face: linear-gradient(
+    color-mix(in srgb, var(--accent) 80%, white),
+    color-mix(in srgb, var(--accent) 88%, black)
+  );
+  color: var(--on-accent);
+  text-shadow: none;
+}
+
+.tools .lane {
+  max-width: 180px;
+}
+
+@media (max-width: 719px) {
+  .tools .lane {
+    width: 120px;
+  }
+}

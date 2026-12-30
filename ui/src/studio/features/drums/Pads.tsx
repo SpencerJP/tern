@@ -8,9 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { noteOff, noteOn } from "../connection";
-import { byNote, choosePad, padHue, usePad } from "./drums";
-import type { Pad } from "./generated/song";
+import { noteOff, noteOn } from "../../../connection";
+import { choosePad, padHue, usePad } from "./drums";
+import type { Pad } from "../../generated/song";
+import { byNote } from "../../song";
 
 /** Each finger holds its own pad. */
 function useStrikes() {

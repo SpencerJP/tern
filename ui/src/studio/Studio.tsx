@@ -1,35 +1,30 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { App } from "../App";
-import { type Param, store } from "../connection";
+import { store } from "../connection";
 import { Icon } from "../Icon";
 import { keyboardOctave } from "../keyboard";
-import { title } from "../layout";
 import { MidiButton } from "../MidiButton";
 import { Piano } from "../Piano";
 import { Presets } from "../Presets";
 import { GuideLink } from "./GuideLink";
 import { type Actions, actions, attempt } from "./actions";
-import { barOf, type ClipActions, clipActions, describeClips, placeOf } from "./clips";
+import { barOf, type ClipActions, clipActions, describeClips } from "./clips";
 import { Field, Press, SHAPES } from "./controls";
 import { roofOf } from "./drawSong";
-import { byNote, usePad } from "./drums";
-import { DrumSound } from "./DrumSound";
-import type { ClipInfo, Pad, SongInfo } from "./generated/song";
-import { KITS } from "./kits";
-import { keyOf, type Row, rowOf, showLane, shownLanes } from "./lanes";
-import { backToLanes, complaints, here, mark, takenOver, toggle, transport } from "./player";
+import { instrumentOf, layerView, type View } from "./feature";
+import type { ClipInfo, SongInfo } from "./generated/song";
+import { complaints, here, mark, toggle, transport } from "./player";
 import { record, recording } from "./record";
-import { Pads } from "./Pads";
-import { ReferenceFile, ReferencePanel } from "./ReferencePanel";
+import { Place } from "./Place";
 import { describe, Roll } from "./Roll";
 import { BAR, GRIDS, SNAPS, type Settings, set, settings, useSettings } from "./settings";
-import { choose, notesOf, redo, song, tempoAt, undo } from "./song";
+import { choose, redo, song, tempoAt, undo } from "./song";
 import { Songs } from "./SongPanel";
-import { STEP, Steps } from "./Steps";
-import { type Dot, Timeline } from "./Timeline";
+import { SoundBar } from "./SoundBar";
+import { Timeline } from "./Timeline";
 import { Tracks } from "./Tracks";
+import { Delete, Loop, Snap } from "./tools";
 import { useAt } from "./useAt";
-import { VariantTabs } from "./VariantTabs";
 
 /** Shown over the page until the sound has started, which takes a tap. */
 function Start({ onStart }: { onStart: () => Promise<void> }) {
@@ -51,9 +46,6 @@ function Start({ onStart }: { onStart: () => Promise<void> }) {
     </>
   );
 }
-
-/** What is on show. On a wide screen the tracks always are, beside one of the others. */
-type View = "tracks" | "song" | "notes" | "sound";
 
 const wide = window.matchMedia("(min-width: 720px)");
 const useWide = () =>
@@ -135,191 +127,14 @@ function useShortcuts(synth: boolean) {
   }, [synth]);
 }
 
-/** While a drum track is on show, the computer keyboard's A is its first pad. */
-function usePadKeys(drums: boolean) {
+/** Has the computer's keys play in another octave while a track is on show that wants that. */
+function useOctave(octave: number | undefined) {
   useEffect(() => {
-    if (!drums) return;
+    if (octave === undefined) return;
     const before = keyboardOctave.get();
-    keyboardOctave.set(1);
+    keyboardOctave.set(octave);
     return () => keyboardOctave.set(before);
-  }, [drums]);
-}
-
-/** The pads of a drum track as one of the kits, or as it has been made its own. */
-function Kit({ track, pads }: { track: number; pads: readonly Pad[] }) {
-  const sounds = (all: readonly Pad[]) => JSON.stringify(byNote(all).map((p) => [p.note, p.source.kind === "tern" ? p.source.patch : p.source.kind === "sample" ? p.source.sound : ""]));
-  const now = sounds(pads);
-  const found = KITS.find((kit) => sounds(kit.pads) === now)?.name ?? "";
-  return (
-    <div className="kit">
-      <select
-        aria-label="Kit"
-        title="The sounds of the pads. Choosing a kit keeps the steps."
-        value={found}
-        onChange={(e) => {
-          const kit = KITS.find((k) => k.name === e.target.value);
-          if (kit) attempt({ type: "drums.kit", track, pads: [...kit.pads] });
-          e.target.blur();
-        }}
-      >
-        {!found && <option value="">Your own kit</option>}
-        {KITS.map((kit) => (
-          <option key={kit.name} value={kit.name}>
-            {kit.name}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
-/** For a drum track's steps: the clip's loop and swing, and the piano roll. */
-function StepTools({ clip, bar, pads }: { clip: ClipInfo; bar: number; pads: readonly Pad[] }) {
-  const chosen = usePad(pads);
-  const clear = () => {
-    const notes = notesOf(clip.id);
-    const ids = Array.from({ length: notes.count }, (_, i) => i).filter((i) => notes.note(i) === chosen?.note).map(notes.id);
-    if (ids.length) attempt({ type: "notes.remove", clip: clip.id, ids });
-  };
-  const quantise = () => {
-    const notes = notesOf(clip.id);
-    const off = Array.from({ length: notes.count }, (_, i) => notes.whole(i)).filter((n) => n.at % STEP);
-    const moved = off.map((n) => {
-      // Played just before the loop came round, it was meant for the start.
-      const at = (Math.round(n.at / STEP) * STEP) % clip.loop;
-      return { ...n, at, length: Math.min(n.length, clip.loop - at) };
-    });
-    if (moved.length) attempt({ type: "notes.change", clip: clip.id, notes: moved });
-  };
-  return (
-    <div className="tools" role="toolbar" aria-label="Steps">
-      <Loop clip={clip} bar={bar} />
-      {/* Not a span, which a narrow screen takes for a button's word and hides. */}
-      <div title="Holds back every second sixteenth. 50 is straight and 67 a triplet shuffle.">
-        <Field
-          says="Swing of this clip, 50 to 75"
-          unit="% swing"
-          className="bars"
-          value={clip.swing}
-          onChange={(swing) => attempt({ type: "clip.swing", clip: clip.id, swing: Math.round(Math.min(75, Math.max(50, swing))) })}
-        />
-      </div>
-      <button type="button" className="quiet" title={`Take away all of ${chosen?.name ?? "the pad"}'s steps in this clip`} onClick={clear}>
-        Clear pad
-      </button>
-      <button type="button" className="quiet" title="Move the hits that are between steps onto the nearest" onClick={quantise}>
-        Quantise
-      </button>
-      <button type="button" className="quiet" title="Show these notes on the piano roll, to place them between the steps" onClick={() => set({ roll: true })}>
-        Piano roll
-      </button>
-    </div>
-  );
-}
-
-/** What to snap to. */
-function Snap(props: {
-  says: string;
-  options: readonly (readonly [string, number])[];
-  value: number;
-  onChange: (ticks: number) => void;
-}) {
-  return (
-    <select
-      aria-label={props.says}
-      title={props.says}
-      value={props.value}
-      onChange={(e) => {
-        props.onChange(Number(e.target.value));
-        // Letters would go on choosing from it instead of playing notes.
-        e.target.blur();
-      }}
-    >
-      {props.options.map(([name, ticks]) => (
-        <option key={ticks} value={ticks}>
-          {name}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-const Delete = ({ disabled, onClick }: { disabled: boolean; onClick: () => void }) => (
-  <button
-    type="button"
-    className="quiet"
-    aria-label="Delete"
-    title="Delete (Del)"
-    disabled={disabled}
-    onClick={onClick}
-  >
-    <Icon name="remove" />
-  </button>
-);
-
-/** How much of a clip repeats. */
-function Loop({ clip, bar }: { clip: ClipInfo; bar: number }) {
-  const to = (loop: number, fill: boolean) =>
-    attempt({ type: "clip.loop", clip: clip.id, loop: Math.max(30, Math.round(loop)), fill });
-  return (
-    <>
-      <Field
-        says="How many bars of this clip repeat"
-        unit="bars"
-        className="bars"
-        value={clip.loop / bar}
-        onChange={(bars) => to(bars * bar, false)}
-      />
-      <button
-        type="button"
-        className="quiet"
-        aria-label="Double the clip's loop, with its notes"
-        title="Double the clip's loop, with its notes"
-        onClick={() => to(clip.loop * 2, true)}
-      >
-        ×2
-      </button>
-    </>
-  );
-}
-
-/** What a track's lane can move, with what has a lane already at the top. */
-function LanePicker({ row, params }: { row: Row; params: ReadonlyMap<string, Param> }) {
-  const name = (key: string) =>
-    key === "volume" ? "Volume" : key === "pan" ? "Pan" : (params.get(key)?.name ?? key);
-  const groups = new Map<string, string[]>([["Automated", []], ["Track", ["volume", "pan"]]]);
-  for (const { target } of row.track.lanes) groups.get("Automated")!.push(keyOf(target));
-  for (const id of params.keys()) {
-    const [first, second] = id.split(".");
-    const slot = title((first === "fx" ? second : first)!);
-    groups.set(slot, [...(groups.get(slot) ?? []), id]);
-  }
-  const mine = groups.get("Automated")!;
-  return (
-    <select
-      className="lane"
-      aria-label="What to automate"
-      title="What to automate. Touching a knob or a slider shows its automation too."
-      value={row.key}
-      onChange={(e) => {
-        showLane(row.track.id, e.target.value);
-        e.target.blur();
-      }}
-    >
-      {[...groups].map(([label, keys]) => {
-        const left = keys.filter((key) => label === "Automated" || !mine.includes(key));
-        return left.length ? (
-          <optgroup key={label} label={label}>
-            {left.map((key) => (
-              <option key={key} value={key}>
-                {name(key)}
-              </option>
-            ))}
-          </optgroup>
-        ) : null;
-      })}
-    </select>
-  );
+  }, [octave]);
 }
 
 /** Adds a tempo change where the playhead is, or takes away the one there. */
@@ -340,54 +155,6 @@ function TempoTool({ info }: { info: SongInfo }) {
       on={there > 0}
       onClick={press}
     />
-  );
-}
-
-const AutomationTool = ({ on }: { on: boolean }) => (
-  <Press
-    shape="automation"
-    word="Automation"
-    says={on ? "Back to the clips" : "Automation: draw how knobs, volume and pan move"}
-    on={on}
-    onClick={() => set({ automation: !on })}
-  />
-);
-
-function LaneTools(props: {
-  row: Row | undefined;
-  params: ReadonlyMap<string, Param>;
-  info: SongInfo;
-  grid: number;
-  dot: boolean;
-}) {
-  const { row, params, info, grid, dot } = props;
-  // As if it were typed on the timeline, which knows what is chosen.
-  const type = (key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key }));
-  return (
-    <div className="tools" role="toolbar" aria-label="Automation">
-      <AutomationTool on />
-      {row && <LanePicker row={row} params={params} />}
-      <Snap says="Snap points to" options={GRIDS} value={grid} onChange={(grid) => set({ grid })} />
-      <Press
-        shape="point"
-        word="Point"
-        says="Add a point at the playhead"
-        hotkey="Enter"
-        disabled={!row}
-        onClick={() => type("Enter")}
-      />
-      <Delete disabled={!dot} onClick={() => type("Delete")} />
-      <button
-        type="button"
-        className="quiet"
-        title="Remove all of this automation"
-        disabled={!row?.lane}
-        onClick={() => row?.lane && attempt({ type: "lane.remove", lane: row.lane.id })}
-      >
-        Clear
-      </button>
-      <TempoTool info={info} />
-    </div>
   );
 }
 
@@ -414,6 +181,7 @@ function ClipTools(props: {
   onOpen: () => void;
 }) {
   const { info, does, grid, several, setSeveral, onOpen } = props;
+  const layer = layerView();
   const none = !does.all.length;
   return (
     <div className="tools" role="toolbar" aria-label="Clips">
@@ -447,7 +215,7 @@ function ClipTools(props: {
         hotkey="Ctrl L"
         onClick={does.loop}
       />
-      <AutomationTool on={false} />
+      {layer && <layer.Switch />}
       <TempoTool info={info} />
     </div>
   );
@@ -459,19 +227,15 @@ function Tools(props: {
   any: boolean;
   clip: ClipInfo;
   bar: number;
-  /** A drum track's, which has steps to go back to. */
-  drums: boolean;
+  /** What comes before them. */
+  before: ReactNode;
 }) {
-  const { does, settings, any, clip, bar, drums } = props;
+  const { does, settings, any, clip, bar, before } = props;
   const { tool, snap, velocity } = settings;
   const none = !does.all.length;
   return (
     <div className="tools" role="toolbar" aria-label="Notes">
-      {drums && (
-        <button type="button" className="quiet" title="Back to the steps" onClick={() => set({ roll: false })}>
-          Steps
-        </button>
-      )}
+      {before}
       <Press
         shape="draw"
         word="Draw"
@@ -518,8 +282,14 @@ function Tools(props: {
   );
 }
 
+/** What the timeline shows in place of clips, while it does. */
+function useLayerOn() {
+  const layer = layerView();
+  return layer?.useOn() ? layer : undefined;
+}
+
 export function Studio({ onStart }: { onStart: () => Promise<void> }) {
-  const { connected, presets, patch, error, params } = useSyncExternalStore(store.subscribe, store.get);
+  const { connected, presets, patch, error } = useSyncExternalStore(store.subscribe, store.get);
   const complaint = useSyncExternalStore(complaints.subscribe, complaints.get);
   const state = useSyncExternalStore(song.subscribe, song.get);
   const playing = useSyncExternalStore(transport.subscribe, transport.get);
@@ -528,24 +298,21 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const roomy = useWide();
   const [wanted, setView] = useState<View>("notes");
   const view = roomy && wanted === "tracks" ? "notes" : wanted;
-  const pads = state?.track?.pads;
+  const other = instrumentOf(state?.track);
   /** Whether the synth's editor is on show, which has its own undo, presets and keyboard. */
-  const synthView = view === "sound" && !pads;
+  const synthView = view === "sound" && !other;
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [several, setSeveral] = useState(false);
-  const [dot, setDot] = useState<Dot | null>(null);
-  const taken = useSyncExternalStore(takenOver.subscribe, takenOver.get);
-  useSyncExternalStore(shownLanes.subscribe, shownLanes.get);
+  const layer = useLayerOn();
   const rows = useRef<HTMLUListElement>(null);
   const shown = state?.track?.id;
   const open = state?.clip?.id;
   const opened = state?.opened;
   useEffect(() => setChosen(new Set()), [shown, open, opened]);
   useEffect(() => setPicked(new Set()), [opened]);
-  useEffect(() => setDot(null), [shown, opened]);
   useShortcuts(synthView);
-  usePadKeys(Boolean(pads));
+  useOctave(other?.octave);
   const synth = useRef<HTMLDivElement>(null);
   if (!state) return null;
   const { info, track, clip, notes } = state;
@@ -555,48 +322,44 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const grid = prefs.grid === BAR ? bar : prefs.grid;
   const clips = clipActions(state, picked, grid, setPicked);
   const inSong = view === "song";
-  const { automation } = prefs;
-  // The synth last on show may have left its own behind.
-  const knobs = pads ? new Map<string, Param>() : params;
-  const lane = automation && track ? rowOf(track, true, knobs) : undefined;
-  const point = dot && lane && dot.track === track?.id && dot.key === lane.key ? lane.points[dot.index] : undefined;
-  const drawn = lane && `${lane.scale.name} of ${track!.title}${point ? ` at ${placeOf(info, point.at)}: ${lane.scale.say(point.value)}` : ""}`;
-  const says = inSong ? (drawn ?? describeClips(info, clips.all)) : `${track?.title}: ${describe(state, chosen) || `${notes.count} note${notes.count === 1 ? "" : "s"}`}`;
+  const says = inSong ? describeClips(info, clips.all) : `${track?.title}: ${describe(state, chosen) || `${notes.count} note${notes.count === 1 ? "" : "s"}`}`;
   const views: [View, string][] = [
     ["song", "Song"],
     ["notes", "Notes"],
     ["sound", "Sound"],
   ];
   if (!roomy) views.unshift(["tracks", "Tracks"]);
-  const roll = (
+  const roll = (before?: ReactNode) =>
+    does &&
+    clip && (
+      <>
+        <Tools does={does} settings={prefs} any={notes.count > 0} clip={clip} bar={bar} before={before} />
+        <div className="desk">
+          <Roll
+            key={`${opened} ${clip.id}`}
+            state={state}
+            clip={clip}
+            chosen={chosen}
+            onChoose={setChosen}
+            does={does}
+            settings={prefs}
+          />
+          {!notes.count && !armed && (
+            <p className="hint">
+              Tap or click the grid to add a note, or press Record and play some.
+            </p>
+          )}
+        </div>
+      </>
+    );
+  const written = (
     <>
-      {pads && !prefs.roll && clip && clip.loop > 0 ? (
-        <>
-          <StepTools clip={clip} bar={bar} pads={pads} />
-          <div className="desk">
-            <Steps key={`${opened} ${clip.id}`} state={state} clip={clip} pads={pads} settings={prefs} />
-          </div>
-        </>
-      ) : does && clip && clip.loop > 0 ? (
-        <>
-          <Tools does={does} settings={prefs} any={notes.count > 0} clip={clip} bar={bar} drums={Boolean(pads)} />
-          <div className="desk">
-            <Roll
-              key={`${opened} ${clip.id}`}
-              state={state}
-              clip={clip}
-              chosen={chosen}
-              onChoose={setChosen}
-              does={does}
-              settings={prefs}
-            />
-            {!notes.count && !armed && (
-              <p className="hint">
-                Tap or click the grid to add a note, or press Record and play some.
-              </p>
-            )}
-          </div>
-        </>
+      {clip && clip.loop > 0 ? (
+        other ? (
+          <other.Notes state={state} clip={clip} roll={roll} />
+        ) : (
+          roll()
+        )
       ) : clip ? (
         <p>This version cannot show what is in this clip.</p>
       ) : (
@@ -612,8 +375,10 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   );
   const arrangement = (
     <>
-      {automation ? (
-        <LaneTools row={lane} params={knobs} info={info} grid={prefs.grid} dot={point !== undefined} />
+      {layer ? (
+        <layer.Tools state={state}>
+          <TempoTool info={info} />
+        </layer.Tools>
       ) : (
         <ClipTools
           info={info}
@@ -628,9 +393,6 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
         <Timeline
           key={`${opened} ${roomy}`}
           state={state}
-          automation={automation}
-          dot={dot}
-          setDot={setDot}
           picked={picked}
           setPicked={setPicked}
           does={clips}
@@ -643,8 +405,8 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
     </>
   );
   const sound =
-    track && pads ? (
-      <DrumSound key={`${opened} ${track.id}`} track={track.id} pads={pads} />
+    track && other ? (
+      <other.Sound key={`${opened} ${track.id}`} track={track} />
     ) : track && track.patch !== null ? (
       <div
         className="synth"
@@ -704,14 +466,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
               onClick={() => attempt({ type: "loop", ...loop, on: !loop.on })}
             />
           )}
-          {taken.size > 0 && (
-            <Press
-              shape="automation"
-              says="Back to automation: something was moved by hand"
-              className="back"
-              onClick={backToLanes}
-            />
-          )}
+          <Place name="transport" track={track} />
           {/* The synth's editor has its own of these, and of the presets below. */}
           {!synthView && (
             <>
@@ -747,20 +502,15 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           ))}
         </div>
         {(roomy ? !synthView : view === "tracks") &&
-          (track && pads ? (
-            <Kit track={track.id} pads={pads} />
+          (track && other ? (
+            <other.Picker track={track} />
           ) : (
             <Presets key={`${opened} ${shown}`} presets={presets} patch={patch} connected={connected} />
           ))}
         {(roomy || view === "tracks" || view === "sound") && track && track.patch !== null && (
-          <VariantTabs key={`variants ${opened} ${shown}`} track={track} />
+          <SoundBar key={`variants ${opened} ${shown}`} track={track} />
         )}
-        <Press
-          shape="wave"
-          says="Reference: a recording to compare a track with"
-          on={prefs.reference}
-          onClick={() => set({ reference: !prefs.reference })}
-        />
+        <Place name="header" track={track} />
         {!synthView && <MidiButton />}
       </header>
       {/* The synth's editor shows its own errors. */}
@@ -769,32 +519,29 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           {complaint || error}
         </p>
       )}
-      <ReferenceFile />
-      {prefs.reference && <ReferencePanel />}
+      <Place name="panel" track={track} />
       <div className="rooms">
         {(roomy || view === "tracks") && <Tracks tracks={info.tracks} chosen={shown ?? 0} rows={rows} roof={roofOf(info)} />}
         {view !== "tracks" && (
-          <div className="work">{view === "sound" ? sound : inSong ? arrangement : roll}</div>
+          <div className="work">{view === "sound" ? sound : inSong ? arrangement : written}</div>
         )}
       </div>
       {!synthView && (
         <>
-          {pads ? <Pads pads={pads} /> : <Piano />}
+          {track && other ? <other.Keys track={track} /> : <Piano />}
           <footer>
             <span role="status">
               {armed ? "Recording. " : ""}
-              {says}
+              {inSong && layer ? <layer.Status state={state} /> : says}
             </span>
             <span className="keys">
-              {inSong && automation
-                ? "Click to add a point. Double-click one to remove it. Drag the line to raise it."
-                : inSong
-                ? "Double-click to add or open a clip. Drag an end to repeat it."
-                : pads && view === "notes" && !prefs.roll
-                ? "Pads are on A W S E D F T G. Arrows move in the steps, Enter toggles one. Wheel changes velocity."
-                : pads
-                ? "Pads are on A W S E D F T G."
-                : "Play with A to K. Ctrl and wheel to zoom."}
+              {inSong ? (
+                (layer?.hint ?? "Double-click to add or open a clip. Drag an end to repeat it.")
+              ) : other ? (
+                <other.Hint view={view} />
+              ) : (
+                "Play with A to K. Ctrl and wheel to zoom."
+              )}
             </span>
           </footer>
         </>

@@ -1,12 +1,12 @@
 // The sound of the chosen pad: which it is, and its part in the track.
 
 import { type CSSProperties, useRef, useState } from "react";
-import { attempt } from "./actions";
+import { attempt } from "../../actions";
 import { choosePad, hearPad, HIGHEST, LOWEST, movePad, padHue, setPad, usePad } from "./drums";
-import { startReorder } from "./reorder";
-import type { Pad, PadSource } from "./generated/song";
+import { startReorder } from "../../reorder";
+import type { Pad, PadSource } from "../../generated/song";
 import { PRESETS, SOUNDS } from "./kits";
-import { side } from "./lanes";
+import { side } from "../../lanes";
 
 const FACTORY = "factory/";
 const CHOKES = [1, 2, 3, 4, 5, 6, 7, 8];

@@ -30,18 +30,10 @@ export type Settings = {
   snap: number;
   grid: number;
   metronome: boolean;
-  /** Whether the timeline shows automation, to draw it, in place of the clips. */
-  automation: boolean;
   /** Whether the velocities are on show under the notes. */
   velocity: boolean;
-  /** Whether a drum track's notes are shown on the piano roll, to place them off the steps. */
-  roll: boolean;
-  /** Which value of a drum step the bars under the grid show. */
-  value: "velocity" | "pitch" | "chance";
   /** Whether synths play with fewer voices, to spare a slow machine. Files are made in full. */
   light: boolean;
-  /** Whether the panel to compare with a recording is open. */
-  reference: boolean;
 };
 
 const KEY = "tern-studio";
@@ -52,45 +44,57 @@ const usual: Settings = {
   snap: 240,
   grid: BAR,
   metronome: false,
-  automation: false,
   velocity: roomy,
-  roll: false,
-  value: "velocity",
   light: false,
-  reference: false,
 };
 
-function read(): Settings {
+/** What is kept under a name, or nothing. */
+function read(key: string): Record<string, unknown> {
   try {
-    const kept = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Settings>;
-    const settings = { ...usual, ...kept };
-    if (!SNAPS.some(([, ticks]) => ticks === settings.snap)) settings.snap = usual.snap;
-    if (!GRIDS.some(([, ticks]) => ticks === settings.grid)) settings.grid = usual.grid;
-    return settings;
+    return (JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, unknown> | null) ?? {};
   } catch {
-    return usual;
+    return {};
   }
 }
 
-let current = read();
-const listeners = new Set<() => void>();
-
-export const settings = {
-  subscribe(listener: () => void) {
+/** Keeps some settings in this browser. */
+function store<T extends object>(key: string, first: T) {
+  let current = first;
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
     listeners.add(listener);
     return () => void listeners.delete(listener);
-  },
-  get: () => current,
-};
-
-export function set(change: Partial<Settings>) {
-  current = { ...current, ...change };
-  try {
-    localStorage.setItem(KEY, JSON.stringify(current));
-  } catch {
-    // Not kept, then. It still holds for this visit.
-  }
-  for (const listener of listeners) listener();
+  };
+  const get = () => current;
+  return {
+    subscribe,
+    get,
+    set(change: Partial<T>) {
+      current = { ...current, ...change };
+      try {
+        localStorage.setItem(key, JSON.stringify(current));
+      } catch {
+        // Not kept, then. It still holds for this visit.
+      }
+      for (const listener of listeners) listener();
+    },
+    use: () => useSyncExternalStore(subscribe, get),
+  };
 }
 
-export const useSettings = () => useSyncExternalStore(settings.subscribe, settings.get);
+function usualOr(kept: Partial<Settings>): Settings {
+  const settings = { ...usual, ...kept };
+  if (!SNAPS.some(([, ticks]) => ticks === settings.snap)) settings.snap = usual.snap;
+  if (!GRIDS.some(([, ticks]) => ticks === settings.grid)) settings.grid = usual.grid;
+  return settings;
+}
+
+export const settings = store(KEY, usualOr(read(KEY)));
+export const { set, use: useSettings } = settings;
+
+/** A feature's own settings, under its name. Some were once kept among the rest, and are found there. */
+export function kept<T extends object>(feature: string, usual: T) {
+  const old = Object.entries(read(KEY)).filter(([name]) => name in usual);
+  const key = `${KEY}:${feature}`;
+  return store<T>(key, { ...usual, ...Object.fromEntries(old), ...read(key) });
+}
