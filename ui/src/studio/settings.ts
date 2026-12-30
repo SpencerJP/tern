@@ -34,6 +34,10 @@ export type Settings = {
   automation: boolean;
   /** Whether the velocities are on show under the notes. */
   velocity: boolean;
+  /** Whether a drum track's notes are shown on the piano roll, to place them off the steps. */
+  roll: boolean;
+  /** Which value of a drum step the bars under the grid show. */
+  value: "velocity" | "pitch" | "chance";
 };
 
 const KEY = "tern-studio";
@@ -46,6 +50,8 @@ const usual: Settings = {
   metronome: false,
   automation: false,
   velocity: roomy,
+  roll: false,
+  value: "velocity",
 };
 
 function read(): Settings {

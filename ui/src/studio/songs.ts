@@ -9,7 +9,7 @@ import {
   type Patches,
   readSong,
 } from "./files";
-import { complain, couldNotSave, flush, replaceSounds, stop, usedSounds, wholeSong } from "./player";
+import { complain, couldNotSave, flush, patchesOf, replaceSounds, stop, usedSounds, wholeSong } from "./player";
 import { changed, claim, forgetChanges, fresh, library, save, tidy, unsaved, unused } from "./saving";
 import { type Opening, openSong, song, songMidi } from "./song";
 
@@ -46,8 +46,9 @@ async function opened(id: string, patches: Patches): Promise<string> {
   if (!(await claim(id))) return "this song is open in another tab too, and each saves over the other";
   const tracks = song.get()?.info.tracks ?? [];
   // A track that this version cannot read may have a sound too.
-  if (library.get().now.id === id && tracks.every((t) => t.patch !== null)) {
-    tidy(patches, new Set(tracks.map((t) => t.patch!)));
+  const used = tracks.map(patchesOf);
+  if (library.get().now.id === id && used.every((keys) => keys)) {
+    tidy(patches, new Set(used.flatMap((keys) => keys!)));
   }
   return "";
 }

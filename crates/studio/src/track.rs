@@ -6,7 +6,7 @@
 use tern_dsp::{LinearSmoother, db_to_gain};
 use tern_engine::{Event, Position, Transport};
 use tern_session::synth::Audio;
-use tern_song::{Id, Played, TICKS, TempoMap};
+use tern_song::{File, Id, Pad, Played, TICKS, TempoMap};
 
 use crate::lane::{Lane, Move, Now, STEP, Target, pan_at, real, volume_at};
 
@@ -35,6 +35,20 @@ pub trait Source: Send {
     fn release(&mut self, _param: usize) {}
     /// Whether it is silent and will stay so until a note starts.
     fn asleep(&self) -> bool;
+    /// Changes the pads of a drum kit under whatever is sounding, and says what will not sound as
+    /// it should. `file` has their patches. This allocates, so not while rendering.
+    fn set_pads(&mut self, _file: &File, _pads: &[Pad]) -> Vec<String> {
+        Vec::new()
+    }
+    /// How many synths are still to be made.
+    fn pending(&self) -> usize {
+        0
+    }
+    /// Makes one of them, which takes a few milliseconds, and says what will not sound as it
+    /// should. `None` when there are none left. This allocates, so not while rendering.
+    fn build_next(&mut self) -> Option<Vec<String>> {
+        None
+    }
 }
 
 impl Source for Audio {
@@ -212,6 +226,25 @@ impl Track {
 
     pub fn asleep(&self) -> bool {
         self.instrument.asleep()
+    }
+
+    /// The instrument itself, for what is not a part of playing the song.
+    pub fn instrument(&mut self) -> &mut dyn Source {
+        &mut *self.instrument
+    }
+
+    /// How many synths its instrument has still to make.
+    pub fn pending(&self) -> usize {
+        self.instrument.pending()
+    }
+
+    /// A key that someone strikes, or with no velocity lets go of. Not one of the song's notes.
+    pub fn key(&mut self, note: u8, velocity: f32) {
+        if velocity > 0.0 {
+            self.instrument.start(note, velocity, 0);
+        } else {
+            self.instrument.play(Event::NoteOff { note });
+        }
     }
 
     /// How loud it has been on each side since the last call.

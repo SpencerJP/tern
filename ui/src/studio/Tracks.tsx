@@ -5,6 +5,7 @@ import { Icon, type IconName } from "../Icon";
 import { attempt } from "./actions";
 import type { Settings, TrackInfo } from "./generated/song";
 import { hueOf } from "./drawSong";
+import { KITS } from "./kits";
 import { panAt, showLane, side, valueAt, volumeAt } from "./lanes";
 import { takenOver, takePeaks } from "./player";
 import { choose } from "./song";
@@ -240,16 +241,21 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
     </button>
   );
   const move = (to: number) => attempt({ type: "track.move", track: chosen, to });
-  const add = () => {
-    const [made] = attempt({ type: "track.add", after: at < 0 ? null : chosen });
+  const add = (drums = false) => {
+    const after = at < 0 ? null : chosen;
+    const [made] = attempt({ type: "track.add", after, pads: drums ? [...KITS[0]!.pads] : null });
     if (made !== undefined) choose(made);
   };
   return (
     <section className="tracks" aria-label="Tracks" ref={list}>
       <div className="acts">
-        <button type="button" className="quiet" title="Add a track under this one" onClick={add}>
+        <button type="button" className="quiet" title="Add a synth track under this one" onClick={() => add()}>
           <Icon name="add" />
           Track
+        </button>
+        <button type="button" className="quiet" title="Add a drum track under this one" onClick={() => add(true)}>
+          <Icon name="add" />
+          Drums
         </button>
         {act("up", "Move the track up", at <= 0, () => move(at - 1))}
         {act("down", "Move the track down", at < 0 || at === tracks.length - 1, () => move(at + 1))}

@@ -350,11 +350,17 @@ function take(message: FromWorklet) {
   }
 }
 
+/** The keys of the patches a track plays, or nothing for an instrument that this version does not
+ * know, which may have one but not say which. */
+export function patchesOf({ patch, pads }: TrackInfo): string[] | undefined {
+  if (pads) return pads.flatMap(({ source }) => (source.kind === "tern" ? [source.patch] : []));
+  return patch === null ? undefined : [patch];
+}
+
 /** A song file with these tracks' patches in it, which is what the audio thread opens. */
 function whole(file: Uint8Array, tracks: readonly TrackInfo[]) {
-  // An instrument that this version does not know may have a patch, but not which.
-  const some = tracks.every((t) => t.patch !== null);
-  const used = some ? new Set(tracks.map((t) => t.patch)) : undefined;
+  const each = tracks.map(patchesOf);
+  const used = each.every((keys) => keys) ? new Set(each.flatMap((keys) => keys!)) : undefined;
   const found = [...sounds].flatMap(([key, patch]) =>
     !used || used.has(key) ? [`${JSON.stringify(key)}:${patch}`] : [],
   );
@@ -373,7 +379,7 @@ export const wholeSong = () => whole(songFile(), tracksNow());
 
 /** The patches that the song has now, without those that come with Tern. */
 export const usedSounds = () =>
-  tracksNow().flatMap(({ patch }) => sounds.get(patch ?? "") ?? []);
+  tracksNow().flatMap((t) => (patchesOf(t) ?? []).flatMap((key) => sounds.get(key) ?? []));
 
 /** Has the audio thread hand over sounds that were changed a moment ago, and keeps them. */
 export async function flush() {
@@ -501,7 +507,12 @@ export function followSong() {
       if (!was) {
         fresh.add(id);
         post({ to: "add", track: id, bytes: whole(trackFile(id), [track]) });
-      } else if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
+        continue;
+      }
+      if (JSON.stringify(track.pads) !== JSON.stringify(was.pads)) {
+        post({ to: "pads", track: id, bytes: whole(trackFile(id), [track]) });
+      }
+      if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
         post({ to: "strip", track: id, gain, pan, mute, solo });
         // The player will say the same. Until then the slider would jump back to the lane.
         const moved = [gain !== was.gain_db && "volume", pan !== was.pan && "pan"];

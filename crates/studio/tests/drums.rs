@@ -316,3 +316,118 @@ fn a_general_midi_part_has_a_sound_for_every_note() {
         assert!(SOUNDS.contains(&sound.as_str()), "{sound}");
     }
 }
+
+fn pads_of(file: &File) -> Vec<tern_song::Pad> {
+    match &file.song.tracks[0].instrument {
+        tern_song::Instrument::Drums { pads } => pads.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// So many blocks of the left side.
+fn hear(player: &mut tern_studio::Player, blocks: usize) -> Vec<f32> {
+    let (mut l, mut r) = (vec![0.0f32; 480], vec![0.0f32; 480]);
+    let mut heard = Vec::new();
+    for _ in 0..blocks {
+        player.render(&mut l, &mut r);
+        heard.extend_from_slice(&l);
+    }
+    heard
+}
+
+#[test]
+fn a_key_plays_a_pad_whether_or_not_the_song_is_playing() {
+    let file = song(
+        &[sample(36, "snare", "", ""), tern(37, "Toy Organ", 60)],
+        &[],
+    );
+    let mut player = load(&file, 48_000.0).player;
+    player.key(1, 36, 1.0);
+    assert!(loudest(&hear(&mut player, 10)) > 0.1);
+    player.key(1, 36, 0.0);
+    hear(&mut player, 200);
+    // A synth goes on while the key is down, and dies away after.
+    player.key(1, 37, 1.0);
+    hear(&mut player, 50);
+    assert!(loudest(&hear(&mut player, 10)) > 0.02);
+    player.key(1, 37, 0.0);
+    // Ten seconds, as in the test of seeks and loops.
+    hear(&mut player, 1000);
+    assert!(player.asleep());
+    // No such track, and no such pad.
+    player.key(9, 36, 1.0);
+    player.key(1, 90, 1.0);
+    assert_eq!(loudest(&hear(&mut player, 10)), 0.0);
+}
+
+#[test]
+fn giving_a_kit_its_own_pads_again_changes_no_sample() {
+    let file = song(
+        &[sample(36, "crash", "", ""), tern(37, "Toy Organ", 48)],
+        &[hit(0, 3000, 36, ""), hit(0, 3000, 37, "")],
+    );
+    let run = |again: bool| {
+        let mut player = load(&file, 48_000.0).player;
+        player.play();
+        let mut heard = hear(&mut player, 20);
+        if again {
+            let warnings = player.set_pads(1, &file, &pads_of(&file));
+            assert_eq!(warnings, Vec::<String>::new());
+            assert_eq!(player.pending(), 0, "no synth is made again");
+        }
+        heard.extend(hear(&mut player, 60));
+        heard
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn pads_can_be_changed_while_they_sound() {
+    let before = song(&[sample(36, "crash", "", "")], &[]);
+    let quieter = song(&[sample(36, "crash", r#","gain_db":-12"#, "")], &[]);
+    let mut player = load(&before, 48_000.0).player;
+    player.key(1, 36, 1.0);
+    let first = hear(&mut player, 10);
+    player.set_pads(1, &quieter, &pads_of(&quieter));
+    let turned = hear(&mut player, 10);
+    let step = |s: &[f32]| s.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    assert!(loudest(&turned[960..]) < loudest(&first) * 0.5);
+    let join = [first[first.len() - 1], turned[0]];
+    assert!(step(&join) <= step(&first), "a click");
+
+    // A pad taken away while it sounds fades out.
+    let none = song(&[], &[]);
+    player.set_pads(1, &none, &pads_of(&none));
+    let gone = hear(&mut player, 10);
+    assert!(loudest(&gone[..24]) > 0.0);
+    assert_eq!(loudest(&gone[960..]), 0.0);
+}
+
+#[test]
+fn a_new_tern_pad_is_silent_until_its_synth_is_made() {
+    let before = song(&[sample(36, "snare", "", "")], &[]);
+    let after = song(
+        &[sample(36, "snare", "", ""), tern(37, "Toy Organ", 60)],
+        &[],
+    );
+    let mut player = load(&before, 48_000.0).player;
+    let warnings = player.set_pads(1, &after, &pads_of(&after));
+    assert_eq!(warnings, Vec::<String>::new());
+    assert_eq!(player.pending(), 1);
+    player.key(1, 37, 1.0);
+    assert_eq!(loudest(&hear(&mut player, 10)), 0.0);
+    assert_eq!(player.build_next(), Some(Vec::new()));
+    assert_eq!(player.build_next(), None);
+    assert_eq!(player.pending(), 0);
+    player.key(1, 37, 1.0);
+    assert!(loudest(&hear(&mut player, 20)) > 0.02);
+}
+
+/// The page's list of our sounds is written out, so it is checked here.
+#[test]
+fn the_page_offers_every_sound() {
+    let page = include_str!("../../../ui/src/studio/kits.ts");
+    for sound in SOUNDS {
+        assert!(page.contains(&format!("[\"{sound}\"")), "{sound}");
+    }
+}

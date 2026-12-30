@@ -13,7 +13,7 @@ use crate::{
     drums::{Drums, Sounds},
     lane::Lane,
     player::Player,
-    track::{Silence, Strip},
+    track::{Silence, Source, Strip},
 };
 
 /// Before the name of a built-in preset, in place of a stored patch's key.
@@ -70,6 +70,19 @@ pub fn add(
     elsewhere: bool,
     sounds: &Arc<Sounds>,
 ) -> (Vec<(Id, Arc<Synth>)>, Vec<String>) {
+    add_with(player, file, rate, elsewhere, sounds, false)
+}
+
+/// As `add`. With `later`, the synths of drum pads are left to be made one at a time, with
+/// `Player::build_next`: a kit of them takes long enough to be heard as a gap.
+pub(crate) fn add_with(
+    player: &mut Player,
+    file: &File,
+    rate: f32,
+    elsewhere: bool,
+    sounds: &Arc<Sounds>,
+    later: bool,
+) -> (Vec<(Id, Arc<Synth>)>, Vec<String>) {
     let (mut synths, mut warnings) = (Vec::new(), Vec::new());
     for track in &file.song.tracks {
         let strip = Strip {
@@ -95,7 +108,11 @@ pub fn add(
                 synths.push((track.id, synth));
             }
             Instrument::Drums { pads } => {
-                let (drums, found) = Drums::new(file, track.id, pads, rate, Arc::clone(sounds));
+                let (mut drums, mut found) =
+                    Drums::new(file, track.id, pads, rate, Arc::clone(sounds));
+                while !later && let Some(more) = drums.build_next() {
+                    found.extend(more);
+                }
                 warnings.extend(found.iter().map(|w| format!("{}: {w}", track.title())));
                 player.add_track(track.id, Box::new(drums), strip);
             }

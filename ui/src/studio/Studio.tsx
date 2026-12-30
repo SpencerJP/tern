@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { App } from "../App";
 import { type Param, store } from "../connection";
 import { Icon } from "../Icon";
+import { keyboardOctave } from "../keyboard";
 import { title } from "../layout";
 import { MidiButton } from "../MidiButton";
 import { Piano } from "../Piano";
@@ -9,14 +10,19 @@ import { Presets } from "../Presets";
 import { type Actions, actions, attempt } from "./actions";
 import { barOf, type ClipActions, clipActions, describeClips, placeOf } from "./clips";
 import { roofOf } from "./drawSong";
-import type { ClipInfo, SongInfo } from "./generated/song";
+import { usePad } from "./drums";
+import { DrumSound } from "./DrumSound";
+import type { ClipInfo, Pad, SongInfo } from "./generated/song";
+import { KITS } from "./kits";
 import { keyOf, type Row, rowOf, showLane, shownLanes } from "./lanes";
 import { backToLanes, complaints, here, mark, takenOver, toggle, transport } from "./player";
 import { record, recording } from "./record";
+import { Pads } from "./Pads";
 import { describe, Roll } from "./Roll";
 import { BAR, GRIDS, SNAPS, type Settings, set, settings, useSettings } from "./settings";
-import { choose, redo, song, tempoAt, undo } from "./song";
+import { choose, notesOf, redo, song, tempoAt, undo } from "./song";
 import { Songs } from "./SongPanel";
+import { STEP, Steps } from "./Steps";
 import { type Dot, Timeline } from "./Timeline";
 import { Tracks } from "./Tracks";
 import { useAt } from "./useAt";
@@ -100,7 +106,7 @@ function step(by: number) {
 }
 
 /** Space plays and Ctrl Z undoes, wherever the focus is but in a field. */
-function useShortcuts(view: View) {
+function useShortcuts(synth: boolean) {
   useEffect(() => {
     // Space on a button reached with Tab presses it. One that was clicked does not keep the key.
     let tabbed = false;
@@ -115,7 +121,7 @@ function useShortcuts(view: View) {
       const key = e.key.toLowerCase();
       const undoes = command && (key === "z" || key === "y");
       // The synth's editor undoes its own changes, and scrolls.
-      if (view === "sound" && (undoes || key.startsWith("page"))) return;
+      if (synth && (undoes || key.startsWith("page"))) return;
       if (undoes) (key === "y" || e.shiftKey ? redo : undo)();
       else if (key === "pageup") step(-1);
       else if (key === "pagedown") step(1);
@@ -142,7 +148,89 @@ function useShortcuts(view: View) {
       window.removeEventListener("keydown", keys);
       window.removeEventListener("keyup", release);
     };
-  }, [view]);
+  }, [synth]);
+}
+
+/** While a drum track is on show, the computer keyboard's A is its first pad. */
+function usePadKeys(drums: boolean) {
+  useEffect(() => {
+    if (!drums) return;
+    const before = keyboardOctave.get();
+    keyboardOctave.set(1);
+    return () => keyboardOctave.set(before);
+  }, [drums]);
+}
+
+/** The pads of a drum track as one of the kits, or as it has been made its own. */
+function Kit({ track, pads }: { track: number; pads: readonly Pad[] }) {
+  const sounds = (all: readonly Pad[]) => JSON.stringify(all.map((p) => [p.note, p.source.kind === "tern" ? p.source.patch : p.source.kind === "sample" ? p.source.sound : ""]));
+  const now = sounds(pads);
+  const found = KITS.find((kit) => sounds(kit.pads) === now)?.name ?? "";
+  return (
+    <div className="kit">
+      <select
+        aria-label="Kit"
+        title="The sounds of the pads. Choosing a kit keeps the steps."
+        value={found}
+        onChange={(e) => {
+          const kit = KITS.find((k) => k.name === e.target.value);
+          if (kit) attempt({ type: "drums.kit", track, pads: [...kit.pads] });
+          e.target.blur();
+        }}
+      >
+        {!found && <option value="">Your own kit</option>}
+        {KITS.map((kit) => (
+          <option key={kit.name} value={kit.name}>
+            {kit.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** For a drum track's steps: the clip's loop and swing, and the piano roll. */
+function StepTools({ clip, bar, pads }: { clip: ClipInfo; bar: number; pads: readonly Pad[] }) {
+  const chosen = usePad(pads);
+  const clear = () => {
+    const notes = notesOf(clip.id);
+    const ids = Array.from({ length: notes.count }, (_, i) => i).filter((i) => notes.note(i) === chosen?.note).map(notes.id);
+    if (ids.length) attempt({ type: "notes.remove", clip: clip.id, ids });
+  };
+  const quantise = () => {
+    const notes = notesOf(clip.id);
+    const off = Array.from({ length: notes.count }, (_, i) => notes.whole(i)).filter((n) => n.at % STEP);
+    const moved = off.map((n) => {
+      // Played just before the loop came round, it was meant for the start.
+      const at = (Math.round(n.at / STEP) * STEP) % clip.loop;
+      return { ...n, at, length: Math.min(n.length, clip.loop - at) };
+    });
+    if (moved.length) attempt({ type: "notes.change", clip: clip.id, notes: moved });
+  };
+  return (
+    <div className="tools" role="toolbar" aria-label="Steps">
+      <Loop clip={clip} bar={bar} />
+      {/* Not a span, which a narrow screen takes for a button's word and hides. */}
+      <div title="Holds back every second sixteenth. 50 is straight and 67 a triplet shuffle.">
+        <Field
+          says="Swing of this clip, 50 to 75"
+          unit="% swing"
+          className="bars"
+          value={clip.swing}
+          onChange={(swing) => attempt({ type: "clip.swing", clip: clip.id, swing: Math.round(Math.min(75, Math.max(50, swing))) })}
+        />
+      </div>
+      <button type="button" className="quiet" title={`Take away all of ${chosen?.name ?? "the pad"}'s steps in this clip`} onClick={clear}>
+        Clear pad
+      </button>
+      <button type="button" className="quiet" title="Move the hits that are between steps onto the nearest" onClick={quantise}>
+        Quantise
+      </button>
+      <button type="button" className="quiet" title="Show these notes on the piano roll, to place them between the steps" onClick={() => set({ roll: true })}>
+        Piano roll
+      </button>
+    </div>
+  );
 }
 
 const SHAPES = {
@@ -438,12 +526,19 @@ function Tools(props: {
   any: boolean;
   clip: ClipInfo;
   bar: number;
+  /** A drum track's, which has steps to go back to. */
+  drums: boolean;
 }) {
-  const { does, settings, any, clip, bar } = props;
+  const { does, settings, any, clip, bar, drums } = props;
   const { tool, snap, velocity } = settings;
   const none = !does.all.length;
   return (
     <div className="tools" role="toolbar" aria-label="Notes">
+      {drums && (
+        <button type="button" className="quiet" title="Back to the steps" onClick={() => set({ roll: false })}>
+          Steps
+        </button>
+      )}
       <Press
         shape="draw"
         word="Draw"
@@ -500,6 +595,9 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const roomy = useWide();
   const [wanted, setView] = useState<View>("notes");
   const view = roomy && wanted === "tracks" ? "notes" : wanted;
+  const pads = state?.track?.pads;
+  /** Whether the synth's editor is on show, which has its own undo, presets and keyboard. */
+  const synthView = view === "sound" && !pads;
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [several, setSeveral] = useState(false);
@@ -513,7 +611,8 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   useEffect(() => setChosen(new Set()), [shown, open, opened]);
   useEffect(() => setPicked(new Set()), [opened]);
   useEffect(() => setDot(null), [shown, opened]);
-  useShortcuts(view);
+  useShortcuts(synthView);
+  usePadKeys(Boolean(pads));
   const synth = useRef<HTMLDivElement>(null);
   if (!state) return null;
   const { info, track, clip, notes } = state;
@@ -524,7 +623,9 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const clips = clipActions(state, picked, grid, setPicked);
   const inSong = view === "song";
   const { automation } = prefs;
-  const lane = automation && track ? rowOf(track, true, params) : undefined;
+  // The synth last on show may have left its own behind.
+  const knobs = pads ? new Map<string, Param>() : params;
+  const lane = automation && track ? rowOf(track, true, knobs) : undefined;
   const point = dot && lane && dot.track === track?.id && dot.key === lane.key ? lane.points[dot.index] : undefined;
   const drawn = lane && `${lane.scale.name} of ${track!.title}${point ? ` at ${placeOf(info, point.at)}: ${lane.scale.say(point.value)}` : ""}`;
   const says = inSong ? (drawn ?? describeClips(info, clips.all)) : `${track?.title}: ${describe(state, chosen) || `${notes.count} note${notes.count === 1 ? "" : "s"}`}`;
@@ -536,9 +637,16 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   if (!roomy) views.unshift(["tracks", "Tracks"]);
   const roll = (
     <>
-      {does && clip && clip.loop > 0 ? (
+      {pads && !prefs.roll && clip && clip.loop > 0 ? (
         <>
-          <Tools does={does} settings={prefs} any={notes.count > 0} clip={clip} bar={bar} />
+          <StepTools clip={clip} bar={bar} pads={pads} />
+          <div className="desk">
+            <Steps key={`${opened} ${clip.id}`} state={state} clip={clip} pads={pads} settings={prefs} />
+          </div>
+        </>
+      ) : does && clip && clip.loop > 0 ? (
+        <>
+          <Tools does={does} settings={prefs} any={notes.count > 0} clip={clip} bar={bar} drums={Boolean(pads)} />
           <div className="desk">
             <Roll
               key={`${opened} ${clip.id}`}
@@ -572,7 +680,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const arrangement = (
     <>
       {automation ? (
-        <LaneTools row={lane} params={params} info={info} grid={prefs.grid} dot={point !== undefined} />
+        <LaneTools row={lane} params={knobs} info={info} grid={prefs.grid} dot={point !== undefined} />
       ) : (
         <ClipTools
           info={info}
@@ -602,7 +710,9 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
     </>
   );
   const sound =
-    track && track.patch !== null ? (
+    track && pads ? (
+      <DrumSound key={`${opened} ${track.id}`} track={track.id} pads={pads} />
+    ) : track && track.patch !== null ? (
       <div
         className="synth"
         ref={synth}
@@ -614,11 +724,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
         <App key={`${opened} ${track.id}`} />
       </div>
     ) : (
-      <p>
-        {track?.pads
-          ? "Drum sounds cannot be edited here yet."
-          : "This version cannot play this track's instrument."}
-      </p>
+      <p>This version cannot play this track's instrument.</p>
     );
   return (
     <div className="studio" data-view={view}>
@@ -674,7 +780,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
             />
           )}
           {/* The synth's editor has its own of these, and of the presets below. */}
-          {view !== "sound" && (
+          {!synthView && (
             <>
               <button
                 type="button"
@@ -698,7 +804,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
               </button>
             </>
           )}
-          {view === "sound" && !roomy && <span className="which">{track?.title}</span>}
+          {synthView && !roomy && <span className="which">{track?.title}</span>}
         </div>
         <div className="views" role="group" aria-label="Show">
           {views.map(([name, says]) => (
@@ -707,13 +813,16 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
             </button>
           ))}
         </div>
-        {(roomy ? view !== "sound" : view === "tracks") && (
-          <Presets key={`${opened} ${shown}`} presets={presets} patch={patch} connected={connected} />
-        )}
-        {view !== "sound" && <MidiButton />}
+        {(roomy ? !synthView : view === "tracks") &&
+          (track && pads ? (
+            <Kit track={track.id} pads={pads} />
+          ) : (
+            <Presets key={`${opened} ${shown}`} presets={presets} patch={patch} connected={connected} />
+          ))}
+        {!synthView && <MidiButton />}
       </header>
       {/* The synth's editor shows its own errors. */}
-      {(complaint || (error && view !== "sound")) && (
+      {(complaint || (error && !synthView)) && (
         <p className="toast error" role="alert">
           {complaint || error}
         </p>
@@ -724,9 +833,9 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           <div className="work">{view === "sound" ? sound : inSong ? arrangement : roll}</div>
         )}
       </div>
-      {view !== "sound" && (
+      {!synthView && (
         <>
-          <Piano />
+          {pads ? <Pads pads={pads} /> : <Piano />}
           <footer>
             <span role="status">
               {armed ? "Recording. " : ""}
@@ -737,6 +846,10 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
                 ? "Click to add a point. Double-click one to remove it. Drag the line to raise it."
                 : inSong
                 ? "Double-click to add or open a clip. Drag an end to repeat it."
+                : pads && view === "notes" && !prefs.roll
+                ? "Pads are on A W S E D F T G. Arrows move in the steps, Enter toggles one. Wheel changes velocity."
+                : pads
+                ? "Pads are on A W S E D F T G."
                 : "Play with A to K. Ctrl and wheel to zoom."}
             </span>
           </footer>

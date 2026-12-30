@@ -11,9 +11,9 @@ use std::{cell::RefCell, sync::Arc, time::Duration};
 use tern_engine::layout;
 use tern_protocol::{Command, InstanceInfo, LiveValue, Request, ServerMessage};
 use tern_session::{Connection, Extras, Kept, Session, Target, edits, synth::Synth};
-use tern_song::{File, Id, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
+use tern_song::{File, Id, Instrument, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
 
-use crate::{Lane, Player, Sounds, Strip, Target as Moved, add, builder, lanes, open};
+use crate::{Lane, Player, Sounds, Strip, Target as Moved, builder, lanes, load::add_with, open};
 
 /// The browser's block.
 const BLOCK: usize = 128;
@@ -195,8 +195,9 @@ impl Page {
             self.forget(track.id);
             drop(self.player.remove_track(track.id));
         }
+        let later = self.player.playing();
         let (player, rate) = (&mut self.player, self.rate);
-        let (synths, more) = add(player, &file, rate, self.elsewhere, &self.sounds);
+        let (synths, more) = add_with(player, &file, rate, self.elsewhere, &self.sounds, later);
         warnings.extend(more);
         self.seat(synths);
         Ok(warnings)
@@ -232,6 +233,25 @@ impl Page {
             }
         });
         self.desks.extend(desks);
+    }
+
+    /// Gives a drum track the pads that a file of that track alone has.
+    fn pads(&mut self, track: Id, text: &str) -> Result<Vec<String>, String> {
+        let (file, mut warnings) = File::parse(text)?;
+        let found = file.song.tracks.iter().find(|t| t.id == track);
+        if let Some(found) = found
+            && let Instrument::Drums { pads } = &found.instrument
+        {
+            let more = self.player.set_pads(track, &file, pads);
+            warnings.extend(more.iter().map(|w| format!("{}: {w}", found.title())));
+        }
+        // With no sound to interrupt, every synth it needs can be made now.
+        while !self.player.playing()
+            && let Some(more) = self.player.build_next()
+        {
+            warnings.extend(more);
+        }
+        Ok(warnings)
     }
 
     /// Drops the removed tracks that have faded out.
@@ -425,6 +445,27 @@ pub extern "C" fn studio_add() -> usize {
     })
 }
 
+/// Changes the pads of a drum track to those in the input, which `song_track` makes. Returns as
+/// `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_pads(track: Id) -> usize {
+    with(|page| {
+        let text = String::from_utf8_lossy(&page.input).into_owned();
+        let warnings = page.pads(track, &text).unwrap_or_else(|error| vec![error]);
+        page.say(&warnings.join("\n"))
+    })
+}
+
+/// Makes one of the synths that drum pads are waiting for, if any are. Call now and then while it
+/// plays. Returns as `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_build() -> usize {
+    with(|page| {
+        let warnings = page.player.build_next().unwrap_or_default();
+        page.say(&warnings.join("\n"))
+    })
+}
+
 /// Fades a track out and removes it. Ask for its unsaved sound first, with `studio_flush`.
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_remove(track: Id) {
@@ -586,12 +627,18 @@ pub extern "C" fn studio_waiting() -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_receive(track: Id, now_ms: f64) -> usize {
     with(|page| {
+        let text = String::from_utf8_lossy(&page.input);
+        let request = serde_json::from_str::<Request>(&text);
         let Some(desk) = page.desks.iter_mut().find(|d| d.track == track) else {
+            // A drum track has no editor, and its keys strike its pads.
+            match request.map(|r| r.command) {
+                Ok(Command::NoteOn { note, velocity }) => page.player.key(track, note, velocity),
+                Ok(Command::NoteOff { note }) => page.player.key(track, note, 0.0),
+                _ => {}
+            }
             return 0;
         };
-        let text = String::from_utf8_lossy(&page.input);
         let now = milliseconds(now_ms);
-        let request = serde_json::from_str::<Request>(&text);
         let command = request.as_ref().ok().map(|r| &r.command);
         if matches!(command, Some(Command::ViewTable { .. })) && desk.waiting() {
             desk.looks.push(text.into_owned());
@@ -992,5 +1039,50 @@ mod tests {
         assert!(said(studio_saves()).contains("New"));
         assert!(ask(2, r#"{"seq":2,"type":"preset.list"}"#, 0.0).contains("New"));
         assert_eq!(ask(9, gain, 0.0), "", "there is no such track");
+    }
+
+    const DRUMS: &str = r#"{"song":{"format":3,"tempo":[{"at":0,"bpm":120}],"tracks":[
+        {"id":5,"instrument":{"kind":"drums","pads":[
+        {"note":36,"source":{"kind":"sample","sound":"snare"}},
+        {"note":37,"source":{"kind":"tern","patch":"factory/Toy Organ","note":60}},
+        {"note":38,"source":{"kind":"tern","patch":"factory/Toy Organ","note":48}}]}}]}}"#;
+
+    #[test]
+    fn keys_play_a_drum_track_and_its_pads_can_be_changed() {
+        studio_start(48_000.0);
+        give(DRUMS.as_bytes());
+        assert_eq!(said(studio_open()), "");
+        let on = r#"{"seq":1,"type":"note.on","note":36,"velocity":1}"#;
+        assert_eq!(ask(5, on, 0.0), "");
+        assert!(loudest(20) > 0.1);
+        ask(5, r#"{"seq":2,"type":"note.off","note":36}"#, 0.0);
+        loudest(400);
+        let muted = DRUMS.replace(r#""note":36,"#, r#""note":36,"mute":true,"#);
+        give(muted.as_bytes());
+        assert_eq!(said(studio_pads(5)), "");
+        ask(5, on, 0.0);
+        assert_eq!(loudest(20), 0.0);
+    }
+
+    #[test]
+    fn a_kit_that_arrives_while_the_song_plays_gets_its_synths_one_at_a_time() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        studio_open();
+        let pending = || with(|page| page.player.pending());
+        // Stopped, there is no sound to interrupt.
+        give(DRUMS.as_bytes());
+        studio_add();
+        assert_eq!(pending(), 0);
+        studio_remove(5);
+        studio_play();
+        give(DRUMS.as_bytes());
+        assert_eq!(said(studio_add()), "");
+        assert_eq!(pending(), 2);
+        assert_eq!(studio_build(), 0);
+        assert_eq!(pending(), 1);
+        studio_build();
+        studio_build();
+        assert_eq!(pending(), 0);
     }
 }

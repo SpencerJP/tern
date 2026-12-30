@@ -138,6 +138,19 @@ Section 2.3, with factory presets and our sounds only. "Add drum track" appears 
 on your phone by touch; recording from pads and MIDI works; WAV export matches the render. **You
 decide whether it goes on the web.**
 
+**Built.** A "Drums" button, the step grid with its value bars, pads, the chosen pad's sound and a
+kit box. The page now sends changed pads to the player (`studio_pads`), keys reach a drum track
+through `studio_receive`, and a kit that arrives while the song plays gets its synths one at a time
+(`studio_build`), about 16 ms apart, a pad being silent until its own is made. Where it differs:
+
+- Kits and sounds are plain lists, not the preset panel, and the sliders are not the synth's knobs:
+  both would need a change in `ui/src` to land on `main` first.
+- The pads are on the computer keys as a piano has them, A W S E D F T G, not A to K.
+- There is no editor for one step on a long press. The value bars set velocity, pitch and chance.
+
+Tried in the desktop app's browser at desktop and phone sizes, with a mouse and keys. Not tried:
+touch (painting, scrolling, two fingers), MIDI, full screen, downloading a WAV, or listening.
+
 ### D4. Editing a Tern pad
 "Open in synth" opens the synth's editor on one pad. Patches are stored, tidied, exported and
 imported for each pad.
