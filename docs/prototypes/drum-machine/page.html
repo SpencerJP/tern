@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tern Studio: drum machine (prototype)</title>
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<div class="studio" id="studio" data-view="steps">
+  <header>
+    <h1><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7c5-1 8 1 10 5 2-4 5-6 10-5-4 1-6 4-7 8l-3 4-3-4C8 11 6 8 2 7Z"/></svg><span>Tern Studio</span></h1>
+    <div class="presets" id="kits">
+      <button type="button" class="quiet" id="kit-prev" aria-label="Previous kit" data-tip="Previous kit"></button>
+      <button type="button" class="current" id="kit-name" aria-haspopup="dialog" aria-expanded="false" data-tip="Browse kits"><span></span></button>
+      <button type="button" class="quiet" id="kit-next" aria-label="Next kit" data-tip="Next kit"></button>
+      <button type="button" class="quiet" id="kit-save" aria-label="Save kit" aria-haspopup="dialog" aria-expanded="false" data-tip="Save kit: its sounds, patterns and tempo"></button>
+    </div>
+    <div class="transport">
+      <button type="button" class="play" id="play" aria-label="Play" data-tip="Play or stop" data-key="Space"></button>
+      <button type="button" class="press quiet record" id="record" aria-label="Record" aria-pressed="false" data-tip="Record: what you strike on the pads is written to the nearest step. From stopped, it counts in for a bar." data-key="R"></button>
+      <label class="tempo"><input id="bpm" inputmode="decimal" aria-label="Tempo in beats a minute" data-tip="Tempo, 40 to 240 beats a minute. Type it, or use the up and down arrows." data-title="Tempo">BPM</label>
+      <label class="tempo swing"><input id="swing" inputmode="decimal" aria-label="Swing" data-tip="Holds back every second sixteenth. 50 is straight, 66 is a triplet shuffle." data-title="Swing">Swing</label>
+      <button type="button" class="press quiet" id="metronome" aria-label="Metronome" aria-pressed="false" data-tip="Metronome" data-key="M"></button>
+      <button type="button" class="quiet" id="undo" aria-label="Undo" data-tip="Undo" data-key="Ctrl Z"></button>
+      <button type="button" class="quiet" id="redo" aria-label="Redo" data-tip="Redo" data-key="Ctrl Y"></button>
+    </div>
+    <div class="views" role="group" aria-label="Show" id="views">
+      <button type="button" data-view="steps" aria-pressed="true">Steps</button>
+      <button type="button" data-view="pads" aria-pressed="false">Pads</button>
+      <button type="button" data-view="lane" aria-pressed="false">Sound</button>
+      <button type="button" data-view="mix" aria-pressed="false">Mix</button>
+    </div>
+    <button type="button" class="quiet" id="midi" data-tip="Connect a MIDI keyboard or pad controller. Notes from C1 (36) strike the lanes in order.">MIDI</button>
+  </header>
+
+  <div class="tools" role="toolbar" aria-label="Pattern">
+    <div class="patterns" role="group" aria-label="Pattern" id="patterns"></div>
+    <select id="steps" aria-label="Steps in this pattern" data-tip="How long this pattern is">
+      <option value="16">16 steps</option><option value="32">32 steps</option><option value="64">64 steps</option>
+    </select>
+    <div class="pages" role="group" aria-label="Which bar" id="pages"></div>
+    <button type="button" class="press quiet" id="follow" aria-pressed="true" data-tip="Follow: turn the page with the playhead">Follow</button>
+    <button type="button" class="quiet" id="copy" data-tip="Copy the chosen lane's steps" data-key="Ctrl C">Copy</button>
+    <button type="button" class="quiet" id="paste" data-tip="Paste them into the chosen lane" data-key="Ctrl V">Paste</button>
+    <button type="button" class="quiet" id="double" data-tip="Double the pattern's length, with its steps" data-key="Ctrl D">×2</button>
+    <button type="button" class="quiet" id="clear" data-tip="Clear the chosen lane. Hold Shift to clear every lane." data-key="Ctrl Delete">Clear lane</button>
+    <span class="grow"></span>
+    <button type="button" class="quiet" id="wav" data-tip="Download this pattern, twice through, as a WAV file">WAV</button>
+    <button type="button" class="quiet" id="mid" data-tip="Download this pattern as a MIDI file">MIDI file</button>
+  </div>
+
+  <div class="rooms">
+    <div class="work">
+      <section class="grid" id="grid" aria-label="Steps"></section>
+      <section class="lanebar" id="lanebar" aria-label="Step values"></section>
+      <section class="padroom" id="padroom" aria-label="Pads"></section>
+    </div>
+    <aside class="inspector" id="inspector" aria-label="Sound of the chosen lane"></aside>
+  </div>
+
+  <footer>
+    <button type="button" class="quiet" id="keys" aria-expanded="false">Show pads</button>
+    <span role="status" id="status"></span>
+    <span class="output" data-tip="Everything together. Red is too loud: turn some lanes down.">Output <span class="meter" data-meter="0"><i></i></span></span>
+    <span class="hint">Pads: 1 to 8 or A to K. Arrows move in the grid, Enter toggles. Right-click a step for more.</span>
+  </footer>
+  <p class="toast error" role="alert" id="toast" hidden></p>
+  <button type="button" class="start" id="start">Tap to start</button>
+</div>
+<input type="file" id="file" accept="audio/*,.wav" hidden>
+<div class="tip" role="tooltip" id="tip" hidden></div>
+
+<!-- The engine below is Tern's own, built from the repository (crates/web). Its third party
+     crates are listed in the web build's licences.txt. -->
+<script type="text/plain" id="wasm">/*WASM*/</script>
+<script type="text/plain" id="engine">
+/*ENGINE*/
+</script>
+<script>
+/*APP*/
+</script>
+</body>
+</html>
