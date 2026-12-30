@@ -31,6 +31,7 @@ Raw:     edit(change) help(topic)
 A track: info() notes(text, { at, length, loop }) read() clear() mix({ gainDb, pan, mute, solo, name })
          preset(name) variant(name) variants() use(name) keep(name) matchLoudness(on) sound() params(filter) get(id) set(id, value) set({ id: value })
          modulate(source, id, amount) automate(id, points) savePreset(name) analyze({ notes }) compare(reference, { notes })
+         match(reference, { notes, params, seconds, name }) response(filter)
          remove() ask(command)
 A reference: info() analyze() remove()
 
@@ -93,7 +94,10 @@ and says how loud each is; it changes nothing that is exported or measured.
   tracks at a gainDb of about -8.
 - A part whose "on" is false does nothing, whatever else is set or automated in it.
 - env1 shapes the volume of every note.
-- modulate moves a parameter by -1 to 1 of its range; 0 removes it. sound() lists the sources.
+- modulate moves a parameter by -1 to 1 of its range; 0 removes it. sound() lists the sources. For a
+  parameter that goes evenly in its unit the amount can be { semitones }, { hz } or { db }:
+  lead.modulate("lfo1", "osc1.pitch", { semitones: 0.2 }, { bipolar: true }) is a vibrato of 0.2 each way.
+- response("filter1") says what the filter does as it is set: { points: [[hz, dB]], peak: [hz, dB] }.
 - There is no sidechain. An LFO in time with the song can duck a track on every beat instead:
 
   const pad = await tern.addTrack({ preset: "Warm Room" })
@@ -182,7 +186,24 @@ tern.reference(bytes, { name }) takes the bytes of a file as well.
   sometimes wrong.
 - Half a semitone or less can be the measuring, for a thick sound or a changed filter.
 - First choose a preset or oscillators of the right kind, then change a thing at a time and compare again.
-- A song's tempo and the track's automation count, as they are at the start of the song.`,
+- A song's tempo and the track's automation count, as they are at the start of the song.
+
+Once the sound is of the right kind, match() does the fine work. It tries settings, about a hundred a second for a
+short sound, for up to 20 seconds or the seconds you give, and makes the best a new variation, which the
+track then plays. The sound it began with stays, as another.
+
+  await pluck.match(loop, { notes: "A4:0:0.5", params: ["filter1.cutoff", "env1.decay"], seconds: 2 })
+      // { variant, before, after, changed: { id: { from, to } }, tries, seconds, comparison }
+
+- params: up to about five that you suspect work best; ten at once need a second go, or more seconds. A part such
+  as "filter1" stands for all of its that go evenly. Without params it takes the main ones of the parts that are on.
+- Kinds, such as "filter1.type" or "osc1.wt.table", and whole numbers, such as "osc1.octave", are tried only if they are named in full.
+- It does not switch parts on, add modulation or choose a preset: that is for you to do first.
+- Voices that start by chance, as in thick sounds with much unison or noise, never start alike twice. For those
+  80 to 90 can be as near as it gets, with every setting right.
+- variant is null if nothing better was found. Then the sound is of the wrong kind, or other settings are wrong.
+- { signal } takes an AbortSignal, which ends it early with the best so far, and { progress } a function that is
+  given { done, tries, score } as it goes. Other commands wait until it is done.`,
 
   files: `Each of these but link() downloads a file named after the song, and returns { file }.
 

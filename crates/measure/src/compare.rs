@@ -80,16 +80,19 @@ fn onset(mono: &[f64]) -> usize {
 /// cut off does not say what came after. Silence before a sound would also move the stretches that
 /// `Report` measures. Both are at the same rate.
 pub fn aligned(sound: Audio, recording: Audio) -> (Audio, Audio) {
-    let from_start = |mut audio: Audio| {
-        let from = onset(&audio.mono());
-        audio.left.drain(..from);
-        audio.right.drain(..from);
-        audio
-    };
-    let (mut sound, recording) = (from_start(sound), from_start(recording));
+    let recording = from_start(recording);
+    let mut sound = from_start(sound);
     sound.left.truncate(recording.left.len());
     sound.right.truncate(recording.right.len());
     (sound, recording)
+}
+
+/// A sound without the silence before it.
+pub fn from_start(mut audio: Audio) -> Audio {
+    let from = onset(&audio.mono());
+    audio.left.drain(..from);
+    audio.right.drain(..from);
+    audio
 }
 
 fn picture(audio: &Audio) -> Picture {
@@ -138,8 +141,27 @@ fn distance(pairs: impl Iterator<Item = (f64, f64)>) -> f64 {
     if count > 0.0 { sum / count } else { 0.0 }
 }
 
+/// What is needed of a sound to compare it, for one that is compared with many.
+pub struct Heard {
+    picture: Picture,
+    report: Report,
+}
+
+impl Heard {
+    pub fn new(audio: &Audio) -> Self {
+        Self {
+            picture: picture(audio),
+            report: audio.measure(),
+        }
+    }
+}
+
 pub fn compare(a: &Audio, b: &Audio) -> Comparison {
-    let (one, two) = (picture(a), picture(b));
+    compare_heard(&Heard::new(a), &Heard::new(b))
+}
+
+pub fn compare_heard(a: &Heard, b: &Heard) -> Comparison {
+    let (one, two) = (&a.picture, &b.picture);
     let slices = one.outline.len().max(two.outline.len());
     // Past the end of the shorter sound there is silence.
     let band = |p: &Picture, t: usize, i: usize| p.bands.get(t).map_or(FLOOR, |s| s[i]);
@@ -147,23 +169,16 @@ pub fn compare(a: &Audio, b: &Audio) -> Comparison {
     let spectrum_db = distance(
         (0..slices)
             .flat_map(|t| (0..BANDS).map(move |i| (t, i)))
-            .map(|(t, i)| (band(&one, t, i), band(&two, t, i))),
+            .map(|(t, i)| (band(one, t, i), band(two, t, i))),
     );
-    let outline_db = distance((0..slices).map(|t| (level(&one, t), level(&two, t))));
+    let outline_db = distance((0..slices).map(|t| (level(one, t), level(two, t))));
 
-    let (x, y): (Report, Report) = (a.measure(), b.measure());
+    let (x, y) = (&a.report, &b.report);
     let pitch_semitones = x.f0_hz.zip(y.f0_hz).map(|(x, y)| 12.0 * (x / y).log2());
     // Silence is nothing like a sound, whatever their shapes.
     let one_silent = x.peak_db.is_none() != y.peak_db.is_none();
-    let penalty = 3.0 * spectrum_db
-        + 1.5 * outline_db
-        + 4.0 * pitch_semitones.map_or(0.0, |p| p.abs().min(12.0));
-    Comparison {
-        score: if one_silent {
-            0.0
-        } else {
-            (100.0 - penalty).max(0.0)
-        },
+    let mut comparison = Comparison {
+        score: 0.0,
         spectrum_db,
         outline_db,
         level_db: x.rms_db.zip(y.rms_db).map(|(x, y)| x - y),
@@ -175,10 +190,21 @@ pub fn compare(a: &Audio, b: &Audio) -> Comparison {
         attack_ms: x.attack_ms - y.attack_ms,
         length_ms: x.length_ms - y.length_ms,
         width_percent: x.width_percent - y.width_percent,
+    };
+    if !one_silent {
+        comparison.score = comparison.nearness().max(0.0);
     }
+    comparison
 }
 
 impl Comparison {
+    /// The score, but for two sounds with nothing in common it goes on below 0, so that of two bad ones
+    /// the better is known. It does not see that one of them is silent.
+    pub fn nearness(&self) -> f64 {
+        let pitch = self.pitch_semitones.map_or(0.0, |p| p.abs().min(12.0));
+        100.0 - (3.0 * self.spectrum_db + 1.5 * self.outline_db + 4.0 * pitch)
+    }
+
     pub fn to_text(&self) -> String {
         let signed = |value: Option<f64>, places: usize, unit: &str| {
             value.map_or("none".to_owned(), |v| format!("{v:+.places$}{unit}"))

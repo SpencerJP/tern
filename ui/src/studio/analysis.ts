@@ -150,6 +150,8 @@ function differences(found: Compared): string[] {
   return says;
 }
 
+export type Comparison = Awaited<ReturnType<typeof compare>>;
+
 /** How near a song of one track is to a reference. Both count from where they start, for as long as the
  * reference lasts. */
 export async function compare(song: Uint8Array, reference: Reference) {

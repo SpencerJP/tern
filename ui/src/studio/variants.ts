@@ -3,7 +3,7 @@
 // file has is only that one: the others are kept beside the song (crates/song/src/edit.rs, `Variant`).
 
 import type { TrackInfo, Variant } from "./generated/song";
-import { copySound, turned } from "./player";
+import { addSound, soundOf, turned } from "./player";
 import { edit, song } from "./song";
 
 /** As `crates/song`. */
@@ -36,28 +36,31 @@ function letter(all: readonly Variant[]) {
   return [..."ABCDEFGHIJKLMNOPQ"].find((l) => !taken.has(l))!;
 }
 
-/** Copies the sound that a track has now, and turns to the copy. */
-export async function addVariant(id: number, name?: string) {
-  const check = () => {
-    const all = variantsOf(find(id));
-    const called = name === undefined ? letter(all) : String(name).trim();
-    if (!called) throw new Error("a variation needs a name");
-    if (all.length >= MOST_VARIANTS) {
-      throw new Error(`a track has at most ${MOST_VARIANTS} variations: keep("${all[0]!.name}") drops the others`);
-    }
-    if (all.some((v) => v.name.toLowerCase() === called.toLowerCase())) {
-      throw new Error(`there already is a variation "${called}": use("${called}") turns to it`);
-    }
-    return called;
-  };
-  check();
-  const patch = await copySound(id);
+/** What another variation would be called, or throws if there cannot be one. */
+export function checkRoom(id: number, name?: string): string {
+  const all = variantsOf(find(id));
+  const called = name === undefined ? letter(all) : String(name).trim();
+  if (!called) throw new Error("a variation needs a name");
+  if (all.length >= MOST_VARIANTS) {
+    throw new Error(`a track has at most ${MOST_VARIANTS} variations: keep("${all[0]!.name}") drops the others`);
+  }
+  if (all.some((v) => v.name.toLowerCase() === called.toLowerCase())) {
+    throw new Error(`there already is a variation "${called}": use("${called}") turns to it`);
+  }
+  return called;
+}
+
+/** Copies the sound that a track has now, or takes this patch, and turns to that. Returns its name. */
+export async function addVariant(id: number, name?: string, text?: string): Promise<string> {
+  checkRoom(id, name);
+  const patch = await addSound(id, text ?? (await soundOf(id)));
   // As it is by now.
-  const called = check();
+  const called = checkRoom(id, name);
   const track = find(id);
   const variants = [...variantsOf(track), { name: called, patch, preset: track.preset }];
   edit({ type: "track.variants", track: id, patch, variants });
   await turned();
+  return called;
 }
 
 export async function useVariant(id: number, name: string) {

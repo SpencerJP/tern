@@ -11,6 +11,7 @@ pub mod page;
 mod player;
 pub mod recording;
 mod track;
+pub mod trial;
 
 pub use drums::Sounds;
 pub use lane::{Lane, Target};

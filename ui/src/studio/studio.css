@@ -710,6 +710,12 @@
   font: var(--type-group);
 }
 
+.reference .improve {
+  padding: 0 var(--space-3);
+  background: var(--raised);
+  font: var(--type-group);
+}
+
 .wave {
   height: 56px;
   overflow: hidden;

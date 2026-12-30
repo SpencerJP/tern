@@ -403,6 +403,7 @@ the percentage beside Output says how busy the sound is.
 
 The wave button beside the views opens a panel that holds a track against a recording: drop a sound file on
 it, mark the part with the sound by itself, and Compare gives a score out of 100 and says how the track differs.
+Get closer tries other settings of the same sound for up to 20 seconds, and makes the nearest a variation.
 The recording stays in the browser and is never part of a song or an export.
 
 Variation, beside the preset's name, copies the track's sound so that you can change one and turn between up to eight

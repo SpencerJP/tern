@@ -572,8 +572,8 @@ export async function flush() {
   await Promise.all(keeping);
 }
 
-/** Copies the sound that a track has now, for it to have as another. Returns the key of the copy. */
-export async function copySound(id: number): Promise<string> {
+/** The text of the patch that a track has now. */
+export async function soundOf(id: number): Promise<string> {
   await flush();
   const kept = () => {
     const key = find(id)?.patch;
@@ -592,6 +592,11 @@ export async function copySound(id: number): Promise<string> {
   }
   const text = kept();
   if (text === undefined) throw new Error("the sound could not be copied");
+  return text;
+}
+
+/** Keeps a patch for a track to have as another sound. Returns its key. */
+export async function addSound(id: number, text: string): Promise<string> {
   // One that was dropped can be wanted by undo, so its key is not used again.
   let number = 2;
   while (sounds.has(`track-${id}v${number}`) || !own(`track-${id}v${number}`, id)) number += 1;

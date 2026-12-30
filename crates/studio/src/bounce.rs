@@ -24,7 +24,7 @@ pub const BLOCK: usize = 512;
 /// Bars that are measured each by itself.
 const MOST_BARS: u32 = 10_000;
 /// What a reference is at, and so what is compared with it.
-const REFERENCE_RATE: u32 = 48_000;
+pub(crate) const REFERENCE_RATE: u32 = 48_000;
 /// Frames. The page keeps to 30 seconds.
 const LONGEST_REFERENCE: usize = 60 * REFERENCE_RATE as usize;
 /// Longest input, as for `studio_input`.
@@ -122,6 +122,11 @@ impl Bounce {
         }
         self.done += frames;
         true
+    }
+
+    /// How many frames it has played, with silence that `step` has held back.
+    pub fn played(&self) -> usize {
+        self.done
     }
 
     /// To measure what `step` makes, with each bar as a part.
@@ -332,7 +337,8 @@ pub extern "C" fn bounce_compare() -> usize {
         // looked at. A slow start may seem to begin later than it does here.
         let start = worker.samples.iter().position(|s| s.abs() > SILENT);
         let enough = worker.reference.len() + 2 * REFERENCE_RATE as usize;
-        let more = start.is_none_or(|from| worker.samples.len() - from < enough)
+        // Silence that is held back counts: some synths take long to fall asleep.
+        let more = start.is_none_or(|from| bounce.played() * 2 - from < enough)
             && (0..worker.rate as usize / BLOCK).all(|_| bounce.step(BLOCK, &mut worker.samples));
         if more {
             return 0;
@@ -351,13 +357,21 @@ pub extern "C" fn bounce_compare() -> usize {
 }
 
 /// Two channels from one in which they take turns.
-fn apart(samples: &[f32]) -> Audio {
+pub(crate) fn apart(samples: &[f32]) -> Audio {
     let channel = |n| samples.iter().skip(n).step_by(2).copied().collect();
     Audio {
         rate: REFERENCE_RATE,
         left: channel(0),
         right: channel(1),
     }
+}
+
+/// What is in the input, and the reference, for `trial_open`.
+pub(crate) fn handed_over() -> (Vec<u8>, Vec<f32>) {
+    with(|worker| {
+        let (input, reference) = (&mut worker.input, &mut worker.reference);
+        (std::mem::take(input), std::mem::take(reference))
+    })
 }
 
 /// Makes a third of a second or so of a recording. Returns how many bytes of it are at `bounce_packed`, for
