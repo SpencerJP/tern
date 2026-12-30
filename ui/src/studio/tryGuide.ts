@@ -2,7 +2,7 @@
 // so that the guide cannot say what is no longer so. `cargo xtask studio --test` builds and does this.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -136,9 +136,35 @@ await attempt("the link to the guide leads to it", async () => {
   return got === manual() ? "" : "it is not what guide.ts says";
 });
 
+/** Fills the page's input for references with a second of a tone, as playwright-cli would. */
+async function handOver(name: string) {
+  const [rate, path] = [48_000, join(profile, name)];
+  const wav = Buffer.alloc(44 + rate * 2);
+  wav.write("RIFF\0\0\0\0WAVEfmt ", "latin1");
+  wav.writeUInt32LE(36 + rate * 2, 4);
+  wav.writeUInt32LE(16, 16);
+  // PCM, on one channel, with two bytes to a sample.
+  for (const [at, value] of [[20, 1], [22, 1], [32, 2], [34, 16]] as const) wav.writeUInt16LE(value, at);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.write("data", 36);
+  wav.writeUInt32LE(rate * 2, 40);
+  for (let i = 0; i < rate; i += 1) {
+    const wave = Math.sin((2 * Math.PI * 440 * i) / rate) * Math.exp((-5 * i) / rate);
+    wav.writeInt16LE(Math.round(20_000 * wave), 44 + 2 * i);
+  }
+  writeFileSync(path, wav);
+  const expression = `document.querySelector("#reference-file")`;
+  const { result } = (await send("Runtime.evaluate", { expression })) as unknown as {
+    result: { result: { objectId: string } };
+  };
+  await send("DOM.setFileInputFiles", { files: [path], objectId: result.result.objectId });
+}
+
 for (const [topic, text] of everything()) {
   const lines = text.split("\n").filter((line) => /^ {2}(await|const) /.test(line));
   if (!lines.length) continue;
+  if (topic === "reference") await handOver("loop.wav");
   await attempt(`the ${lines.length} examples of help(${topic && `"${topic}"`})`, async () => {
     // Each by itself, and an error names the line.
     const steps = lines.map((line) => `at = ${JSON.stringify(line.trim())};\n${line}\n`).join("");
@@ -151,14 +177,16 @@ for (const [topic, text] of everything()) {
 }
 
 await attempt("every command is in the guide, and none that there is not", async () => {
-  const [, page = "", track = ""] = /\nSong:([^]*?)\nA track:([^]*?)\n\nMore:/.exec(everything()[0]![1])!;
+  const [, page = "", track = "", reference = ""] =
+    /\nSong:([^]*?)\nA track:([^]*?)\nA reference:([^]*?)\n\nMore:/.exec(everything()[0]![1])!;
   const listed = (part: string) => [...new Set([...part.matchAll(/(\w+)\(/g)].map((m) => m[1]!))].sort();
   const there = (await run(`(async () => {
     const track = Object.getPrototypeOf(await tern.addTrack());
     const names = (of) => Object.getOwnPropertyNames(of).filter((n) => n !== "constructor").sort();
-    return [names(tern), names(track)];
+    const reference = Object.getPrototypeOf(await tern.reference("loop.wav"));
+    return [names(tern), names(track), names(reference)];
   })()`)) as string[][];
-  const says = [listed(page), listed(track)];
+  const says = [listed(page), listed(track), listed(reference)];
   return JSON.stringify(says) === JSON.stringify(there) ? "" : `${JSON.stringify(says)} is not ${JSON.stringify(there)}`;
 });
 

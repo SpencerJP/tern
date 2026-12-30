@@ -401,6 +401,10 @@ and imports and exports them as files. Link there copies an address with the who
 of it on any device. On a slow device, freeze tracks (the snowflake) or turn on Light;
 the percentage beside Output says how busy the sound is.
 
+The wave button beside the views opens a panel that holds a track against a recording: drop a sound file on
+it, mark the part with the sound by itself, and Compare gives a score out of 100 and says how the track differs.
+The recording stays in the browser and is never part of a song or an export.
+
 Everything in the studio can also be done from the browser's console, or by a program that drives a browser:
 type `tern.help()`. For example, with [playwright-cli](https://github.com/microsoft/playwright-cli):
 
@@ -422,7 +426,7 @@ cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o
 
 ```text
 crates/dsp        DSP maths
-crates/measure    loudness, pitch, brightness and so on, for `tern analyze` and the studio
+crates/measure    loudness, pitch, brightness and how alike two sounds are, for `tern` and the studio
 crates/engine     voices, parameters and patches; no I/O. One file per module in src/modules
 crates/protocol   messages shared by the UI, CLI and plugin
 crates/control    WebSocket server and client, instance discovery

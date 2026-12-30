@@ -401,7 +401,7 @@ Rules for all of them:
 - **The song's format stays as it is** until a milestone here cannot do without a change, which is then asked about first.
 
 ### M1. A reference, and how far off it is
-- `tern.reference(bytes, { name, start, length })` takes the bytes of any audio file the browser can decode, and keeps the part asked for, 30 seconds at most, as 48 kHz stereo. `tern.references()` lists them, and `.remove()` forgets one. `start` and `length` are in **seconds**, as a recording has no beats: the one place in `tern` where times are not beats, so the names in the guide say so.
+- `tern.reference(bytes, { name, start, length })` takes the bytes of any audio file the browser can decode, and which part of it counts, 30 seconds at most. `tern.references()` lists them, and `.remove()` forgets one. `start` and `length` are in **seconds**, as a recording has no beats: the one place in `tern` where times are not beats, so the names in the guide say so.
 - `reference.analyze()` measures it as a track is measured.
 - `track.compare(reference, { notes })` renders the track, or only the notes given without putting them in the song, and returns the score and the differences, worded so that their direction is plain: `{ score, brightness: "18% darker than the reference", ... }` beside the plain numbers.
 - `tern compare` moves to `crates/measure`, tests and all, with its output as before.
@@ -411,6 +411,16 @@ Rules for all of them:
 - playwright-cli has to get a file into the page. The guide shows how, and the example is run by `cargo xtask studio --test`.
 
 **Done when:** `track.compare` gives the CLI's numbers for the same two sounds, exports with a reference loaded are the same to the byte as without, and the reference is there after a reload.
+
+**Status:** built 2026-12-30 in `feat/studio`. Decisions made on the way:
+
+- **The whole file is kept, as it came,** and which part counts, so that the part can be moved later. Files may be ten minutes long at most.
+- **Both sounds are trimmed to where they start,** and the track to as long as the reference lasts. Silence before a sound had made the same sound seem 19% brighter, as brightness is measured at steps from the file's start. The CLI does no such trimming, so its numbers are the page's only for files that begin with the sound.
+- **A mix is told by four things at once:** it has lows and highs, its bands come and go by themselves, and it has a pitch but not a plain one. On sounds that the rule was not made from, it found 40 of 40 full mixes and 93 of 99 stretches of songs. It was wrong about 11 of 198 single sounds. All of these were made with Tern, so how it does on released music is not known.
+- **Files are handed over through an input in the page,** `#reference-file`, which playwright-cli fills. The guide's example is run by `cargo xtask studio --test`.
+- **`analyze` takes notes too,** as `compare` does: `track.analyze({ notes: "C2:0:1" })` measures a note that the song does not get.
+
+Known: the measured pitch of a thick sound moves by up to half a semitone when its filter does, and the score counts that.
 
 ### M2. Variations, by ear
 - A track can hold up to eight variations of its sound: `track.variant(name)` copies the present one and turns to the copy, `track.variants()` lists them, `track.use(name)` turns to one, `track.keep(name)` drops the rest. Notes, automation, volume and pan are the track's and stay.

@@ -8,8 +8,17 @@ import { guide } from "./guide";
 import { keyOf, LOUDEST, panAt, QUIETEST, realAt, targetOf, travelOf, volumeAt } from "./lanes";
 import { nameOf } from "./draw";
 import { parseNotes, pitch, type TypedNote, VELOCITY } from "./notation";
-import { analyze, together } from "./analysis";
+import { analyze, analyzeReference, compare, together } from "./analysis";
 import { ask, flush, listAllPresets, play, seek, sounding, stop, wholeSong, wholeTrack } from "./player";
+import {
+  addReference,
+  findReference,
+  openReferences,
+  type Part,
+  type Reference as Kept,
+  removeReference,
+  setPart,
+} from "./references";
 import { library } from "./saving";
 import { edit, notesOf, redo, song, TICKS, undo } from "./song";
 import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename, shareSong } from "./songs";
@@ -19,6 +28,8 @@ type Described = Extract<ServerMessage, { type: "described" }>;
 type Setting = number | string | boolean;
 type Mix = Partial<{ name: string; gainDb: number; pan: number; mute: boolean; solo: boolean }>;
 
+/** Higher than any ID that a song has got to: tracks, clips and notes share them. */
+const UNUSED = 2 ** 31;
 /** As `crates/song`: the last moment of a song. */
 const LONGEST = 1 << 28;
 
@@ -125,6 +136,61 @@ const trackSaid = (track: TrackInfo) => ({
   automated: track.lanes.map((lane) => keyOf(lane.target)),
 });
 
+type Notes = string | readonly TypedNote[];
+
+/** Notes as they are typed, in ticks. */
+const inTicks = (what: Notes) =>
+  (typeof what === "string" ? parseNotes(what) : [...what]).map((n) => ({
+    at: ticks(n.at, "a note's start"),
+    length: Math.max(1, ticks(n.length, "a note's length")),
+    note: pitch(n.note),
+    velocity: finite(n.velocity ?? VELOCITY, "a note's velocity", 0.01, 1),
+  }));
+
+/** The track by itself as a song file: with its own notes, or with these from the song's start. */
+async function alone(track: TrackInfo, notes?: Notes): Promise<Uint8Array> {
+  await flush();
+  const file = wholeTrack(track);
+  if (notes === undefined) return file;
+  const typed = inTicks(notes).map((n, i) => ({ id: UNUSED + i + 1, ...n }));
+  const length = Math.max(1, ...typed.map((n) => n.at + n.length));
+  const all = JSON.parse(new TextDecoder().decode(file)) as { song: { tracks: { clips: unknown }[] } };
+  all.song.tracks[0]!.clips = [
+    { id: UNUSED, at: 0, length, content: { kind: "notes", loop: length, notes: typed } },
+  ];
+  return new TextEncoder().encode(JSON.stringify(all));
+}
+
+const referenceSaid = ({ name, seconds, start, length }: Kept) => ({
+  name,
+  seconds: short(seconds),
+  start: short(start),
+  length: short(length),
+});
+
+/** A recording that this browser keeps, to compare with. Its times are in seconds. */
+class Reference {
+  readonly name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  info() {
+    return inTurn(async () => referenceSaid(await findReference(this.name)));
+  }
+
+  /** Measures the part of it that counts. */
+  analyze() {
+    return inTurn(async () => analyzeReference(await findReference(this.name)));
+  }
+
+  /** Has the browser forget it. */
+  remove() {
+    return inTurn(async () => removeReference((await findReference(this.name)).id));
+  }
+}
+
 /** One track of the open song. Its ID and name are what is seen of it where only plain values are. */
 class Track {
   readonly id: number;
@@ -154,19 +220,14 @@ class Track {
 
   /** Puts a clip with these notes at `at`, in place of whatever is there. */
   notes(
-    what: string | readonly TypedNote[],
+    what: Notes,
     { at = 0, length, loop, ...rest }: { at?: number; length?: number; loop?: number } = {},
   ) {
     return this.#act((track) => {
       // With what `read` says of a clip, it makes the same again.
       const { clip: _clip, notes: _notes, ...others } = rest as { clip?: unknown; notes?: unknown };
       noOther(others, "at, length, loop");
-      const notes = (typeof what === "string" ? parseNotes(what) : [...what]).map((n) => ({
-        at: ticks(n.at, "a note's start"),
-        length: Math.max(1, ticks(n.length, "a note's length")),
-        note: pitch(n.note),
-        velocity: finite(n.velocity ?? VELOCITY, "a note's velocity", 0.01, 1),
-      }));
+      const notes = inTicks(what);
       const end = Math.max(1, ...notes.map((n) => n.at + n.length));
       const whole = Math.ceil(end / bar()) * bar();
       const long = length === undefined ? whole : ticks(length, "length");
@@ -298,11 +359,23 @@ class Track {
     });
   }
 
-  /** Measures it by itself, with its volume and pan, even if it is muted. */
-  analyze() {
+  /** Measures it by itself, with its volume and pan, even if it is muted. With `notes`, as if it had
+   * those and no others. */
+  analyze({ notes, ...rest }: { notes?: Notes } = {}) {
     return this.#act(async (track) => {
-      await flush();
-      return analyze(wholeTrack(track), true);
+      noOther(rest, "notes");
+      return analyze(await alone(track, notes), true);
+    });
+  }
+
+  /** How near it is to a reference, from its first note, or with these notes instead of its own. */
+  compare(reference: Reference | string, { notes, ...rest }: { notes?: Notes } = {}) {
+    return this.#act(async (track) => {
+      noOther(rest, "notes");
+      const name = reference instanceof Reference ? reference.name : reference;
+      if (typeof name !== "string") throw new Error("compare() takes a reference, or the name of one");
+      const kept = await findReference(name);
+      return compare(await alone(track, notes), kept);
     });
   }
 
@@ -526,6 +599,30 @@ const tern = {
 
   /** A track by its ID or name. */
   track: (which: number | string) => inTurn(() => find(which)),
+
+  /** Keeps the bytes of an audio file to compare with, or finds one that is kept by its name. `start`
+   * and `length` say which part of it counts, in seconds. */
+  reference: (
+    what: string | ArrayBuffer | ArrayBufferView | Blob,
+    { name, start, length, ...rest }: Part & { name?: string } = {},
+  ) =>
+    inTurn(async () => {
+      noOther(rest, "name, start, length");
+      if (typeof what === "string") {
+        const found = await findReference(what);
+        if (start !== undefined || length !== undefined) await setPart(found.id, { start, length });
+        return new Reference(found.name);
+      }
+      if (!(what instanceof ArrayBuffer || ArrayBuffer.isView(what) || what instanceof Blob)) {
+        throw new Error("reference() takes the bytes of an audio file, or the name of one that is kept");
+      }
+      const called = name ?? (what instanceof File ? what.name : "Reference");
+      const added = await addReference(new Blob([what as BlobPart]), String(called), { start, length });
+      return new Reference(added.name);
+    }),
+
+  /** The references that this browser keeps. */
+  references: () => inTurn(async () => (await openReferences()).map(referenceSaid)),
 
   undo: () => inTurn(() => undo()),
   redo: () => inTurn(() => redo()),

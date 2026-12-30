@@ -25,13 +25,16 @@ console or by a program that drives the browser.
 Song:    song() songs() newSong(name, { bpm, meter }) openSong(name) importSong(json, name) rename(name)
          tempo(bpm, atBeat) loop(start, end) loop(false) undo() redo() play(fromBeat) stop()
 Tracks:  addTrack({ preset, name, gainDb, pan }) track(nameOrId) presets(filter) turn(dB)
+Match:   reference(bytes, { name, start, length }) reference(name) references()
 Results: analyze() exportWav(name) exportMidi(name) exportSong(name) link()
 Raw:     edit(change) help(topic)
 A track: info() notes(text, { at, length, loop }) read() clear() mix({ gainDb, pan, mute, solo, name })
          preset(name) sound() params(filter) get(id) set(id, value) set({ id: value })
-         modulate(source, id, amount) automate(id, points) savePreset(name) analyze() remove() ask(command)
+         modulate(source, id, amount) automate(id, points) savePreset(name) analyze({ notes }) compare(reference, { notes })
+         remove() ask(command)
+A reference: info() analyze() remove()
 
-More: tern.help("notes"), "sound", "automation", "analysis", "files", "playwright" or "raw", or "all"
+More: tern.help("notes"), "sound", "automation", "analysis", "reference", "files", "playwright" or "raw", or "all"
 for all of it at once, which is also at https://spencerjp.github.io/tern/llms.txt.`;
 
 const TOPICS: Record<string, string> = {
@@ -108,6 +111,7 @@ one, even if it is muted.
   const low = await tern.addTrack({ preset: "Sub Floor" })
   await low.notes("C2:0:2 G1:2:2", { length: 16 })
   await low.analyze()
+  await low.analyze({ notes: "C1:0:1" })                          // as if it played this, which the song does not get
   await tern.analyze()
 
 - peakDb: above 0 it distorts. A finished song is often between -3 and -0.5.
@@ -131,6 +135,41 @@ To mix, first set the tracks against each other by their loudness, and then the 
 In a common balance the kick is the loudest at about -16, the bass and the lead 2 to 5 below it, chords and
 snare 4 to 8 below, and hats 10 to 14 below. Kick, bass and snare are near the middle. There is no master
 volume or limiter: peaks of tracks add up, so the song's is above that of any of them.`,
+
+  reference: `A reference is a recording that a track should sound like. This browser keeps it, and it is never in a
+song, a link or an export. A page cannot open a file by its path, so it has to be handed over. The page
+has an input for that, which playwright-cli can fill:
+
+    async page => {
+      await page.setInputFiles("#reference-file", "loop.wav")
+      return await page.evaluate(async () => {
+        const loop = await tern.reference("loop.wav", { start: 0, length: 1 })
+        return await loop.analyze()
+      })
+    }
+
+After that it is known by the file's name:
+
+  const loop = await tern.reference("loop.wav", { start: 0, length: 1 })   // the part that counts, in SECONDS
+  await loop.analyze()                                                     // its pitch says which note to play
+  const pluck = await tern.addTrack({ preset: "Afterglow" })
+  await pluck.compare(loop, { notes: "A4:0:0.5" })                         // these notes, which the song does not get
+  await pluck.notes("A4:0:0.5")
+  await pluck.compare("loop.wav")                                          // or what the track plays, from its first note
+  await tern.references()
+
+tern.reference(bytes, { name }) takes the bytes of a file as well.
+
+- score: 100 is the same sound. Above 90 is close, and below 50 is another sound. Level does not count.
+- differences: how the track differs from the reference, as "18% darker". The numbers are beside it, and
+  are above 0 if the track has more. spectrumDb is how far apart the two are in tone, over time, and
+  outlineDb in how they swell and fade.
+- Choose a part with a single note of the sound by itself, from its start to where it has faded, and
+  compare the same note. Drums or a voice in it swamp the score. A warning says if it may be a mix, and is
+  sometimes wrong.
+- Half a semitone or less can be the measuring, for a thick sound or a changed filter.
+- First choose a preset or oscillators of the right kind, then change a thing at a time and compare again.
+- A song's tempo and the track's automation count, as they are at the start of the song.`,
 
   files: `Each of these but link() downloads a file named after the song, and returns { file }.
 

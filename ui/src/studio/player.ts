@@ -565,6 +565,9 @@ async function keptPresets() {
   return { saved: (await presets?.read())?.presets ?? [], lost };
 }
 
+/** For what is to be heard past the mixer, once there is sound. */
+export const speakers = () => context;
+
 /** Whether there is sound yet. */
 export const sounding = () => node !== undefined;
 
