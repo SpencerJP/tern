@@ -19,6 +19,8 @@ use crate::{
 /// How many oscillators the synth has.
 pub const SLOTS: usize = 3;
 pub const MAX_UNISON: usize = 16;
+/// Copies when lean: the middle and both sides.
+const LEAN_UNISON: usize = 3;
 /// The detune of the outermost copies at 100 %, in semitones.
 const DETUNE_RANGE: f32 = 1.0;
 
@@ -221,7 +223,8 @@ impl Oscillator for Osc {
         let loudest = amount.iter().fold(0.0f32, |most, a| most.max(*a));
         let rate = warp.rate(loudest);
 
-        let count = (params.get(UNISON) as usize).clamp(1, MAX_UNISON);
+        let most = if cx.lean { LEAN_UNISON } else { MAX_UNISON };
+        let count = (params.get(UNISON) as usize).clamp(1, most);
         let detune = params.get(DETUNE) / 100.0 * DETUNE_RANGE;
         let blend = params.get(BLEND) / 100.0;
         let width = params.get(WIDTH) / 100.0;

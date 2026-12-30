@@ -5,8 +5,8 @@ import type { Param } from "../connection";
 import type { Edit, LaneInfo, Point, Target, TrackInfo } from "./generated/song";
 
 /** As `crates/song`: the ends of a volume lane in dB. The low one stands for silence. */
-const QUIETEST = -70;
-const LOUDEST = 12;
+export const QUIETEST = -70;
+export const LOUDEST = 12;
 /** As `crates/song`. */
 const LONGEST = 1 << 28;
 
@@ -56,9 +56,9 @@ const PAN: Scale = {
   round: every(0.01),
 };
 
-const travelOf = (p: Param, value: number) =>
+export const travelOf = (p: Pick<Param, "min" | "max" | "skew">, value: number) =>
   within(((value - p.min) / (p.max - p.min)) ** p.skew);
-const realAt = (p: Param, value: number) => p.min + (p.max - p.min) * value ** (1 / p.skew);
+export const realAt = (p: Pick<Param, "min" | "max" | "skew">, value: number) => p.min + (p.max - p.min) * value ** (1 / p.skew);
 
 function scaleOf(key: string, params: ReadonlyMap<string, Param>): Scale {
   if (key === "volume") return VOLUME;

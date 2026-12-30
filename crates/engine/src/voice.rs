@@ -54,6 +54,7 @@ pub struct Chunk<'a> {
     /// The pitch wheel, -1 to 1.
     pub bend: f32,
     pub aftertouch: f32,
+    pub lean: bool,
 }
 
 pub struct Voice {
@@ -477,6 +478,7 @@ impl Voice {
                 // Numbered slots come first in the list, so this is the slot's number.
                 imported: chunk.imported.get(index).and_then(Option::as_deref),
                 sample: chunk.sample,
+                lean: chunk.lean,
             };
             let [from_left, from_right] = &mut samples;
             osc.unit

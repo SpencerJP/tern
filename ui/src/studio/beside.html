@@ -1,0 +1,13 @@
+    <!-- Put here by the studio's build (xtask/src/studio.rs). The synth's page is as it is without. -->
+    <noscript>
+      <p>
+        Tern is a wavetable synth in a web page, and needs JavaScript. <a href="./studio/">Tern Studio</a>
+        makes whole songs with it, and has commands for scripts and agents: see <a href="./llms.txt">llms.txt</a>.
+      </p>
+    </noscript>
+    <script>
+      if (/Headless/.test(navigator.userAgent) || navigator.webdriver) {
+        document.title = "Tern (agents: open ./studio/ and run tern.help())";
+      }
+      console.info("Tern Studio, at ./studio/, can be used from the console. Its guide: ./llms.txt");
+    </script>

@@ -255,6 +255,7 @@ mod tests {
             pan: 0.0,
             mute: false,
             solo: false,
+            frozen: false,
             instrument: Instrument::Tern {
                 patch: "".into(),
                 preset: "".into(),

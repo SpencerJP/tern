@@ -1,7 +1,5 @@
 //! `tern`: control running synths from the command line. Output is short on purpose.
 
-mod analyze;
-mod compare;
 mod describe;
 mod import;
 mod modulate;
@@ -327,7 +325,7 @@ fn render_file(options: &Options) -> Result<(), Failure> {
     };
     let audio = render::render(&settings);
     fs::write(output, wav::encode(&audio)).map_err(|e| format!("{output}: {e}"))?;
-    let report = analyze::analyze(&audio);
+    let report = audio.measure();
     let level = |v: Option<f64>| v.map_or("silent".to_owned(), |v| format!("{v:.1}dB"));
     println!(
         "ok {output} {:.2}s peak={} rms={}",
@@ -344,7 +342,7 @@ fn read_wav(path: &str) -> Result<wav::Audio, Failure> {
 }
 
 fn analyze_file(path: &str, json: bool) -> Result<(), Failure> {
-    let report = analyze::analyze(&read_wav(path)?);
+    let report = read_wav(path)?.measure();
     if json {
         println!("{}", to_json(&report)?);
     } else {
@@ -354,7 +352,7 @@ fn analyze_file(path: &str, json: bool) -> Result<(), Failure> {
 }
 
 fn compare_files(first: &str, second: &str, json: bool) -> Result<(), Failure> {
-    let found = compare::compare(&read_wav(first)?, &read_wav(second)?);
+    let found = tern_measure::compare(&read_wav(first)?, &read_wav(second)?);
     if json {
         println!("{}", to_json(&found)?);
     } else {

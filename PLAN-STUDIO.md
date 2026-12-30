@@ -99,7 +99,7 @@ Quicker checks, in every `cargo xtask check`:
 2. Nothing in `ui/src` outside `ui/src/studio/` may import from it.
 3. Shared code has no "is this the studio?" switch. Where the studio needs something different, it passes it in, as with the socket in 2.6.
 
-**Publishing.** `cargo xtask studio` serves the studio to this computer. `cargo xtask web --pack` builds only the synth, and `cargo xtask studio --pack` adds the studio in its own folder, which leaves the synth's address and files the same. Pushing to `main` publishes both, since 2026-12-26, so that S2 could be tried on a phone. A plain link between the two pages can come then.
+**Publishing.** `cargo xtask studio` serves the studio to this computer. `cargo xtask web --pack` builds only the synth, and `cargo xtask studio --pack` adds the studio in its own folder, which leaves the synth's address the same and only adds pointers to the studio to its page (A2). Pushing to `main` publishes both, since 2026-12-26, so that S2 could be tried on a phone. A plain link between the two pages can come then.
 
 ## 2.3 The song document
 
@@ -163,7 +163,7 @@ struct Played { at: u32, end: u32, velocity: f32, note: u32 }
 - The playhead is a sample count. The sample for a tick is always worked out from the tempo map, never by adding up, so an hour in is as exact as the first bar.
 - For each track it renders up to the next note, applies it, and goes on, as the plugin does in `crates/shell/src/lib.rs`. Nothing is queued, so nothing can overflow.
 - At one tick, note-offs come before note-ons. The loop point can fall anywhere inside a block.
-- **It remembers which notes it has started, per track.** Stop, seek, loop and a swapped list each end exactly those that should no longer sound. Keys you are holding yourself are left alone. A muted track is faded out and plays on unheard, so that unmuting it brings it back in the right place.
+- **It remembers which notes it has started, per track.** Stop, seek, loop and a swapped list each end exactly those that should no longer sound. Keys you are holding yourself are left alone. A muted track is faded out. A second later it stops playing along, so that its synth falls asleep; when it is unmuted, the notes that should be sounding by then are started, so it comes back in the right place.
 - Playing from the middle of a held note does not start that note, at first.
 - Tracks render into buffers of their own and share nothing they can change. That is what lets S8 skip, freeze or spread them over threads.
 
@@ -198,12 +198,12 @@ All small, all landing on `main` by themselves before the studio needs them, and
 
 | Limit | Plan |
 |---|---|
-| All instruments share one thread | S8. Threads in a browser need two HTTP headers that GitHub Pages cannot send, so it would mean another host or a workaround |
+| All instruments share one thread | Not made in S8. Threads in a browser need two HTTP headers that GitHub Pages cannot send, so it would mean another host or a workaround |
 | Loading a preset happens on the audio thread, and can click while a song plays | Fixed 2026-12-26. Imported wavetables and recordings are unpacked by a worker (`builder.js`), and the old sound plays on until all of the new one is there. The worst presets cost 2.4 to 3.4 s of sound before, and now none that can be measured. Reading the text of a preset is still done on the audio thread: under a block for 97 of 100, and about 10 ms for one of over 2 MB |
-| A wavetable of 256 frames takes 53 MB once unpacked, for each track that has one | S8. It may be too much for a phone |
+| A wavetable of 256 frames takes 53 MB once unpacked, for each track that has one | Halved in S8 to 27 MB in the studio, whose builder makes them with 16 bits. The plugin and files still use 32 |
 | Saving a patch happens there too: 0.1 ms for a small one and 1.6 ms for one of 3 MB, of the 2.7 ms in a block | Left as it is |
 | Sounds of removed tracks stay in the browser's storage, since undo may want them | They are deleted when the song is next opened |
-| A phone will run out of room early | S8 |
+| A phone will run out of room early | S8 has tracks freeze, a Light mode, and a load meter to see it coming. Not yet measured on a phone |
 
 ## 2.9 Tests
 
@@ -311,6 +311,160 @@ Measure on a phone and a slow laptop first, then do what the numbers favour, che
 3. Freeze a track: render it to audio once and play that.
 4. Read the text of presets off the audio thread too, if the largest still click on slow machines. Use less memory for wavetables.
 5. Spread tracks over threads.
+
+**Status:** 1 to 3 and half of 4 built 2026-12-28 in `feat/studio`. **It was not measured on a phone or a slow laptop**, only on this PC, so the order was chosen by what costs most here. The load beside the output meter is there to get those numbers. Percentages below are of real time, with the page's code run in Node.
+
+| | Before | After |
+|---|---|---|
+| Demo, six tracks playing | 6.8% | 6.5% |
+| The same, all muted | 6.7% | 1.0%, in which the second before they rest counts |
+| Six silent tracks | 1.07% | 0.1% |
+| Demo with its chords frozen | | 2.2% |
+| Demo, all frozen | | 0.5% |
+| Four of the heaviest presets with six-note chords | 78% | 26% with Light |
+| The demo with Light | | 6.0% |
+| A wavetable of 256 frames | 53 MB | 26.5 MB |
+
+- **Silent and muted tracks** cost next to nothing. All 32 presets and the demo render to the same samples as before.
+- **Freeze** is for the chosen track, is saved with the song and can be undone. A worker plays the track into a 16-bit recording: within a thousandth of the live sound in the tests, and 0.1 to 1.6 s of work for each track of the demo. Volume, pan, mute, the loop and keys played by hand still work. Changing anything else plays the notes again at once, and it is recorded again when the change is over. Recordings take up to 11 MB a minute, are not saved, and stop at 200 MB in all.
+- **Light** has each synth use at most 8 voices and 3 unison copies. It is kept by the browser and not the song, and WAV files and frozen tracks are always made in full. It helps thick sounds and does little for plain ones.
+- **In the synth**: `Engine::set_lean`, sleep for an engine at rest, `TableData` with 16 or 32 bits, and parameters sent only when one has changed. None changes the sound of the plugin.
+
+Not made, until a phone's numbers ask for it: reading the text of presets off the audio thread (about 10 ms for the few over 2 MB), and threads, which need HTTP headers that GitHub Pages cannot send.
+
+## Agents
+
+The page can be used from the browser's console, by people and by programs that drive a browser, so that an agent can be told "go to this address and make me such a song" and come back with a WAV or MIDI file. `playwright-cli` is what it is built and tested for: it saves downloads to disk, and shows whole results.
+
+### A1. The studio as commands
+`window.tern`, for songs, tracks, notes, sounds, automation and files, with a short `tern.help()`.
+
+**Done when:** a script in a fresh browser makes a song and exports it without a click, and what it does shows in the page.
+
+**Status:** built 2026-12-30 in `feat/studio`.
+- **One way in.** The commands use the same functions as the buttons, so their changes show at once, are saved, and undo. `tern.ts` has the commands, `guide.ts` the help and `notation.ts` the notes as text, such as `C4+E4:0:1`.
+- **Without sound.** A browser gives a page no sound until a click. Until then `silent.ts` has a second copy of `studio.wasm` answer for the synths, on the page's own thread and one track at a time. After the click the audio thread answers, by the messages that knobs send. A script did everything both ways, and the two WAV files were the same to the byte.
+- **In turn.** Commands run one after another even if nobody waits for them, and wait for the page to have loaded.
+
+Known: an imported wavetable is unpacked on the page's thread while there is no sound, which holds the page up. A sound changed after the click is on disk a second later, as with a knob.
+
+### A2. Finding the guide
+A title that tells headless browsers of `tern.help()`, a link that people can see, a line in the console, text in the page's HTML and `llms.txt`. The guide's examples run as tests.
+
+**Done when:** a program that is given only the address is told of the commands by the first thing it is shown.
+
+**Status:** built 2026-12-30 in `feat/studio`.
+- **Who is told, and how.** `playwright-cli open` prints the title, which in a headless browser says to run `tern.help()`. Whatever reads the HTML without running it finds a few sentences and a link. People have the same link on the start screen and in the list of songs, and a line in the console. Nothing is hidden, since agents are right to distrust text that only they can see. A browser with a window, driven by a program, is not told apart from a person's.
+- **One text.** `guide.ts` holds the guide. The build writes `llms.txt` from it, beside the synth's page.
+- **The synth's page** gets the same pointers to the studio, added by the studio's build to the packed copy (`beside.html`). Its source and `cargo xtask web` know nothing of them.
+- **Tested.** `cargo xtask studio --test` runs every example in the guide in a headless Edge or Chrome, and compares its lists of commands with those there are. It is run by hand at the end of a milestone, not by `check`, as it builds the page first.
+
+### A3. Hearing without ears
+`tern.analyze()`: loudness, pitch, brightness and clicks, for the song and each track. Links with a song in them.
+
+**Done when:** the loudness of a song is what another program says it is, and a link opens the same song in another browser.
+
+**Status: done.** Decisions made on the way:
+
+- **One place for measuring.** `crates/measure` has what `tern analyze` measures, moved from the CLI without a change to its output, and `Meter`, which measures a mix as it is made. The CLI and the studio both use it, and it knows of neither.
+- **No file.** The worker that makes WAV files measures what it renders and keeps none of it, so a long song takes no more memory than a short one. Tracks are measured by themselves, up to four at a time.
+- **Checked against others.** For the demo song, loudness (LUFS) and peak are those that ffmpeg gives, and width and the level of each band are within 0.3 dB of NumPy's over the whole file.
+- **A link has the song in the part after the #**, which browsers do not send to the server. It opens as a new song. Those over 30,000 characters are refused, which rules out songs with imported wavetables or recordings.
+- **Options that there are not are refused**, as a misspelt one did nothing and said nothing.
+
+### A4. Fresh agents
+Give agents only the address and a task, and mend what they trip over.
+
+**Status: done.** Three agents that knew nothing of Tern wrote a 16-bar song, put a spoilt mix right, and made a waltz with a filter sweep as MIDI. Each took about ten calls, and no command failed. What they had to guess or work around was mended:
+
+- **`tern.turn(dB)`** turns every track, automation too. Two of the three had turned each track down by hand, for want of a master volume.
+- **Notes repeat only if the clip is a whole number of loops long.** Otherwise silence follows them. A part that ended a bar early had started again in the last one.
+- **`automate(target)` gives the points back**, and analysis has the brightness of each bar (`barsHz`), so that a sweep can be checked without a WAV.
+- **Setting or automating something in a part that is off says so**, as it does nothing.
+- **Exports take a file name**, as one of the same name takes the place of the last.
+- **The guide** now says what they looked for in vain: common levels for a mix, how drums are tuned, that volume automation replaces the track's volume, that a cutoff's line is straight by pitch, what MIDI leaves out, and how to duck without a sidechain.
+
+## Matching a sound
+
+An agent that can hear rebuilt a synth from a recording in five passes, and then said what it had lacked: a reference to hold its sound against, numbers for how the two differ, and variations to switch between. Rebuilding its result without its files needed the same things, written by hand: a comparison, and a search over the settings that were not known. These milestones make them part of the studio, for people and for agents.
+
+What is there already, and is built on:
+
+- `tern compare` in the CLI scores two sounds from 0 to 100, lined up at their starts and with levels matched, and says how they differ in level, pitch, brightness, attack, length and width. Tried on one note of Afterglow: 99 for a cutoff 4% higher, 87 for one twice as high, 92 for a decay twice as long, and 12 for Tine Piano.
+- `track.analyze()` renders and measures without a file. In the page one note takes 160 ms, nearly all of it starting a worker. The CLI manages about 70 notes a second.
+- A page may decode audio files before anyone has clicked.
+
+Rules for all of them:
+
+- **None of this reaches the plugin.** The comparison goes to `crates/measure`, which the CLI and the studio share. The rest is the studio's, and `cargo xtask alone` must go on passing. The synth's sound does not change.
+- **A reference is not part of a song.** It is likely someone else's recording, so it is kept by this browser only, and is never in a song file, a link, a WAV or a MIDI file. Tern does not fetch audio from addresses: a person or an agent gives it a file they have.
+- **The song's format stays as it is** until a milestone here cannot do without a change, which is then asked about first.
+
+### M1. A reference, and how far off it is
+- `tern.reference(bytes, { name, start, length })` takes the bytes of any audio file the browser can decode, and which part of it counts, 30 seconds at most. `tern.references()` lists them, and `.remove()` forgets one. `start` and `length` are in **seconds**, as a recording has no beats: the one place in `tern` where times are not beats, so the names in the guide say so.
+- `reference.analyze()` measures it as a track is measured.
+- `track.compare(reference, { notes })` renders the track, or only the notes given without putting them in the song, and returns the score and the differences, worded so that their direction is plain: `{ score, brightness: "18% darker than the reference", ... }` beside the plain numbers.
+- `tern compare` moves to `crates/measure`, tests and all, with its output as before.
+- **It says when it cannot be trusted.** A reference with drums and a voice in it swamps the score. If the reference seems to be a mix (no clear pitch, sound in every band, several starts that the notes do not explain), a warning says so. What decides that is to be tried on real mixes and single sounds before it is relied on.
+- In the page: a Reference panel where a file is dropped or picked, with its waveform, a region to drag, Play and Loop, and the comparison with the chosen track. Playing it goes past the mixer, so it can be in no export.
+- References are kept in a database of their own, so that an older page still opens the songs.
+- playwright-cli has to get a file into the page. The guide shows how, and the example is run by `cargo xtask studio --test`.
+
+**Done when:** `track.compare` gives the CLI's numbers for the same two sounds, exports with a reference loaded are the same to the byte as without, and the reference is there after a reload.
+
+**Status:** built 2026-12-30 in `feat/studio`. Decisions made on the way:
+
+- **The whole file is kept, as it came,** and which part counts, so that the part can be moved later. Files may be ten minutes long at most.
+- **Both sounds are trimmed to where they start,** and the track to as long as the reference lasts. Silence before a sound had made the same sound seem 19% brighter, as brightness is measured at steps from the file's start. The CLI does no such trimming, so its numbers are the page's only for files that begin with the sound.
+- **A mix is told by four things at once:** it has lows and highs, its bands come and go by themselves, and it has a pitch but not a plain one. On sounds that the rule was not made from, it found 40 of 40 full mixes and 93 of 99 stretches of songs. It was wrong about 11 of 198 single sounds. All of these were made with Tern, so how it does on released music is not known.
+- **Files are handed over through an input in the page,** `#reference-file`, which playwright-cli fills. The guide's example is run by `cargo xtask studio --test`.
+- **`analyze` takes notes too,** as `compare` does: `track.analyze({ notes: "C2:0:1" })` measures a note that the song does not get.
+
+Known: the measured pitch of a thick sound moves by up to half a semitone when its filter does, and the score counts that.
+
+### M2. Variations, by ear
+- A track can hold up to eight variations of its sound: `track.variant(name)` copies the present one and turns to the copy, `track.variants()` lists them, `track.use(name)` turns to one, `track.keep(name)` drops the rest. Notes, automation, volume and pan are the track's and stay.
+- They are kept by the browser beside the song. An exported song or link has the one in use, so the format does not change. The guide says so.
+- In the page: tabs A, B, C beside the preset's name, which turn while it plays, and a tab for the reference if there is one.
+- **Matched by loudness.** With Match on, each variation and the reference is played as loud as the quietest of them, by LUFS, since the louder of two sounds seems the better one. It changes what is heard and not the track's volume, and it is off in exports.
+- Turning to another goes through the builder worker, as presets do. Notes that sound are to end without a click.
+
+**Done when:** turning between variations as they play makes no click that `analyze` finds and no gap over 20 ms, matched sounds are within 0.5 LU, and each turn is one step to undo.
+
+**Status:** built 2026-12-30 in `feat/studio`. Decisions made on the way:
+
+- **A turn is a change to the song,** `track.variants`, so undo and redo work as for any other. Each variation is a patch under a key of its own, and the song's file says only which one the track plays, as it always has. The list of the others is kept in the song's editor and saved beside the song. An edit to a sound stays with the sound it was made to, also when the turn is undone.
+- **The same synth takes the new sound.** Making another synth would take 3 to 5 ms and 4 MB on the audio thread for each turn; this takes about 0.3 ms. It plays the old sound until the builder is done, then starts afresh, and the notes that should be sounding start again.
+- **The synth's own undo begins again at a turn.** What it had was about the other sound. With nothing left of its own to undo, Ctrl Z in the Sound view takes back the turn.
+- **`keep` can be undone too,** for as long as the song is open.
+- **Match goes by the first 64 beats of the track,** or by one C3 if it has no notes, and measures again when something changes. `track.matchLoudness()` does it from the console, and says what it found.
+- **The reference's tab silences the whole song** while it plays, which goes on unheard, so that turning back is as quick.
+
+Measured: no click in 31 turns through every built-in sound, nor in 24 in the page, where the same turns as plain cuts have some. The longest quiet in the page was 5 ms. Four sounds that were 9 dB apart were heard within 0.3 LU of each other, and the reference within 0.5.
+
+Known: a held note starts again at a turn, so a sound with a slow attack swells in again. A sound that beats, such as Reese Wall, is up to 4 dB louder in one pass of two bars than in the next, and is matched only on the whole.
+
+### M3. Let it search
+- `track.match(reference, { notes, params, seconds })` tries small changes to the parameters named, keeps what scores better, and returns the best with its score and what it changed, as a new variation. Nothing is overwritten. An agent or a person chooses the kind of sound, and this does the fine work.
+- Workers that stay, one for each spare core up to four, each with a synth that is set again for every try. Aim: 40 tries a second on this PC for a one-second note. If it is under 10, it is not worth having as it is, and that is to be said.
+- The method is a plain one (random changes around the best few, by ever smaller steps), which found a match of 0.97 for the start of the recording by hand. No library.
+- It works along each parameter's travel, so a cutoff moves by pitch. Choices, such as the type of filter, are tried only if they are named.
+- It tells of its progress, stops when asked, and always ends within `seconds`, or 20.
+- Small mends that go with it:
+  - `modulate(source, "osc1.pitch", { semitones: 1 })`, and likewise `{ hz }` or `{ db }` where the parameter's travel is even, as the share of 96 semitones is hard to think in.
+  - `track.response("filter1")`, the filter's curve that the page draws, thinned to a dozen points.
+
+**Done when:** for ten of the built-in presets, each with four parameters moved at random, it comes back to a score of 95 or more within 20 seconds for at least eight.
+
+### M4. Does it help?
+Give fresh agents a single sound to copy, some with these commands and some with A4's only, and the same number of passes. Compare their results by the score, and by ear with the agent that can hear. Mend what they trip over.
+
+**Done when:** it is known whether the tools give a closer sound in as many passes. If they do not, that is the finding, and what does not earn its place is taken out.
+
+### Left for later
+- **Settings for single notes** (cutoff, resonance or decay on one note). Worth having, but it changes the song's format, the piano roll and how notes reach the synth, so it gets a plan of its own.
+- **Samples in the main oscillators.** The noise oscillator plays imported recordings already, which covers laying a real attack over a synth.
+- **Envelopes with more stages.** A drawn LFO set to One Shot is one, up to its limits. To be looked at again if M4 shows that agents or people run into those.
 
 ### Then: publish, or not
 Decide whether the studio goes on the web beside the synth, and whether the pages link to each other. Tern by itself stays available on the web and in Ableton in every case.

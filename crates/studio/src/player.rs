@@ -8,6 +8,7 @@ use tern_song::{File, Id, Moment, Pad, Played, TICKS, TempoMap};
 use crate::{
     click::Click,
     lane::{Lane, Target},
+    recording::Recording,
     track::{Clock, FRAMES, Source, Strip, Track, loudest},
 };
 
@@ -29,6 +30,7 @@ pub struct Player {
     count: (u64, u64),
     /// The loudest the whole mix has been on each side since someone last asked.
     peaks: [f32; 2],
+    lean: bool,
 }
 
 /// Borrows only what it needs, so that tracks can be changed meanwhile.
@@ -61,7 +63,54 @@ impl Player {
             meter: (TICKS, 4),
             count: (0, 0),
             peaks: [0.0; 2],
+            lean: false,
         }
+    }
+
+    /// Has the instruments do less work, for a thinner sound.
+    pub fn set_lean(&mut self, lean: bool) {
+        self.lean = lean;
+        self.tracks.iter_mut().for_each(|t| t.set_lean(lean));
+    }
+
+    /// Has a track play a recording of itself, made as `Bounce::stem` does at this rate, until its
+    /// notes, its automation or the tempo change, or `thaw`. False if it cannot now.
+    pub fn freeze(&mut self, id: Id, recording: Recording) -> bool {
+        let playing = self.playing;
+        let track = self.tracks.iter_mut().find(|t| t.id == id);
+        track.is_some_and(|t| t.freeze(recording, playing))
+    }
+
+    /// Has a track play its notes again. For when its sound changes, too.
+    pub fn thaw(&mut self, id: Id) {
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) {
+            track.thaw();
+        }
+    }
+
+    /// Call once a track's instrument has been given another sound altogether. The notes that should be
+    /// sounding start again with it, as soon as it is ready.
+    pub fn turn(&mut self, id: Id) {
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) {
+            track.turn();
+        }
+    }
+
+    /// Turns a track up or down past its volume, for comparing sounds.
+    pub fn set_trim(&mut self, id: Id, db: f32) {
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) {
+            track.set_trim(db);
+        }
+    }
+
+    pub fn frozen(&self, id: Id) -> bool {
+        self.tracks.iter().any(|t| t.id == id && t.frozen())
+    }
+
+    /// A recording that is no longer played, for freeing where there is time to. Ask until there
+    /// is none.
+    pub fn take_spent(&mut self) -> Option<Recording> {
+        self.tracks.iter_mut().find_map(Track::take_spent)
     }
 
     pub fn add_track(&mut self, id: Id, instrument: Box<dyn Source>, strip: Strip) {
@@ -70,6 +119,7 @@ impl Player {
         self.mix();
         if let Some(new) = self.tracks.last_mut() {
             new.mix_at_once();
+            new.set_lean(self.lean);
         }
     }
 
@@ -94,8 +144,11 @@ impl Player {
 
     /// Changes a drum track's pads, as `Source::set_pads`.
     pub fn set_pads(&mut self, id: Id, file: &File, pads: &[Pad]) -> Vec<String> {
-        self.track(id)
-            .map_or_else(Vec::new, |t| t.instrument().set_pads(file, pads))
+        self.track(id).map_or_else(Vec::new, |t| {
+            // A recording of it is of the pads it had.
+            t.thaw();
+            t.instrument().set_pads(file, pads)
+        })
     }
 
     /// How many synths are still to be made.
@@ -192,6 +245,7 @@ impl Player {
         let ticks = self.moment().beats * f64::from(TICKS);
         // Rounded down, so that a note not yet started is not passed over.
         self.at = (map.seconds(ticks) * self.rate).floor() as u64;
+        self.tracks.iter_mut().for_each(Track::thaw);
         std::mem::replace(&mut self.map, map)
     }
 

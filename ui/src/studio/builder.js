@@ -11,8 +11,8 @@ onmessage = async ({ data: { bytes, port } }) => {
     const at = wasm.builder_input(data.length);
     new Uint8Array(wasm.memory.buffer, at, data.length).set(data);
     const length = wasm.builder_run();
-    const result = new Uint8Array(wasm.memory.buffer, wasm.builder_output(), length * 4).slice();
-    port.postMessage({ job, result }, [result.buffer]);
+    const result = new Uint8Array(wasm.memory.buffer, wasm.builder_output(), length).slice();
+    port.postMessage({ job, result, scale: wasm.builder_scale() }, [result.buffer]);
   };
 };
 // A promise that fails is not an error to the page unless thrown again.

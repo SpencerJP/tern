@@ -362,6 +362,7 @@ told about it, and the command says so.
 | `cargo xtask check` | Formatting, clippy, TypeScript types, dependency rules |
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
 | `cargo xtask studio` | The synth and the studio in a browser, served to this computer |
+| `cargo xtask studio --test` | Builds that page, then runs the examples in its guide for scripts in headless Edge or Chrome |
 | `cargo xtask alone` | Builds and tests Tern from a copy without the studio's code, proving it does not need it. Slow |
 | `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
 | `cargo xtask soak [minutes]` | Random settings, notes and swaps at the engine, with allocation forbidden (default 10 minutes) |
@@ -396,7 +397,30 @@ timeline of clips and a piano roll, which edits several tracks while they play, 
 of its own, records what you play, and has automation and tempo changes. It serves that to this computer at
 <http://127.0.0.1:5182/studio/>. It is also published, at
 <https://spencerjp.github.io/tern/studio/>. The song's name in its header opens the list of songs,
-and imports and exports them as files. The studio can also play a song file into a WAV:
+and imports and exports them as files. Link there copies an address with the whole song in it, which opens a copy
+of it on any device. On a slow device, freeze tracks (the snowflake) or turn on Light;
+the percentage beside Output says how busy the sound is.
+
+The wave button beside the views opens a panel that holds a track against a recording: drop a sound file on
+it, mark the part with the sound by itself, and Compare gives a score out of 100 and says how the track differs.
+The recording stays in the browser and is never part of a song or an export.
+
+Variation, beside the preset's name, copies the track's sound so that you can change one and turn between up to eight
+of them as the song plays. Match plays them, and the recording, equally loud. Keep drops all but the one in use, which
+is also the only one in an exported song or a link.
+
+Everything in the studio can also be done from the browser's console, or by a program that drives a browser:
+type `tern.help()`. For example, with [playwright-cli](https://github.com/microsoft/playwright-cli):
+
+```powershell
+playwright-cli open https://spencerjp.github.io/tern/studio/
+playwright-cli eval "() => tern.help()"
+```
+
+The same guide is at <https://spencerjp.github.io/tern/llms.txt>. `cargo xtask studio --test` runs its examples in
+a headless browser.
+
+The studio can also play a song file into a WAV:
 
 ```powershell
 cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o demo.wav
@@ -406,6 +430,7 @@ cargo run -q --release -p tern-studio -- render crates/studio/songs/demo.json -o
 
 ```text
 crates/dsp        DSP maths
+crates/measure    loudness, pitch, brightness and how alike two sounds are, for `tern` and the studio
 crates/engine     voices, parameters and patches; no I/O. One file per module in src/modules
 crates/protocol   messages shared by the UI, CLI and plugin
 crates/control    WebSocket server and client, instance discovery

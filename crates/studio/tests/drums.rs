@@ -1,7 +1,12 @@
 //! What a drum track promises, from PLAN-DRUMS.md D2.
 
 use tern_song::{File, TempoMap};
-use tern_studio::{load, render};
+use tern_studio::{
+    bounce::{BLOCK, Bounce},
+    load,
+    recording::{PIECE, Recording, pack},
+    render,
+};
 
 const RATES: [f32; 3] = [44_100.0, 48_000.0, 96_000.0];
 
@@ -430,4 +435,81 @@ fn the_page_offers_every_sound() {
     for sound in SOUNDS {
         assert!(page.contains(&format!("[\"{sound}\"")), "{sound}");
     }
+}
+
+/// A bar with a ringing sample and a synth on a pad.
+fn kit_to_freeze() -> File {
+    song(
+        &[
+            sample(36, "crash", r#","pan":0.3"#, ""),
+            tern(37, "Glass Choir", 57),
+        ],
+        &[hit(0, 960, 36, ""), hit(960, 1440, 37, "")],
+    )
+}
+
+fn recorded(file: &File) -> Recording {
+    let mut stem = Bounce::stem(file.clone(), 48_000.0);
+    let (mut sound, mut bytes) = (Vec::new(), Vec::new());
+    while stem.step(BLOCK, &mut sound) {}
+    sound
+        .chunks(PIECE * 2)
+        .for_each(|piece| pack(piece, &mut bytes));
+    let mut recording = Recording::default();
+    assert!(recording.take(&bytes));
+    recording
+}
+
+fn apart(a: &[f32], b: &[f32]) -> f32 {
+    let each: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+    loudest(&each) / loudest(a)
+}
+
+#[test]
+fn a_frozen_drum_track_sounds_as_it_did() {
+    let file = kit_to_freeze();
+    let (mut live, mut frozen) = (load(&file, 48_000.0).player, load(&file, 48_000.0).player);
+    assert!(frozen.freeze(1, recorded(&file)));
+    live.play();
+    frozen.play();
+    let (live, played) = (hear(&mut live, 700), hear(&mut frozen, 700));
+    // Not the first few milliseconds, where the join into the recording is mended.
+    let error = apart(&live[480..], &played[480..]);
+    assert!(error < 0.001, "{error}");
+    assert!(frozen.asleep());
+}
+
+#[test]
+fn freezing_a_drum_track_while_it_rings_does_not_double_it() {
+    let file = kit_to_freeze();
+    let (mut live, mut frozen) = (load(&file, 48_000.0).player, load(&file, 48_000.0).player);
+    live.play();
+    frozen.play();
+    let _ = (hear(&mut live, 40), hear(&mut frozen, 40));
+    assert!(frozen.freeze(1, recorded(&file)));
+    // Past the few milliseconds that mend the join.
+    let _ = (hear(&mut live, 8), hear(&mut frozen, 8));
+    let error = apart(&hear(&mut live, 40), &hear(&mut frozen, 40));
+    assert!(error < 0.001, "{error}");
+}
+
+#[test]
+fn changing_the_pads_of_a_frozen_track_thaws_it() {
+    let file = kit_to_freeze();
+    let mut player = load(&file, 48_000.0).player;
+    assert!(player.freeze(1, recorded(&file)));
+    let _ = player.set_pads(1, &file, &pads_of(&file));
+    assert!(!player.frozen(1));
+}
+
+#[test]
+fn a_pads_synth_does_less_work_when_asked_like_any_other() {
+    let file = song(&[tern(36, "Glass Choir", 57)], &[hit(0, 1920, 36, "")]);
+    let heard = |lean| {
+        let mut player = load(&file, 48_000.0).player;
+        player.set_lean(lean);
+        player.play();
+        hear(&mut player, 200)
+    };
+    assert!(apart(&heard(false), &heard(true)) > 0.01);
 }

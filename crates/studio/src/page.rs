@@ -8,12 +8,15 @@
 
 use std::{cell::RefCell, sync::Arc, time::Duration};
 
-use tern_engine::layout;
+use tern_engine::{TableData, layout};
 use tern_protocol::{Command, InstanceInfo, LiveValue, Request, ServerMessage};
 use tern_session::{Connection, Extras, Kept, Session, Target, edits, synth::Synth};
 use tern_song::{File, Id, Instrument, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
 
-use crate::{Lane, Player, Sounds, Strip, Target as Moved, builder, lanes, load::add_with, open};
+use crate::{
+    Lane, Player, Sounds, Strip, Target as Moved, builder, lanes, load::add_with, open,
+    recording::Recording,
+};
 
 /// The browser's block.
 const BLOCK: usize = 128;
@@ -125,8 +128,9 @@ struct Job {
 /// A result of which some has come.
 struct Arriving {
     number: u32,
+    /// In bytes.
     length: usize,
-    data: Vec<f32>,
+    data: TableData,
 }
 
 struct Page {
@@ -141,9 +145,12 @@ struct Page {
     kept: Kept,
     /// Whether there is a worker.
     elsewhere: bool,
+    lean: bool,
     jobs: Vec<Job>,
     last_job: u32,
     arriving: Option<Arriving>,
+    /// A recording of a track, of which some has come.
+    recording: Option<(Id, Recording)>,
     /// The lanes that the page knows someone has taken over from.
     taken: Vec<Id>,
     input: Vec<u8>,
@@ -179,6 +186,8 @@ impl Page {
         let loaded = open(&file, self.rate, self.elsewhere, &self.sounds);
         warnings.extend(loaded.warnings);
         self.player = loaded.player;
+        self.player.set_lean(self.lean);
+        self.recording = None;
         self.leaving.clear();
         self.jobs.clear();
         self.desks.clear();
@@ -203,17 +212,47 @@ impl Page {
         Ok(warnings)
     }
 
+    /// Has a track play its notes, and not a recording of what they were.
+    fn thaw(&mut self, track: Id) {
+        self.recording.take_if(|(id, _)| *id == track);
+        self.player.thaw(track);
+        self.sweep();
+    }
+
+    /// Frees the recordings that are no longer played.
+    fn sweep(&mut self) {
+        while let Some(old) = self.player.take_spent() {
+            drop(old);
+        }
+    }
+
     fn forget(&mut self, track: Id) {
+        self.recording.take_if(|(id, _)| *id == track);
         self.desks.retain(|d| d.track != track);
         self.jobs.retain(|job| job.track != track);
     }
 
     /// Gives a result to the synth that wants it, if that is still there. Returns what went wrong.
-    fn deliver(&mut self, number: u32, data: Vec<f32>) -> Option<String> {
+    fn deliver(&mut self, number: u32, data: TableData) -> Option<String> {
         let at = self.jobs.iter().position(|job| job.number == number)?;
         let job = self.jobs.swap_remove(at);
         let desk = self.desks.iter().find(|d| d.track == job.track)?;
         desk.synth.extras()?.finish(job.id, data).err()
+    }
+
+    /// Has a track's synth make the sound of another patch. Its editor cannot undo that, or anything
+    /// from before: the song can.
+    fn turn(&mut self, track: Id, patch: &str) -> Result<Vec<String>, String> {
+        let desk = self.desks.iter_mut().find(|d| d.track == track);
+        let desk = desk.ok_or("there is no such track")?;
+        let warnings = desk.synth.load(patch)?;
+        let presets = Box::new(self.kept.clone());
+        desk.session = Session::new(info(track), Arc::clone(&desk.synth) as _, Some(presets));
+        desk.edited = None;
+        self.recording.take_if(|(id, _)| *id == track);
+        self.player.turn(track);
+        self.sweep();
+        Ok(warnings)
     }
 
     /// Gives each synth a session for its editor.
@@ -242,6 +281,7 @@ impl Page {
         if let Some(found) = found
             && let Instrument::Drums { pads } = &found.instrument
         {
+            self.thaw(track);
             let more = self.player.set_pads(track, &file, pads);
             warnings.extend(more.iter().map(|w| format!("{}: {w}", found.title())));
         }
@@ -310,9 +350,11 @@ pub extern "C" fn studio_start(rate: f32) {
         leaving: Vec::new(),
         kept: Kept::default(),
         elsewhere: false,
+        lean: false,
         jobs: Vec::new(),
         last_job: 0,
         arriving: None,
+        recording: None,
         taken: Vec::new(),
         input: Vec::new(),
         output: Vec::new(),
@@ -394,11 +436,11 @@ pub extern "C" fn studio_job() -> usize {
     })
 }
 
-/// Takes the next part of a job's result from the input: 32-bit floats, `length` of them in all.
-/// None at all mean that it failed. Parts, because copying a large table at once takes several
-/// blocks. Returns as `studio_open`.
+/// Takes the next part of a job's result from the input, of `length` bytes in all. `scale` is as
+/// `builder_scale` says it. No bytes at all mean that it failed. Parts, because copying a large table
+/// at once takes several blocks. Returns as `studio_open`.
 #[unsafe(no_mangle)]
-pub extern "C" fn studio_result(number: u32, length: usize) -> usize {
+pub extern "C" fn studio_result(number: u32, length: usize, scale: f32) -> usize {
     with(|page| {
         // No longer wanted.
         if page.jobs.iter().all(|job| job.number != number) {
@@ -409,12 +451,25 @@ pub extern "C" fn studio_result(number: u32, length: usize) -> usize {
         let mut arriving = started.unwrap_or_else(|| Arriving {
             number,
             length,
-            data: Vec::with_capacity(length),
+            data: if scale > 0.0 {
+                TableData::Half(scale, Vec::with_capacity(length / 2))
+            } else {
+                TableData::Whole(Vec::with_capacity(length / 4))
+            },
         });
-        let (floats, _) = page.input.as_chunks::<4>();
-        let floats = floats.iter().map(|bytes| f32::from_le_bytes(*bytes));
-        arriving.data.extend(floats);
-        if arriving.data.len() < arriving.length {
+        let come = match &mut arriving.data {
+            TableData::Whole(data) => {
+                let floats = page.input.as_chunks::<4>().0.iter();
+                data.extend(floats.map(|bytes| f32::from_le_bytes(*bytes)));
+                data.len() * 4
+            }
+            TableData::Half(_, data) => {
+                let halves = page.input.as_chunks::<2>().0.iter();
+                data.extend(halves.map(|bytes| i16::from_le_bytes(*bytes)));
+                data.len() * 2
+            }
+        };
+        if come < arriving.length {
             page.arriving = Some(arriving);
             return 0;
         }
@@ -456,6 +511,17 @@ pub extern "C" fn studio_pads(track: Id) -> usize {
     })
 }
 
+/// Has a track turn to the sound of the patch in the input. Ask for its unsaved sound first, with
+/// `studio_flush`. Returns as `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_turn(track: Id) -> usize {
+    with(|page| {
+        let text = String::from_utf8_lossy(&page.input).into_owned();
+        let warnings = page.turn(track, &text).unwrap_or_else(|error| vec![error]);
+        page.say(&warnings.join("\n"))
+    })
+}
+
 /// Makes one of the synths that drum pads are waiting for, if any are. Call now and then while it
 /// plays. Returns as `studio_open`.
 #[unsafe(no_mangle)]
@@ -464,6 +530,27 @@ pub extern "C" fn studio_build() -> usize {
         let warnings = page.player.build_next().unwrap_or_default();
         page.say(&warnings.join("\n"))
     })
+}
+
+/// Turns a track down by so many dB, past its volume, so that sounds can be compared as loud as each
+/// other.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_trim(track: Id, db: f32) {
+    with(|page| {
+        if db.is_finite() {
+            page.player.set_trim(track, db.min(0.0));
+        }
+    });
+}
+
+/// Has the next `studio_flush` say a track's sound even if nobody has edited it.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_touch(track: Id) {
+    with(|page| {
+        if let Some(desk) = page.desks.iter_mut().find(|d| d.track == track) {
+            desk.edited.get_or_insert(Duration::ZERO);
+        }
+    });
 }
 
 /// Fades a track out and removes it. Ask for its unsaved sound first, with `studio_flush`.
@@ -526,6 +613,7 @@ pub extern "C" fn studio_notes(track: Id) {
     with(|page| {
         let notes = Played::from_bytes(&page.input);
         drop(page.player.swap_notes(track, notes));
+        page.sweep();
     });
 }
 
@@ -535,8 +623,51 @@ pub extern "C" fn studio_lanes(track: Id) -> usize {
     with(|page| {
         let (lanes, warnings) = lanes(&lanes_from_bytes(&page.input));
         drop(page.player.swap_lanes(track, lanes));
+        page.sweep();
         page.say(&warnings.join("\n"))
     })
+}
+
+/// Has the synths do less work, for a thinner sound, or not.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_lean(on: bool) {
+    with(|page| {
+        page.lean = on;
+        page.player.set_lean(on);
+    });
+}
+
+/// Takes part `number` of a recording of a track, from 0, which is what one `bounce_pack` gave. After
+/// the `last` the track plays that. Returns 1 if it does, and 2 if it cannot, as its sound has been
+/// changed since. Parts, because copying all of it at once takes many blocks.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_record(track: Id, number: u32, last: bool) -> u32 {
+    with(|page| {
+        if number == 0 {
+            page.recording = Some((track, Recording::default()));
+        }
+        let mut whole = page.recording.take_if(|(id, _)| *id == track);
+        let good = whole.as_mut().is_some_and(|(_, r)| r.take(&page.input));
+        let Some((_, recording)) = whole.filter(|_| good) else {
+            return if last { 2 } else { 0 };
+        };
+        if !last {
+            page.recording = Some((track, recording));
+            return 0;
+        }
+        // The page has yet to hear of this.
+        let mut desks = page.desks.iter();
+        let edited = desks.any(|d| d.track == track && d.edited.is_some());
+        let plays = !edited && page.player.freeze(track, recording);
+        page.sweep();
+        if plays { 1 } else { 2 }
+    })
+}
+
+/// Has a track play its notes again.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_thaw(track: Id) {
+    with(|page| page.thaw(track));
 }
 
 /// Gives the song the tempos in the input, as `song_tempo` says them.
@@ -546,6 +677,7 @@ pub extern "C" fn studio_tempo() {
         let mut tempos = tempos_from_bytes(&page.input);
         tempos.retain(|t| t.bpm.is_finite());
         drop(page.player.swap_tempo(TempoMap::new(&tempos)));
+        page.sweep();
     });
 }
 
@@ -652,6 +784,7 @@ pub extern "C" fn studio_receive(track: Id, now_ms: f64) -> usize {
             {
                 page.player.take_over(track, Moved::Param(index));
             }
+            page.thaw(track);
         }
         page.tell(&[reply])
     })
@@ -754,12 +887,63 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_from_before_a_change_is_not_played() {
+        use crate::bounce;
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        assert_eq!(said(studio_open()), "");
+        let input = bounce::bounce_input(SONG.len());
+        // As the page does, through its memory.
+        unsafe { std::slice::from_raw_parts_mut(input, SONG.len()) }
+            .copy_from_slice(SONG.as_bytes());
+        assert!(bounce::bounce_stem(48_000.0));
+        let mut parts = Vec::new();
+        while bounce::bounce_progress() >= 0.0 {
+            let length = bounce::bounce_pack();
+            let from = bounce::bounce_packed();
+            parts.push(unsafe { std::slice::from_raw_parts(from, length) }.to_vec());
+        }
+        let record = |parts: &[Vec<u8>], first: usize, count: usize| {
+            let mut says = 0;
+            for (i, part) in parts.iter().enumerate().skip(first).take(count) {
+                give(part);
+                says = studio_record(1, i as u32, i + 1 == parts.len());
+            }
+            says
+        };
+        let all = parts.len();
+        let frozen = || with(|page| page.player.frozen(1));
+        assert_eq!(record(&parts, 0, all), 1);
+        assert!(frozen());
+        // Playing a key changes nothing.
+        let key = r#"{"seq":1,"type":"note.on","note":60,"velocity":1}"#;
+        ask(1, key, 0.0);
+        assert!(frozen() && loudest(20) > 0.01);
+        let knob = r#"{"seq":2,"type":"set","id":"filter1.cutoff","value":500}"#;
+        ask(1, knob, 0.0);
+        assert!(!frozen());
+        // The page has not been told of the change, so this is of the sound before it.
+        assert_eq!(record(&parts, 0, all), 2);
+        assert!(!frozen());
+        studio_flush(1);
+        assert_eq!(record(&parts, 0, all), 1);
+        // Nor is one played that was on its way in when its track changed.
+        studio_thaw(1);
+        assert_eq!(record(&parts, 0, 1), 0);
+        ask(1, knob, 0.0);
+        studio_flush(1);
+        assert_eq!(record(&parts, 1, all), 2);
+        give(&[1, 2, 3]);
+        assert_eq!(studio_record(1, 0, true), 2);
+        assert_eq!(studio_record(99, 0, true), 2);
+    }
+
+    #[test]
     fn tables_are_built_by_the_worker_while_the_old_sound_plays_on() {
         use tern_engine::UserTable;
-        let give_table = |table: &[f32], number: u32, length: usize| {
-            let bytes: Vec<u8> = table.iter().flat_map(|v| v.to_le_bytes()).collect();
-            give(&bytes);
-            said(studio_result(number, length))
+        let give_table = |(table, scale): &(Vec<u8>, f32), number: u32, length: usize| {
+            give(table);
+            said(studio_result(number, length, *scale))
         };
         let job = || {
             let length = studio_job();
@@ -801,11 +985,36 @@ mod tests {
         // A picture of it waits until there is one.
         assert_eq!(ask(2, look, 0.0), "");
         assert!(loudest(20) > 0.01);
-        let (first, second) = table.split_at(table.len() / 3);
-        assert_eq!(give_table(first, number, table.len()), "");
+        let (table, scale) = table;
+        // In half the room.
+        assert!(scale > 0.0);
+        let (first, second) = table.split_at(table.len() / 6 * 2);
+        let [first, second] = [first, second].map(|part| (part.to_vec(), scale));
+        assert_eq!(give_table(&first, number, table.len()), "");
         assert!(loudest(5) > 0.01 && !said(studio_changes(2)).contains("\"table\""));
-        assert_eq!(give_table(second, number, table.len()), "");
+        assert_eq!(give_table(&second, number, table.len()), "");
         assert!(said(studio_changes(2)).contains("\"seq\":8"));
+        assert!(loudest(20) > 0.01);
+
+        // Nor does it turn to another patch before that has its table, and then its key has ended.
+        studio_touch(2);
+        let mine = said(studio_flush(2));
+        assert!(mine.contains(&good) && studio_flush(2) == 0);
+        let key = r#"{"seq":3,"type":"note.on","note":60,"velocity":1}"#;
+        give(br#"{"format":1,"name":"Plain"}"#);
+        assert_eq!(said(studio_turn(2)), "");
+        assert!(job().is_none());
+        loudest(20);
+        ask(2, key, 0.0);
+        assert!(loudest(20) > 0.01);
+        give(mine.as_bytes());
+        assert_eq!(said(studio_turn(2)), "");
+        let (number, table) = job().unwrap();
+        assert!(loudest(20) > 0.01);
+        assert_eq!(give_table(&table, number, table.0.len()), "");
+        loudest(5);
+        assert_eq!(loudest(20), 0.0);
+        ask(2, key, 0.0);
         assert!(loudest(20) > 0.01);
 
         // One that is damaged says so, and leaves nothing waiting.
@@ -816,14 +1025,14 @@ mod tests {
         load(&good);
         let (number, table) = job().unwrap();
         assert_eq!(said(studio_elsewhere(false)), "");
-        assert_eq!(give_table(&table, number, table.len()), "");
+        assert_eq!(give_table(&table, number, table.0.len()), "");
         assert!(ask(2, look, 0.0).contains("\"seq\":8"));
         // Nor is one for a track that has gone.
         studio_elsewhere(true);
         load(&good);
         let (number, table) = job().unwrap();
         studio_remove(2);
-        assert_eq!(give_table(&table, number, table.len()), "");
+        assert_eq!(give_table(&table, number, table.0.len()), "");
     }
 
     const SONG: &str = r#"{"song":{"format":1,"tempo":[{"at":0,"bpm":120}],
@@ -857,6 +1066,28 @@ mod tests {
         assert_eq!(studio_beat(), 1.0);
         give(b"nonsense");
         assert!(said(studio_open()).contains("not a song file"));
+    }
+
+    #[test]
+    fn what_the_editor_did_before_a_turn_is_not_for_it_to_undo() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        studio_open();
+        studio_choose(2);
+        let set = r#"{"seq":1,"type":"set","id":"filter1.cutoff","value":500}"#;
+        let undo = r#"{"seq":2,"type":"undo"}"#;
+        ask(2, set, 0.0);
+        assert!(said(studio_changes(2)).contains(r#""undo":true"#));
+        assert!(said(studio_flush(2)).contains("500"));
+        give(br#"{"format":1,"name":"Other"}"#);
+        assert_eq!(said(studio_turn(2)), "");
+        let news = said(studio_changes(2));
+        assert!(news.contains(r#""undo":false"#) && news.contains("Other"));
+        assert!(ask(2, undo, 0.0).contains("nothing to undo"));
+        give(b"nonsense");
+        assert_ne!(said(studio_turn(2)), "");
+        assert!(ask(2, r#"{"type":"describe"}"#, 0.0).contains("Other"));
+        assert_ne!(said(studio_turn(9)), "");
     }
 
     #[test]

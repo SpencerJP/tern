@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 tern-dsp.workspace = true
 tern-engine.workspace = true
+tern-measure.workspace = true
 tern-protocol.workspace = true
 tern-session.workspace = true
 tern-song = { path = "../song" }

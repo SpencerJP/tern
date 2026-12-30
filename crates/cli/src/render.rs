@@ -160,7 +160,6 @@ pub fn render(settings: &Settings) -> Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analyze::analyze;
 
     fn settings(notes: &str, block: usize) -> Settings {
         let mut values = layout().defaults();
@@ -196,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_render_has_the_right_pitch_and_no_clicks() {
-        let report = analyze(&render(&settings("C2:0:1", 512)));
+        let report = render(&settings("C2:0:1", 512)).measure();
         let f0 = report.f0_hz.unwrap();
         assert!((f0 - 65.406).abs() < 0.3, "{f0}");
         assert_eq!(report.clicks, 0);

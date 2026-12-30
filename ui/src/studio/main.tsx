@@ -2,20 +2,36 @@ import { createRoot } from "react-dom/client";
 import { installKeyboardRouting } from "../keyboard";
 import "../style.css";
 import { installSecondFingerTaps } from "../touch";
+import { followFrozen } from "./freeze";
+import { followMatched } from "./matching";
 import { complain, followSong, startSound } from "./player";
 import { followKeys } from "./record";
 import { loadCode } from "./song";
-import { openLast } from "./songs";
+import { openLast, openLinked, saying } from "./songs";
 import { Studio } from "./Studio";
+import { installTern } from "./tern";
 import "./studio.css";
 
-async function open() {
+async function openSaved() {
   await loadCode();
   followSong();
+  followFrozen();
+  followMatched((error) => complain(`could not match: ${saying(error)}`));
   const lost = await openLast();
+  return (await openLinked()) || lost;
+}
+
+async function open() {
+  const opened = openSaved();
+  installTern(opened);
+  const lost = await opened;
   followKeys();
   installKeyboardRouting();
   installSecondFingerTaps();
+  // A link that is pasted while the page is open.
+  window.addEventListener("hashchange", () => {
+    void openLinked().then((wrong) => wrong && complain(wrong));
+  });
   const begin = async () => {
     await startSound();
     if (lost) complain(lost);

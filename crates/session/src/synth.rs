@@ -3,7 +3,7 @@
 
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -21,6 +21,8 @@ const FRAMES: usize = 1024;
 pub struct Synth {
     /// Real values as `f32` bits, in `layout()` order.
     values: Vec<AtomicU32>,
+    /// Goes up after each change to them.
+    changes: AtomicU64,
     name: Mutex<String>,
     /// The queue has one writer end, shared by the server and MIDI threads.
     notes: Mutex<Producer<Event>>,
@@ -37,6 +39,8 @@ pub struct Audio {
     right: Vec<f32>,
     /// By parameter: whether `automate` has it, and not the store.
     automated: Vec<bool>,
+    /// The store's `changes` when all of it was last taken in, if nothing else has moved since.
+    sent: Option<u64>,
 }
 
 pub fn new() -> (Arc<Synth>, Audio) {
@@ -54,6 +58,7 @@ pub fn seeded(seed: u64) -> (Arc<Synth>, Audio) {
             .iter()
             .map(|v| AtomicU32::new(v.to_bits()))
             .collect(),
+        changes: AtomicU64::new(0),
         name: Mutex::new("Init".into()),
         notes: Mutex::new(producer),
     });
@@ -65,6 +70,7 @@ pub fn seeded(seed: u64) -> (Arc<Synth>, Audio) {
         left: vec![0.0; FRAMES],
         right: vec![0.0; FRAMES],
         automated: vec![false; layout().params.len()],
+        sent: None,
     };
     (store, audio)
 }
@@ -76,6 +82,8 @@ impl Synth {
 
     fn put(&self, index: usize, value: f32) {
         self.values[index].store(value.to_bits(), Ordering::Relaxed);
+        // Whoever sees this sees the value too.
+        self.changes.fetch_add(1, Ordering::Release);
     }
 
     pub fn play(&self, event: Event) {
@@ -173,6 +181,10 @@ impl Target for Synth {
 
 impl Audio {
     fn send_params(&mut self) {
+        let changes = Some(self.store.changes.load(Ordering::Acquire));
+        if std::mem::replace(&mut self.sent, changes) == changes {
+            return;
+        }
         for (index, automated) in self.automated.iter().enumerate() {
             if !automated {
                 self.engine.set_param(index, self.store.get(index));
@@ -194,7 +206,24 @@ impl Audio {
     pub fn release(&mut self, index: usize) {
         if let Some(automated) = self.automated.get_mut(index) {
             *automated = false;
+            self.sent = None;
         }
+    }
+
+    /// See `Engine::set_lean`. Real-time safe.
+    pub fn set_lean(&mut self, lean: bool) {
+        self.engine.set_lean(lean);
+    }
+
+    /// Silences it at once, tails and all. Real-time safe.
+    pub fn reset(&mut self) {
+        self.engine.reset();
+    }
+
+    /// Whether something of a patch that was loaded is still being unpacked elsewhere. Until then it
+    /// sounds as it did. Real-time safe.
+    pub fn held(&self) -> bool {
+        self.extras.held()
     }
 
     /// Call once, before the first `fill`.
@@ -264,7 +293,7 @@ impl Audio {
 
 #[cfg(test)]
 mod tests {
-    use tern_engine::{UserSample, UserTable};
+    use tern_engine::{TableData, UserSample, UserTable};
 
     use super::*;
 
@@ -301,6 +330,43 @@ mod tests {
         audio.fill(&mut out, 2);
         audio.fill(&mut out, 2);
         assert_eq!(peak(&out), 0.0);
+    }
+
+    #[test]
+    fn a_change_arrives_whenever_it_comes_and_only_then_are_all_looked_at() {
+        let (store, mut audio) = new();
+        store.set("master.gain", -20.0).unwrap();
+        audio.prepare(48_000.0);
+        let gain = layout().index_of("master.gain").unwrap();
+        let mut out = vec![0.0f32; 6000];
+        let mut loud = |audio: &mut Audio| {
+            audio.fill(&mut out, 2);
+            audio.fill(&mut out, 2);
+            peak(&out)
+        };
+        store.note(69, Some(1.0)).unwrap();
+        let first = loud(&mut audio);
+        let sent = audio.sent;
+        assert!(first > 0.001 && sent.is_some());
+        loud(&mut audio);
+        assert_eq!(audio.sent, sent);
+        // One set while automation has the parameter is there once that lets go, and so is one
+        // that was set long before.
+        audio.automate(gain, -60.0, 0);
+        assert!(loud(&mut audio) < first / 50.0);
+        audio.release(gain);
+        assert!((loud(&mut audio) / first - 1.0).abs() < 0.1);
+        audio.automate(gain, -60.0, 0);
+        store.set("master.gain", 0.0).unwrap();
+        assert!(loud(&mut audio) < first / 50.0);
+        audio.release(gain);
+        assert!(loud(&mut audio) > first * 5.0);
+        // A whole patch, too.
+        store
+            .load(r#"{"format":1,"params":{"master.gain":-60}}"#)
+            .unwrap();
+        loud(&mut audio);
+        assert!(loud(&mut audio) < first / 50.0);
     }
 
     #[test]
@@ -426,7 +492,10 @@ mod tests {
         store.extras.load_table(0, Some(second)).unwrap();
         let (id, job) = store.extras.next_job().unwrap();
         // One that is no longer wanted changes nothing.
-        store.extras.finish(old, Vec::new()).unwrap();
+        store
+            .extras
+            .finish(old, TableData::Whole(Vec::new()))
+            .unwrap();
         assert!(store.extras.waiting());
         audio.fill(&mut out, 2);
         assert!(peak(&out) > before * 0.5, "it plays on as it was");
@@ -452,7 +521,7 @@ mod tests {
         };
         extras.load_table(0, Some(bad.clone())).unwrap();
         let (id, _) = extras.next_job().unwrap();
-        assert!(extras.finish(id, Vec::new()).is_err());
+        assert!(extras.finish(id, TableData::Whole(Vec::new())).is_err());
         assert!(!extras.waiting() && extras.tables().is_empty());
 
         extras.load_table(0, Some(good)).unwrap();
@@ -514,7 +583,12 @@ mod tests {
         let hit = UserSample::from_channels("hit", 44_100, &[0.5; 8], &[0.5; 8]).unwrap();
         store.extras.load_sample(Some(hit)).unwrap();
         let (id, _) = store.extras.next_job().unwrap();
-        assert!(store.extras.finish(id, Vec::new()).is_err());
+        assert!(
+            store
+                .extras
+                .finish(id, TableData::Whole(Vec::new()))
+                .is_err()
+        );
         assert!(!store.extras.waiting() && store.extras.sample().is_none());
     }
 

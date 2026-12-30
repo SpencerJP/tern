@@ -224,6 +224,69 @@ fn rising_crossings(samples: &[f32]) -> usize {
 }
 
 #[test]
+fn a_resting_engine_wakes_as_if_it_had_run_all_along() {
+    // One is kept from resting by an event that changes nothing.
+    let play = |restless: bool| {
+        let mut engine = Engine::default();
+        for (id, value) in [
+            ("fx.delay.on", 1.0),
+            ("fx.reverb.on", 1.0),
+            ("lfo1.rate", 3.0),
+        ] {
+            engine.set_param(layout().index_of(id).unwrap(), value);
+        }
+        engine.prepare(48_000.0);
+        let mut out = Vec::new();
+        let (mut left, mut right) = ([0.0; 480], [0.0; 480]);
+        let mut rested = 0;
+        for block in 0..4000 {
+            let mut events = Vec::new();
+            match block {
+                0 | 3700 => events.push(note_on(7, 60)),
+                20 | 3750 => events.push(TimedEvent {
+                    offset: 100,
+                    event: Event::NoteOff { note: 60 },
+                }),
+                // Moved while it rests.
+                3600 => engine.set_param(layout().index_of("filter1.cutoff").unwrap(), 900.0),
+                _ => {}
+            }
+            if restless {
+                engine.still = 0;
+            }
+            rested += usize::from(engine.still >= 2);
+            engine.process([&mut left, &mut right], &events, &Transport::default());
+            out.extend(left);
+        }
+        (out, rested)
+    };
+    let ((rested, times), (restless, never)) = (play(false), play(true));
+    assert!(times > 500 && never == 0, "{times} {never}");
+    assert!(rested == restless);
+}
+
+#[test]
+fn a_lean_engine_does_with_fewer_voices_and_copies() {
+    let play = |lean: bool| {
+        let mut engine = Engine::default();
+        engine.set_param(layout().index_of("osc1.unison").unwrap(), 9.0);
+        engine.prepare(48_000.0);
+        engine.set_lean(lean);
+        let events: Vec<_> = (0..20).map(|i| note_on(0, 40 + i)).collect();
+        let (mut left, mut right) = ([0.0; 4800], [0.0; 4800]);
+        engine.process([&mut left, &mut right], &events, &Transport::default());
+        let voices = engine.voices.iter().filter(|v| v.is_active()).count();
+        let notes = engine.voices.iter().filter(|v| v.is_active());
+        let newest = notes.map(Voice::note).max();
+        assert_eq!(newest, Some(59));
+        (voices, left)
+    };
+    let ((few, thin), (many, full)) = (play(true), play(false));
+    assert_eq!((few, many), (LEAN_VOICES, 20));
+    assert!(thin.iter().any(|s| s.abs() > 0.01) && thin != full);
+}
+
+#[test]
 fn unison_spreads_the_sound_across_both_sides() {
     let (left, right) = held(&[]);
     assert_eq!(left, right, "one copy is in the middle");

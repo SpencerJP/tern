@@ -235,6 +235,26 @@
   text-overflow: ellipsis;
 }
 
+.frost {
+  flex: none;
+  display: grid;
+  margin-left: var(--space-1);
+  color: var(--quiet);
+}
+
+.frost svg {
+  width: 14px;
+  height: 14px;
+}
+
+.frost.playing {
+  color: var(--accent);
+}
+
+.frost.failed {
+  color: var(--danger);
+}
+
 .mute,
 .solo {
   min-width: var(--chip);
@@ -354,18 +374,43 @@
   flex: none;
   padding: 0 var(--space-2);
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr 32px auto;
   align-items: center;
   gap: var(--space-2);
   color: var(--quiet);
   font: var(--type-label);
 }
 
+.load {
+  font: var(--type-hint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.load.over {
+  color: var(--danger);
+}
+
+.light {
+  min-height: var(--chip);
+  padding: 0 var(--space-2);
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.light[aria-pressed="true"],
+.acts [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 .studio > header {
+  flex-wrap: wrap;
   padding: var(--space-2) 0;
 }
 
 .studio > header .presets {
+  flex: 0 1 200px;
   margin-left: auto;
 }
 
@@ -558,6 +603,126 @@
   pointer-events: none;
 }
 
+/* ---- Variations of a sound */
+
+.variants {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--radius);
+  background: var(--card);
+  font: var(--type-group);
+}
+
+/* Last, so that they go under the presets where there is no room beside them. */
+.studio > header .variants {
+  order: 1;
+  margin-left: auto;
+}
+
+.variants button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  color: var(--quiet);
+  white-space: nowrap;
+}
+
+.variants .tab {
+  display: block;
+  min-width: 36px;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.variants [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.variants .match[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* ---- A recording to compare with */
+
+.reference {
+  --accent: var(--fx);
+  flex: none;
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.reference.over {
+  outline: 2px solid var(--accent);
+}
+
+.reference .tools {
+  padding: 0;
+}
+
+.reference p {
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.reference .says {
+  color: var(--text);
+}
+
+.reference .wrong {
+  color: var(--danger);
+}
+
+.reference select {
+  max-width: 180px;
+}
+
+.reference .tempo {
+  white-space: nowrap;
+}
+
+.reference .tempo input {
+  background: var(--raised);
+}
+
+/* Its word comes first. */
+.reference .from {
+  flex-direction: row-reverse;
+}
+
+.reference .compare {
+  margin-left: auto;
+  padding: 0 var(--space-3);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: var(--type-group);
+}
+
+.wave {
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  background: var(--well);
+}
+
+.wave canvas {
+  display: block;
+  cursor: col-resize;
+  touch-action: none;
+}
+
 /* There are no page tabs here for it to stand above. */
 .studio > .piano {
   position: static;
@@ -591,6 +756,12 @@
 
   .views button {
     flex: 1;
+    /* Two more buttons share the row. */
+    padding: 0 2px;
+  }
+
+  .reference .tools {
+    flex-wrap: wrap;
   }
 
   .synth {
@@ -632,6 +803,43 @@
     order: 1;
     margin: 0;
   }
+
+  /* A row of its own, under those. Eight of them scroll. */
+  .studio > header .variants {
+    flex: 1 0 100%;
+    order: 2;
+    margin: 0;
+  }
+
+  .variants .tab {
+    flex: 1 0 36px;
+  }
+}
+
+/* Before the page has loaded. */
+.loading {
+  padding: var(--space-4);
+  color: var(--quiet);
+}
+
+.loading a,
+.guide-link {
+  color: var(--quiet);
+}
+
+.guide-link {
+  align-self: center;
+  padding: var(--space-3);
+  font-size: 0.8125rem;
+}
+
+/* Over the start screen, which is a button. */
+.start + .guide-link {
+  position: fixed;
+  z-index: 101;
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
+  left: 50%;
+  translate: -50%;
 }
 
 /* ---- Drum tracks */

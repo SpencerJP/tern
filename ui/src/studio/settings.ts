@@ -38,6 +38,10 @@ export type Settings = {
   roll: boolean;
   /** Which value of a drum step the bars under the grid show. */
   value: "velocity" | "pitch" | "chance";
+  /** Whether synths play with fewer voices, to spare a slow machine. Files are made in full. */
+  light: boolean;
+  /** Whether the panel to compare with a recording is open. */
+  reference: boolean;
 };
 
 const KEY = "tern-studio";
@@ -52,6 +56,8 @@ const usual: Settings = {
   velocity: roomy,
   roll: false,
   value: "velocity",
+  light: false,
+  reference: false,
 };
 
 function read(): Settings {

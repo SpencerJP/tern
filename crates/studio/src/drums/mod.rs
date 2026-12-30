@@ -174,6 +174,8 @@ pub struct Drums {
     voices: Vec<Voice>,
     /// What one pad makes, before its levels.
     scratch: [Box<[f32]>; 2],
+    /// Whether its synths are to do less work, also those still to be made.
+    lean: bool,
 }
 
 fn levels(pad: &Pad, solo: bool) -> [f32; 2] {
@@ -218,6 +220,7 @@ impl Drums {
             pads: Vec::new(),
             voices: Vec::with_capacity(VOICES),
             scratch: [vec![0.0; FRAMES].into(), vec![0.0; FRAMES].into()],
+            lean: false,
         };
         let warnings = drums.set(file, pads);
         (drums, warnings)
@@ -423,6 +426,23 @@ impl Source for Drums {
         self.synths().for_each(Audio::end);
     }
 
+    fn reset(&mut self) {
+        self.voices.clear();
+        for pad in &mut self.pads {
+            if let Kind::Tern { audio, held, .. } = &mut pad.kind {
+                *held = None;
+                if let Some(audio) = audio {
+                    audio.reset();
+                }
+            }
+        }
+    }
+
+    fn set_lean(&mut self, lean: bool) {
+        self.lean = lean;
+        self.synths().for_each(|audio| audio.set_lean(lean));
+    }
+
     fn asleep(&self) -> bool {
         self.voices.is_empty()
             && self.pads.iter().all(|p| match &p.kind {
@@ -444,7 +464,7 @@ impl Source for Drums {
     }
 
     fn build_next(&mut self) -> Option<Vec<String>> {
-        let rate = self.rate;
+        let (rate, lean) = (self.rate, self.lean);
         for pad in self.pads.iter_mut().filter(|p| p.note != GONE) {
             if let Kind::Tern {
                 patch,
@@ -456,6 +476,7 @@ impl Source for Drums {
                 let (synth, mut made) = synth::seeded(*seed);
                 let found = patch.as_ref().map(|text| synth.load(text));
                 made.prepare(rate);
+                made.set_lean(lean);
                 *audio = Some(Box::new(made));
                 return Some(match found {
                     Some(Ok(warnings)) => warnings,

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../Icon";
+import { GuideLink } from "./GuideLink";
 import type { About } from "./files";
 import { library } from "./saving";
 import {
@@ -14,6 +15,7 @@ import {
   remove,
   rename,
   saying,
+  shareSong,
 } from "./songs";
 
 /** iPhones go by the types, and the rest by the endings. */
@@ -94,12 +96,20 @@ function Panel({ close }: { close: () => void }) {
     }
     setBusy(false);
   };
+  const link = () =>
+    run(async () => {
+      const made = shareSong();
+      // Safari only lets a click copy what is yet to come in this way.
+      const text = made.then((address) => new Blob([address], { type: "text/plain" }));
+      await Promise.all([made, navigator.clipboard.write([new ClipboardItem({ "text/plain": text })])]);
+      return ["Copied a link that opens a copy of this song."];
+    });
   const wav = () =>
     run(async () => {
       making.current = new AbortController();
       setPart(0);
       try {
-        return await exportWav(setPart, making.current.signal);
+        return (await exportWav(setPart, making.current.signal)).says;
       } finally {
         making.current = undefined;
         setPart(undefined);
@@ -128,14 +138,17 @@ function Panel({ close }: { close: () => void }) {
       </div>
       <div className="files" role="group" aria-label="Export this song">
         <span>Export</span>
-        <button type="button" disabled={busy} title="A copy of the song, with its sounds" onClick={() => run(exportSong)}>
+        <button type="button" disabled={busy} title="A copy of the song, with its sounds" onClick={() => run(async () => void (await exportSong()))}>
           Song file
         </button>
         <button type="button" disabled={busy} title="A sound file, 48 kHz and 32-bit float" onClick={wav}>
           WAV
         </button>
-        <button type="button" disabled={busy} title="The notes alone, for other programs" onClick={() => run(exportMidi)}>
+        <button type="button" disabled={busy} title="The notes alone, for other programs" onClick={() => run(() => void exportMidi())}>
           MIDI
+        </button>
+        <button type="button" disabled={busy} title="Copies a link that opens a copy of the song" onClick={link}>
+          Link
         </button>
       </div>
       {part !== undefined && (
@@ -203,6 +216,7 @@ function Panel({ close }: { close: () => void }) {
           />
         ))}
       </ul>
+      <GuideLink />
     </div>
   );
 }

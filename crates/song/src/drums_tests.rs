@@ -303,6 +303,7 @@ fn a_drum_track_goes_by_drums_until_it_is_named() {
         pan: 0.0,
         mute: false,
         solo: false,
+        frozen: false,
     };
     editor.edit(Edit::SetTrack { track, settings }).unwrap();
     assert_eq!(editor.song().titles()[1], "Beat");

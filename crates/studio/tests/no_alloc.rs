@@ -7,7 +7,10 @@ use std::{
 };
 
 use tern_song::{File, TempoMap, compile};
-use tern_studio::{Strip, load};
+use tern_studio::{
+    Strip, load,
+    recording::{PIECE, Recording, pack},
+};
 
 thread_local! {
     static FORBIDDEN: Cell<bool> = const { Cell::new(false) };
@@ -56,13 +59,17 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
             "instrument":{"kind":"tern""#,
         );
     let (file, _) = File::parse(&song).unwrap();
-    let mut player = load(&file, 48_000.0).player;
+    let loaded = load(&file, 48_000.0);
+    let (mut player, synths) = (loaded.player, loaded.synths);
     let notes = compile(&file.song.tracks[0]);
     let mut fewer = notes.clone();
     fewer.remove(0);
     let tempos = [(0, 90.0), (300, 140.0)].map(|(at, bpm)| tern_song::Tempo { at, bpm });
     let slower = TempoMap::new(&tempos);
     let fewer_lanes = tern_studio::lanes(&file.song.tracks[0].lanes[1..]).0;
+    let (mut bytes, mut recording) = (Vec::new(), Recording::default());
+    pack(&[0.1; PIECE * 2], &mut bytes);
+    assert!(recording.take(&bytes));
     let strip = Strip {
         gain_db: -6.0,
         pan: 0.3,
@@ -92,8 +99,23 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     play(&mut player);
     player.give_back();
     play(&mut player);
+    assert!(player.freeze(1, recording));
+    play(&mut player);
+    player.seek(0);
+    play(&mut player);
     let old_lanes = player.swap_lanes(1, fewer_lanes);
+    assert!(!player.frozen(1));
+    player.set_lean(true);
+    let old_recording = player.take_spent();
     player.set_strip(1, strip);
+    play(&mut player);
+    // What it would be given another sound with is not for the audio thread.
+    FORBIDDEN.with(|f| f.set(false));
+    let (_, other) = tern_session::FACTORY[0];
+    assert!(synths[0].1.load(other).is_ok());
+    FORBIDDEN.with(|f| f.set(true));
+    player.turn(1);
+    player.set_trim(1, -3.0);
     play(&mut player);
     let mut heard = 0.0f32;
     player.take_peaks(|_, [left, _]| heard = heard.max(left));
@@ -108,6 +130,7 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     assert!(peak > 0.01 && heard > 0.01, "{peak} {heard}");
     assert_eq!(old_notes, notes);
     drop(old_tempo);
+    assert!(old_recording.is_some());
     assert_eq!(old_lanes.len(), 2);
 }
 

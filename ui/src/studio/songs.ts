@@ -1,5 +1,6 @@
 // What can be done with whole songs: opening, copying and deleting them, and files in and out.
 
+import { bounce } from "./bouncing";
 import {
   type About,
   copySong,
@@ -9,6 +10,7 @@ import {
   type Patches,
   readSong,
 } from "./files";
+import { linkTo, songIn } from "./link";
 import { complain, couldNotSave, flush, patchesOf, replaceSounds, stop, usedSounds, wholeSong } from "./player";
 import { changed, claim, forgetChanges, fresh, library, save, tidy, unsaved, unused } from "./saving";
 import { type Opening, openSong, song, songMidi } from "./song";
@@ -17,8 +19,6 @@ export const saying = (e: unknown) => (e instanceof Error ? e.message : String(e
 
 /** The largest file that is read, as in Rust. */
 const LONGEST = 1 << 26;
-/** Samples a second in a WAV file, which `tern-studio render` makes too unless told otherwise. */
-const RATE = 48_000;
 
 /** Has all of the open song on disk, or throws. */
 async function settle() {
@@ -48,14 +48,15 @@ async function opened(id: string, patches: Patches): Promise<string> {
   // A track that this version cannot read may have a sound too.
   const used = tracks.map(patchesOf);
   if (library.get().now.id === id && used.every((keys) => keys)) {
-    tidy(patches, new Set(used.flatMap((keys) => keys!)));
+    const variants = tracks.flatMap((t) => t.variants.map((v) => v.patch));
+    tidy(patches, new Set([...used.flatMap((keys) => keys!), ...variants]));
   }
   return "";
 }
 
-async function openFresh() {
-  const about = fresh(unused("Song", 1));
-  replace(about, {}, new Map());
+async function openFresh(name = unused("Song", 1), opening: Opening = {}) {
+  const about = fresh(name);
+  replace(about, opening, new Map());
   await claim(about.id);
 }
 
@@ -74,8 +75,8 @@ export async function openLast(): Promise<string> {
   let wrong = "";
   if (last) {
     try {
-      const { song, patches } = await readSong(last.id);
-      replace(last, { song }, patches);
+      const { patches, ...file } = await readSong(last.id);
+      replace(last, file, patches);
       return await opened(last.id, patches);
     } catch (error) {
       wrong = `“${last.name}” could not be opened, so this is a new song: ${saying(error)}`;
@@ -88,22 +89,23 @@ export async function openLast(): Promise<string> {
 /** With `discard`, what the open song has unsaved is lost. */
 export async function openKept(about: About, discard = false) {
   if (about.id === library.get().now.id) return;
-  const { song, patches } = await readSong(about.id);
+  const { patches, ...file } = await readSong(about.id);
   stop();
   await flush();
   if (discard) forgetChanges();
   else await settle();
-  replace(about, { song }, patches);
+  replace(about, file, patches);
   const [careful] = await Promise.all([opened(about.id, patches), keepOpen(about.id)]);
   if (careful) complain(careful);
 }
 
-export async function newSong(discard = false) {
+/** `opening` is what is in it, if not what a new song has. */
+export async function newSong(discard = false, name?: string, opening?: Opening) {
   stop();
   await flush();
   if (discard) forgetChanges();
   else await settle();
-  await openFresh();
+  await openFresh(name, opening);
 }
 
 /** Names the open song. */
@@ -161,57 +163,60 @@ export async function importFile(file: File): Promise<string[]> {
   return warnings;
 }
 
-function download(what: Blob, extension: string) {
+/** A link that opens a copy of the song, for anyone. */
+export async function shareSong(): Promise<string> {
+  await flush();
+  return linkTo(library.get().now.name, wholeSong());
+}
+
+/** Opens the song in the page's address, if there is one, as a new song. Returns what went wrong. */
+export async function openLinked(): Promise<string> {
+  const { hash } = location;
+  try {
+    const file = await songIn(hash);
+    if (!file) return "";
+    // Or opening the page again would make another.
+    history.replaceState(null, "", location.pathname);
+    return (await importFile(file))[0] ?? "";
+  } catch (error) {
+    return saying(error);
+  }
+}
+
+/** Returns the name of the file. */
+/** `called` is a name for the file, or it has the song's. */
+function download(what: Blob, extension: string, called?: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(what);
   // Windows refuses these.
-  const name = library.get().now.name.replace(/[\\/:*?"<>|\p{Cc}]/gu, "-");
+  const name = (called || library.get().now.name).replace(/[\\/:*?"<>|\p{Cc}]/gu, "-");
   link.download = `${name}.${extension}`;
   link.click();
   // The browser may still be reading it.
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  return link.download;
 }
 
-export async function exportSong() {
+export async function exportSong(called?: string) {
   await flush();
-  download(new Blob([wholeSong()], { type: "application/json" }), "json");
+  return download(new Blob([wholeSong()], { type: "application/json" }), "json", called);
 }
 
-export const exportMidi = () => download(new Blob([songMidi()], { type: "audio/midi" }), "mid");
+export const exportMidi = (called?: string) =>
+  download(new Blob([songMidi()], { type: "audio/midi" }), "mid", called);
 
-type FromBouncer =
-  | { progress: number }
-  | { error: string }
-  | { wav: Blob; warnings: string; peak: number };
-
-/** Makes a WAV file on a worker, faster than it plays. Returns what there is to say of it. */
-export async function exportWav(progress: (part: number) => void, signal: AbortSignal) {
+/** Makes a WAV file on a worker, faster than it plays. Returns its name, how loud it gets with 1 as
+ * full scale, and what there is to say of it. */
+export async function exportWav(progress: (part: number) => void, signal?: AbortSignal, called?: string) {
   await flush();
-  const file = wholeSong();
-  const worker = new Worker("./bouncer.js");
-  try {
-    const { wav, warnings, peak } = await new Promise<Extract<FromBouncer, { wav: Blob }>>(
-      (resolve, reject) => {
-        signal.addEventListener("abort", () => reject(new Error("Stopped.")));
-        worker.onerror = (e) => reject(new Error(e.message || "part of the page is missing"));
-        worker.onmessage = ({ data }: MessageEvent<FromBouncer>) => {
-          if ("progress" in data) progress(data.progress);
-          else if ("error" in data) reject(new Error(data.error));
-          else resolve(data);
-        };
-        worker.postMessage({ song: file, rate: RATE }, [file.buffer]);
-      },
-    );
-    download(wav, "wav");
-    const says = warnings ? warnings.split("\n") : [];
-    if (peak > 1) {
-      const over = (20 * Math.log10(peak)).toFixed(1);
-      says.push(`It goes ${over} dB over full scale, and will distort unless turned down by that.`);
-    }
-    return says;
-  } finally {
-    worker.terminate();
+  const { wav, warnings, peak } = await bounce("wav", wholeSong(), { progress, signal });
+  const file = download(wav, "wav", called);
+  const says = warnings ? warnings.split("\n") : [];
+  if (peak > 1) {
+    const over = (20 * Math.log10(peak)).toFixed(1);
+    says.push(`It goes ${over} dB over full scale, and will distort unless turned down by that.`);
   }
+  return { file, peak, says };
 }
 
 /** The names of the wavetables and recordings in the song that did not come with Tern. */

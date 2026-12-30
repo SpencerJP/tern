@@ -9,6 +9,7 @@ mod lane;
 mod load;
 pub mod page;
 mod player;
+pub mod recording;
 mod track;
 
 pub use drums::Sounds;

@@ -13,7 +13,7 @@ use std::{
 use rtrb::{Consumer, Producer, RingBuffer};
 use tern_engine::{
     Engine, FxOrder, LfoShape, ModTable, Playhead, Point, Route, SHOWN_VOICES, Sample, Table,
-    UserSample, UserTable,
+    TableData, UserSample, UserTable,
     modulation::MAX_ROUTES,
     modules::osc,
     patch::{lfo_source, table_slot},
@@ -53,8 +53,9 @@ pub enum Job {
 }
 
 impl Job {
-    /// Does it, on any thread but the audio thread. The result is for `Extras::finish`.
-    pub fn run(&self) -> Result<Vec<f32>, String> {
+    /// Does it, on any thread but the audio thread. The result is for `Extras::finish`, which also
+    /// takes a table's `halved`.
+    pub fn run(&self) -> Result<TableData, String> {
         match self {
             Self::Table(table) => Ok(table.build()?.into_data()),
             Self::Sample(sample) => {
@@ -62,7 +63,7 @@ impl Job {
                     mut left, right, ..
                 } = *sample.build()?;
                 left.extend(right);
-                Ok(left)
+                Ok(TableData::Whole(left))
             }
         }
     }
@@ -398,24 +399,28 @@ impl Extras {
 
     /// Takes what `Job::run` made, or nothing at all if it failed. The result of a job that has been
     /// replaced since is dropped.
-    pub fn finish(&self, id: u64, mut data: Vec<f32>) -> Result<(), String> {
+    pub fn finish(&self, id: u64, data: TableData) -> Result<(), String> {
         let mut state = self.state();
         let mut jobs = state.waiting.iter();
         let Some(place) = jobs.find(|(_, w)| w.id == id).map(|(place, _)| *place) else {
             return Ok(());
         };
-        let sent = match (place, state.job(place)) {
-            (Place::Table(osc), Some(Job::Table(table))) => match Table::from_data(data) {
+        let sent = match (place, state.job(place), data) {
+            (Place::Table(osc), Some(Job::Table(table)), data) => match Table::from_data(data) {
                 Some(built) => state.send_built(osc, Some(Box::new(built))),
                 None => Err(format!("wavetable \"{}\" is damaged", table.name)),
             },
-            (Place::Sample, Some(Job::Sample(sample))) if !data.is_empty() => {
+            (Place::Sample, Some(Job::Sample(sample)), TableData::Whole(mut data))
+                if !data.is_empty() =>
+            {
                 let right = data.split_off(data.len() / 2);
                 let (rate, left) = (sample.rate as f32, data);
                 let built = Sample { rate, left, right };
                 state.send(Change::Sample(Some(Box::new(built))))
             }
-            (_, Some(Job::Sample(sample))) => Err(format!("sample \"{}\" is damaged", sample.name)),
+            (_, Some(Job::Sample(sample)), _) => {
+                Err(format!("sample \"{}\" is damaged", sample.name))
+            }
             _ => Ok(()),
         };
         state.waiting.remove(&place);

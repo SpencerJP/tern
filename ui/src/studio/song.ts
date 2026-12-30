@@ -13,6 +13,8 @@ type Wasm = {
   song_new(): number;
   song_open(): number;
   song_open_midi(): number;
+  song_beside(): void;
+  song_variants(): number;
   song_midi(): number;
   song_edit(): number;
   song_undo(): number;
@@ -102,9 +104,9 @@ export type SongState = {
 };
 
 /** `fresh` when it is another song, of which nothing is known. */
-type Change = { tracks: number[]; lanes: number[]; info: SongInfo; fresh: boolean };
-/** A song file, a MIDI file, or neither for a new song. */
-export type Opening = { song?: Uint8Array; midi?: Uint8Array };
+type Change = { tracks: number[]; lanes: number[]; sounds: number[]; info: SongInfo; fresh: boolean };
+/** A song file, a MIDI file, or neither for a new song. `beside` is what `variantsNow` said of it. */
+export type Opening = { song?: Uint8Array; midi?: Uint8Array; beside?: Uint8Array };
 
 let wasm: Wasm | undefined;
 let state: SongState | undefined;
@@ -123,7 +125,7 @@ export const song = {
 };
 
 /** Hears of each change once, with the tracks that are new or whose notes it changed, and those whose
- * automation it did. */
+ * automation it did, and those that turned to another variation of their sound. */
 export function follow(follower: (change: Change) => void) {
   followers.add(follower);
   return () => void followers.delete(follower);
@@ -247,7 +249,9 @@ function take(length: number, fresh = false): SongReply {
     forget(state?.info, reply.tracks);
     forget(info, reply.tracks);
     state = look(info);
-    for (const follower of followers) follower({ tracks: reply.tracks, lanes: reply.lanes, info, fresh });
+    for (const follower of followers) {
+      follower({ tracks: reply.tracks, lanes: reply.lanes, sounds: reply.sounds, info, fresh });
+    }
     tell();
   }
   return reply;
@@ -263,8 +267,10 @@ export async function loadCode() {
 
 /** Opens another song. Returns what is not as it was in its file. Throws if it cannot be read, and
  * leaves the one there was. */
-export function openSong({ song, midi }: Opening): string[] {
+export function openSong({ song, midi, beside = new Uint8Array() }: Opening): string[] {
   const wasm = loaded();
+  give(beside);
+  wasm.song_beside();
   const file = song ?? midi;
   if (file) give(file);
   const length = song ? wasm.song_open() : midi ? wasm.song_open_midi() : wasm.song_new();
@@ -279,7 +285,7 @@ export function edit(change: Edit, join = false): number[] {
 
 /** Shows the track that it changed, or it would seem to have done nothing. */
 function step(reply: SongReply) {
-  const changed = [...reply.tracks, ...reply.lanes];
+  const changed = [...reply.tracks, ...reply.lanes, ...reply.sounds];
   const [first] = changed;
   if (first !== undefined && !changed.includes(state?.track?.id ?? 0)) choose(first);
 }
@@ -289,6 +295,11 @@ export const redo = () => step(take(loaded().song_redo()));
 
 /** The song as a file, without its patches. */
 export const songFile = () => new Uint8Array(said(loaded().song_file()));
+/** The variations of its tracks' sounds, which no file has, or nothing if there are none. */
+export function variantsNow(): Uint8Array | undefined {
+  const length = loaded().song_variants();
+  return length ? new Uint8Array(said(length)) : undefined;
+}
 export const songMidi = () => new Uint8Array(said(loaded().song_midi()));
 /** The same with one of its tracks alone. */
 export const trackFile = (track: number) => new Uint8Array(said(loaded().song_track(track)));
