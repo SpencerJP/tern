@@ -12,6 +12,7 @@ macro_rules! presets {
 presets![
     "808 Drop",
     "Acid Line",
+    "Afterglow",
     "Bright Edge",
     "Cathedral Pipes",
     "Chip Runner",

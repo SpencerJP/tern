@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "name": "Afterglow",
+  "tags": [
+    "Pluck"
+  ],
+  "params": {
+    "osc1.basic.shape": "Saw",
+    "osc1.level": 79,
+    "osc1.phase": 14,
+    "osc2.on": true,
+    "osc2.basic.shape": "Sine",
+    "osc2.octave": 1,
+    "osc2.fine": -4,
+    "osc2.phase": 0,
+    "osc2.level": 24,
+    "osc3.on": true,
+    "osc3.basic.shape": "Triangle",
+    "osc3.fine": 4,
+    "osc3.phase": 14,
+    "osc3.level": 37,
+    "filter1.on": true,
+    "filter1.type": "Low 24",
+    "filter1.cutoff": 960,
+    "filter1.resonance": 15,
+    "env1.attack": 0.001,
+    "env1.decay": 0.181,
+    "env1.sustain": 0,
+    "env1.release": 0.098,
+    "env1.decay_curve": -14,
+    "env2.attack": 0.001,
+    "env2.decay": 0.008,
+    "env2.sustain": 0,
+    "env2.decay_curve": -32,
+    "fx.chorus.on": true,
+    "fx.chorus.mix": 21,
+    "fx.delay.on": true,
+    "fx.delay.mix": 22,
+    "fx.delay.division": "1/8 D",
+    "fx.delay.feedback": 44,
+    "fx.delay.pingpong": true,
+    "fx.reverb.on": true,
+    "fx.reverb.mix": 26,
+    "fx.reverb.decay": 1.6,
+    "fx.reverb.size": 60,
+    "master.gain": 6
+  },
+  "mod": [
+    {
+      "src": "env2",
+      "dst": "filter1.cutoff",
+      "amount": 0.275,
+      "bipolar": false
+    },
+    {
+      "src": "env2",
+      "dst": "osc1.pitch",
+      "amount": 0.004,
+      "bipolar": false
+    }
+  ]
+}
