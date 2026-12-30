@@ -702,3 +702,185 @@
   left: 50%;
   translate: -50%;
 }
+
+/*
+ * ---- The same finish as the synth: caps, rails, screens and plates, from the tokens at the end of
+ * ../style.css. Nothing here changes a size, as the track list has to line up with the timeline.
+ */
+
+:is(
+  .transport button,
+  .views button,
+  .tools button,
+  .acts button,
+  .studio > footer button:not(.piano button),
+  .output .light,
+  .track .mute,
+  .track .solo,
+  .songs .files button,
+  .songs .making button
+) {
+  /* Set --face on a cap of another colour: these selectors outrank a plain background. */
+  background: var(--face, var(--cap));
+  box-shadow: var(--cap-edge);
+  text-shadow: 0 1px 1px #000a;
+  transition:
+    transform 60ms ease-out,
+    box-shadow 60ms ease-out;
+}
+
+:is(
+    .transport button,
+    .views button,
+    .tools button,
+    .acts button,
+    .output .light,
+    .track .mute,
+    .track .solo,
+    .songs .files button,
+    .songs .making button
+  ):not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow: var(--cap-down);
+}
+
+@media (hover: hover) {
+  :is(.transport button, .views button, .tools button, .acts button):not(
+      :disabled,
+      [aria-pressed="true"]
+    ):hover {
+    --face: var(--cap-over);
+  }
+}
+
+/* What is chosen or running stays down, lit from within. */
+:is(.views button, .tools button, .transport .press:not(.record))[aria-pressed="true"] {
+  background:
+    radial-gradient(
+      120% 100% at 50% 110%,
+      color-mix(in srgb, var(--accent) 42%, transparent),
+      transparent 75%
+    ),
+    var(--glass);
+  box-shadow:
+    inset 0 -2px 0 var(--accent),
+    /* The same footprint as its neighbours, so that a row stays level. */
+    inset 0 2px 4px #000a,
+    0 0 0 1px #000a,
+    0 3px 0 #0b0c10,
+    0 0 8px color-mix(in srgb, var(--accent) 25%, transparent);
+  color: color-mix(in srgb, var(--accent) 75%, white);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* Lit solid, for what has to be seen at a glance. */
+.transport .play,
+.transport .back,
+.track .mute[aria-pressed="true"],
+.output .light[aria-pressed="true"],
+.acts button[aria-pressed="true"] {
+  --face: linear-gradient(
+    color-mix(in srgb, var(--accent) 80%, white),
+    color-mix(in srgb, var(--accent) 88%, black)
+  );
+  color: var(--on-accent);
+  text-shadow: none;
+}
+
+.track .solo[aria-pressed="true"] {
+  --face: var(--lfo);
+  text-shadow: none;
+}
+
+.transport .record[aria-pressed="true"] {
+  --face: var(--danger);
+  box-shadow:
+    var(--cap-down),
+    0 0 10px color-mix(in srgb, var(--danger) 60%, transparent);
+  text-shadow: none;
+}
+
+/* Rails, screens and slots. */
+.views {
+  gap: 3px;
+  padding: 2px 3px 4px;
+  margin: -2px 0 -4px;
+  background: var(--slot);
+  box-shadow: var(--slot-edge);
+}
+
+.songs > .current {
+  background: var(--glass);
+  box-shadow: var(--bezel);
+  color: color-mix(in srgb, var(--accent) 70%, white);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.tempo input,
+.tools select,
+.tools .bars input,
+.track input.name {
+  background: var(--glass);
+  box-shadow: var(--slot-edge);
+}
+
+.roll {
+  box-shadow: var(--bezel);
+}
+
+/* Room for the sides of the caps, which a row that scrolls would cut off. */
+.tools {
+  margin-top: -2px;
+  padding-top: 2px;
+}
+
+/* ---- The tracks: plates, with the slots and thumbs of a mixer. */
+
+.track {
+  background: var(--plate);
+  box-shadow:
+    inset 0 1px 0 #ffffff12,
+    inset 0 -1px 0 #0008;
+}
+
+.track.chosen {
+  background: var(--cap);
+}
+
+.meter,
+.pan::-moz-range-track {
+  background: var(--slot);
+  box-shadow: var(--slot-edge);
+}
+
+.pan::-webkit-slider-runnable-track {
+  background: linear-gradient(var(--slot), var(--slot)) center / 100% 4px no-repeat;
+}
+
+.strip input::-webkit-slider-thumb {
+  background: linear-gradient(#eef0f5, #9da3b0 45%, #333844 50%, #9da3b0 55%, #5d626e);
+  box-shadow: 0 2px 4px #000c;
+}
+
+.strip input::-moz-range-thumb {
+  background: linear-gradient(#eef0f5, #9da3b0 45%, #333844 50%, #9da3b0 55%, #5d626e);
+  box-shadow: 0 2px 4px #000c;
+}
+
+.songs li {
+  background: var(--cap);
+  box-shadow:
+    inset 0 1px 0 #ffffff17,
+    0 2px 0 #0b0c10;
+}
+
+.songs li.on {
+  background: var(--accent);
+}
+
+.desk > .hint {
+  background: var(--plate);
+  box-shadow:
+    var(--plate-edge),
+    var(--shadow);
+}
