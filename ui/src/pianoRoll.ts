@@ -219,7 +219,7 @@ function drawKeys(c: Context, row: Row, pressed: (note: number) => number) {
     );
     if (key.note % 12 === 0) {
       c.fillStyle = "#5d574d";
-      c.font = "600 11px system-ui";
+      c.font = '600 11px "IBM Plex Sans", system-ui';
       c.textAlign = "center";
       c.fillText(noteName(key.note), seen(row, key.x + key.w / 2, edge)[0], edge - 8);
     }
@@ -360,7 +360,7 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
     if (tail - head > 16 && wide > 17) {
       const at = Math.min(tail, y) - 5;
       c.fillStyle = "#14161b";
-      c.font = "700 10px system-ui";
+      c.font = '700 10px "IBM Plex Sans", system-ui';
       c.textAlign = "center";
       c.fillText(NAMES[sounding.note % 12]!, seen(row, middle, at)[0], at);
     }
@@ -468,7 +468,7 @@ export function rollOn(canvas: HTMLCanvasElement, octave: number) {
         const room = row.y - row.top;
         c.globalAlpha = Math.sin(Math.PI * u) * 0.8;
         c.fillStyle = "#eceef3";
-        c.font = `700 ${Math.min(40, room * 0.45)}px system-ui`;
+        c.font = `700 ${Math.min(40, room * 0.45)}px "IBM Plex Sans", system-ui`;
         c.textAlign = "center";
         c.fillText(`Octave ${slide.to}`, row.x + row.w / 2, row.top + room * 0.65);
         c.globalAlpha = 1;

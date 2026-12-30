@@ -194,7 +194,7 @@ export function drawSong(canvas: HTMLCanvasElement, view: Lanes, colours: Colour
   const pen = begin(canvas, view);
   const { width, height, head, roof } = view;
   const { info, picked, hand, loop, lanes } = scene;
-  pen.font = "11px system-ui, sans-serif";
+  pen.font = "11px 'IBM Plex Sans', system-ui, sans-serif";
   pen.textBaseline = "middle";
   const { tracks } = info;
   const beat = (4 * 960) / info.unit;

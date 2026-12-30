@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { installKeyboardRouting } from "../keyboard";
+import { fontsReady } from "../fonts";
 import "../style.css";
 import { installSecondFingerTaps } from "../touch";
 import { followFrozen } from "./freeze";
@@ -25,6 +26,7 @@ async function open() {
   const opened = openSaved();
   installTern(opened);
   const lost = await opened;
+  await fontsReady;
   followKeys();
   installKeyboardRouting();
   installSecondFingerTaps();

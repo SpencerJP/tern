@@ -115,7 +115,7 @@ export function drawGrid(
   }
   pen.restore();
 
-  pen.font = "11px system-ui, sans-serif";
+  pen.font = "11px 'IBM Plex Sans', system-ui, sans-serif";
   pen.textBaseline = "middle";
   pen.fillStyle = colours.quiet;
   for (let at = 0, n = 1; at < length; at += bar, n++) {
@@ -175,7 +175,7 @@ export function drawNotes(
   const pen = begin(canvas, view);
   pen.save();
   inside(pen, view);
-  pen.font = "10px system-ui, sans-serif";
+  pen.font = "10px 'IBM Plex Sans', system-ui, sans-serif";
   pen.textBaseline = "middle";
   const inHand = new Set(moved.map((n) => n.id));
   const one = (id: number, at: number, length: number, note: number, velocity: number) => {

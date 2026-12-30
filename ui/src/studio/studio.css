@@ -599,7 +599,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  font: 700 96px/1 system-ui, sans-serif;
+  font: 700 96px/1 var(--font);
   pointer-events: none;
 }
 

@@ -119,7 +119,7 @@ function curve({ c, accent }: Face, y: (x: number) => number) {
 
 function text(c: Context, words: string, y: number, size: number) {
   c.fillStyle = INK;
-  c.font = `700 ${size}px system-ui`;
+  c.font = `700 ${size}px "IBM Plex Sans", system-ui`;
   c.textAlign = "center";
   c.fillText(words, 0, y);
 }
