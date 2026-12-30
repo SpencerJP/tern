@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tern knobs</title>
+<style>
+:root{color-scheme:dark;--well:#0d0f13;--ground:#14161b;--card:#1d2028;--raised:#2a2e39;--text:#eceef3;--quiet:#a2a9b8;--accent:#ffb454;--dial:80px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--text);font:14px/1.4 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+header{position:sticky;top:0;z-index:2;background:var(--ground);padding:10px 16px 8px;display:grid;gap:8px;border-bottom:1px solid var(--raised)}
+.row{display:flex;gap:6px;align-items:center;overflow-x:auto;scrollbar-width:none}
+button{font:inherit;color:var(--quiet);background:var(--card);border:0;border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+button[aria-pressed=true]{background:#4a3a26;color:var(--accent)}
+.sep{width:1px;height:20px;background:var(--raised);flex:none;margin:0 6px}
+#blurb{color:var(--quiet);min-height:20px}
+main{padding:12px 16px 40px;display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;max-width:1500px;margin:auto}
+section{background:var(--card);border-radius:12px;padding:10px 12px 12px;min-width:0}
+h2{margin:0 0 8px;font-size:14px;display:flex;justify-content:space-between;gap:12px}
+h2 button{padding:2px 10px;font-size:12px;background:var(--raised)}
+.knobs{display:flex;flex-wrap:wrap;justify-content:space-around;gap:10px 4px}
+.knob{width:calc(var(--dial) + 14px);display:grid;justify-items:center;text-align:center;font-size:13px;cursor:ns-resize}
+.dial{width:var(--dial);height:var(--dial);position:relative}
+.dial canvas{position:absolute;left:-20%;top:-20%;width:140%;height:140%;pointer-events:none}
+.hit{position:absolute;inset:0;border-radius:50%;touch-action:none}
+.knob output{color:var(--quiet);font-variant-numeric:tabular-nums}
+.tag{font-size:11px;font-weight:600;border-radius:4px;padding:1px 5px;margin-top:2px;background:color-mix(in srgb,currentColor 16%,transparent)}
+</style>
+</head>
+<body>
+<header>
+  <div class="row" id="tabs"></div>
+  <div class="row">
+    <button id="note" aria-pressed="false">♪ Hold a note</button>
+    <span class="sep"></span>
+    <span style="color:var(--quiet)">Size</span>
+    <button data-size="52">Small</button><button data-size="64">Phone</button><button data-size="80">Desktop</button>
+    <span class="sep"></span>
+    <button id="hues" aria-pressed="false">Colour per section</button>
+    <button id="ticks" aria-pressed="false">Click sounds</button>
+    <button id="face" aria-pressed="false">Mix: metal face</button>
+  </div>
+  <div id="blurb"></div>
+</header>
+<main id="main"></main>
+<script>
+"use strict";
+const TAU=Math.PI*2, RAD=Math.PI/180;
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* Travel 0..1 to a canvas angle: 270 degrees from bottom left round to bottom right. */
+const ang=t=>(135+t*270)*RAD;
+function mix(a,b,t){const p=s=>[1,3,5].map(n=>parseInt(s.slice(n,n+2),16));const A=p(a),B=p(b);return "#"+A.map((v,n)=>Math.round(v+(B[n]-v)*clamp(t)).toString(16).padStart(2,"0")).join("")}
+const circle=(c,x,y,r,fill)=>{c.beginPath();c.arc(x,y,Math.max(0,r),0,TAU);if(fill){c.fillStyle=fill;c.fill()}};
+function arc(c,r,a,b,col,w,cap="round"){c.beginPath();c.arc(0,0,r,ang(a),ang(Math.max(b,a+.001)));c.strokeStyle=col;c.lineWidth=w;c.lineCap=cap;c.stroke()}
+function line(c,a,r0,r1,col,w){c.beginPath();c.moveTo(Math.cos(a)*r0,Math.sin(a)*r0);c.lineTo(Math.cos(a)*r1,Math.sin(a)*r1);c.strokeStyle=col;c.lineWidth=w;c.lineCap="round";c.stroke()}
+function grad(c,y0,y1,stops){const g=c.createLinearGradient(0,y0,0,y1);for(const [at,col] of stops)g.addColorStop(at,col);return g}
+function glow(c,x,y,r,col,a){if(a<=.01)return;const g=c.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,col);g.addColorStop(1,col+"00");c.save();c.globalAlpha=a;c.globalCompositeOperation="lighter";circle(c,x,y,r,g);c.restore()}
+function shadow(c,blur,y,col="#000b"){c.shadowColor=col;const s=c.getTransform().a;c.shadowBlur=blur*s;c.shadowOffsetX=0;c.shadowOffsetY=y*s}
+const noShadow=c=>{c.shadowColor="transparent";c.shadowBlur=0;c.shadowOffsetY=0};
+/* The value's arc runs from the middle for a control that has one. */
+const span=k=>{const rest=k.bi?.5:0;return [Math.min(rest,k.shown),Math.max(rest,k.shown)]};
+
+/* ---- The variants. Drawn about (0,0) in an 80 unit box; r <= 29 leaves room for modulation rings. */
+const V=[
+{id:"ivory",name:"A. Ivory",blurb:"Made to sit on the Studio Roll: an ivory cap on a black skirt, seen slightly from the front, with the keyboard's light strip as the value.",
+ draw(c,k){
+  const [a,b]=span(k), a0=ang(k.shown), up=k.grab*1.5;
+  arc(c,28,0,1,"#08090c",5);
+  c.save();shadow(c,9,0,k.col);arc(c,28,a,b,mix(k.col,"#ffffff",.35),3);c.restore();
+  c.save();shadow(c,8,6);circle(c,0,3,21,"#0b0b0e");c.restore();
+  circle(c,0,2,21,grad(c,-19,23,[[0,"#3a3a44"],[1,"#101014"]]));
+  circle(c,0,1-up,16.5,"#8d867a");
+  circle(c,0,-1.5-up,16.5,grad(c,-18,15,[[0,"#fffdf6"],[.7,"#f0ebe0"],[1,"#cfc8ba"]]));
+  c.save();c.translate(0,-1.5-up);line(c,a0,6,14,mix("#1b1b21",k.col,.55),3.6);c.restore();
+  glow(c,Math.cos(a0)*28,Math.sin(a0)*28,10,k.col,.35+k.grab*.5);
+ }},
+{id:"led",name:"B. LED Ring",blurb:"A glossy black cap inside 21 lamps. The last lamp dims in and out as you turn, and a ripple runs out when you let go.",
+ draw(c,k){
+  const N=21,[a,b]=span(k);
+  for(let n=0;n<N;n++){const t=n/(N-1),an=ang(t),x=Math.cos(an)*27,y=Math.sin(an)*27;
+    const on=clamp((Math.min(t-a,b-t))*(N-1)+1);
+    circle(c,x,y,2.3,mix("#2c303b",k.col,on));
+    if(on>.5)glow(c,x,y,6+k.grab*3,k.col,.35*on)}
+  c.save();shadow(c,9,5);circle(c,0,0,20,"#0d0e12");c.restore();
+  circle(c,0,0,19,grad(c,-19,19,[[0,"#3d4150"],[.45,"#1b1d25"],[1,"#0c0d11"]]));
+  c.beginPath();c.ellipse(0,-9,12,7,0,0,TAU);c.fillStyle=grad(c,-16,-2,[[0,"#ffffff30"],[1,"#ffffff00"]]);c.fill();
+  const an=ang(k.shown);circle(c,Math.cos(an)*12.5,Math.sin(an)*12.5,2.8,mix("#ffffff",k.col,k.grab));
+  glow(c,Math.cos(an)*12.5,Math.sin(an)*12.5,9,k.col,.5);
+  if(k.ripple>0){c.globalAlpha=k.ripple;c.strokeStyle=k.col;c.lineWidth=1.5;circle(c,0,0,28+(1-k.ripple)*14);c.stroke();c.globalAlpha=1}
+ }},
+{id:"neon",name:"C. Neon Comet",blurb:"Thin neon on black glass. Turning leaves a comet tail behind the tip; the faster you spin it, the longer the tail.",
+ draw(c,k){
+  const [a,b]=span(k);
+  circle(c,0,0,28,"#06070b");c.strokeStyle="#ffffff14";c.lineWidth=1;c.stroke();
+  arc(c,23,0,1,"#ffffff12",3);
+  c.save();c.globalCompositeOperation="lighter";
+  c.globalAlpha=.25+k.grab*.15;arc(c,23,a,b,k.col,9);c.globalAlpha=1;arc(c,23,a,b,k.col,3);arc(c,23,a,b,"#ffffff88",1);
+  c.restore();
+  const tail=clamp(k.vel*.12,-.35,.35);
+  for(let n=1;n<=12&&Math.abs(tail)>.005;n++){const t=clamp(k.shown-tail*n/12),an=ang(t);c.globalAlpha=(1-n/13)*.7;circle(c,Math.cos(an)*23,Math.sin(an)*23,3.6*(1-n/16),k.col)}
+  c.globalAlpha=1;
+  const an=ang(k.shown);line(c,an,7,17,k.col,2);
+  glow(c,Math.cos(an)*23,Math.sin(an)*23,13,k.col,.8);circle(c,Math.cos(an)*23,Math.sin(an)*23,3.2,"#fff");
+  glow(c,0,0,18,k.col,k.shown*.18+k.sound*.25);
+ }},
+{id:"metal",name:"D. Machined",blurb:"Hi-fi aluminium: a knurled rim that really rotates, a brushed face that keeps its sheen still under the light, and a cut marker.",
+ draw(c,k){
+  const [a,b]=span(k),an=ang(k.shown);
+  for(let n=0;n<=10;n++){const t=n/10;line(c,ang(t),26.5,n%5?28.5:30,t>=a-.001&&t<=b+.001?k.col:"#4a4f5c",n%5?1.2:2)}
+  c.save();shadow(c,9,6);circle(c,0,0,22,"#3b3e45");c.restore();
+  circle(c,0,0,22,grad(c,-22,22,[[0,"#9ea3ae"],[1,"#2e3138"]]));
+  for(let n=0;n<36;n++){const g=an+n/36*TAU;line(c,g,19,21.6,Math.sin(g)<0?"#e7eaf0aa":"#00000088",1.3)}
+  if(c.createConicGradient){const g=c.createConicGradient(-1.2,0,0);["#d9dde4","#6e7480","#c3c8d1","#565b66","#d9dde4","#6e7480","#c3c8d1","#565b66","#d9dde4"].forEach((col,n)=>g.addColorStop(n/8,col));circle(c,0,0,18,g)}else circle(c,0,0,18,"#aab0ba");
+  for(let r=5;r<18;r+=2.6){circle(c,0,0,r);c.strokeStyle="#ffffff18";c.lineWidth=.6;c.stroke()}
+  line(c,an,8,16,"#17181c",3.4);line(c,an,13,16,k.col,3.4);
+ }},
+{id:"liquid",name:"E. Liquid",blurb:"A glass orb that fills with the value. It sloshes when you turn it and ripples while a note sounds.",
+ draw(c,k,t){
+  c.save();shadow(c,10,5);circle(c,0,0,27,"#0a0c11");c.restore();
+  c.save();circle(c,0,0,25);c.clip();
+  const level=25-50*k.shown, slosh=calm?0:clamp(k.vel*2.2,-6,6), wave=calm?0:Math.abs(slosh)*.5+k.sound*2.5;
+  for(const [off,al] of [[1.9,.45],[0,1]]){
+    c.beginPath();c.moveTo(-27,27);
+    for(let x=-27;x<=27;x+=3)c.lineTo(x,level+Math.sin(x*.16+t*5+off)*wave+x/25*slosh*(off?-1:1));
+    c.lineTo(27,27);c.closePath();c.globalAlpha=al;c.fillStyle=grad(c,level,27,[[0,mix(k.col,"#ffffff",.2)],[1,mix(k.col,"#14161b",.55)]]);c.fill()}
+  c.globalAlpha=1;
+  if(k.bi){c.fillStyle="#ffffff55";c.fillRect(-25,-.6,50,1.2)}
+  c.restore();
+  circle(c,0,0,26);c.strokeStyle=grad(c,-26,26,[[0,"#ffffff66"],[.5,"#ffffff14"],[1,"#ffffff30"]]);c.lineWidth=2;c.stroke();
+  c.beginPath();c.ellipse(-9,-13,9,5,-.6,0,TAU);c.fillStyle="#ffffff2e";c.fill();
+  arc(c,29.5,0,1,"#ffffff10",1.5);
+  line(c,ang(k.shown),27,31,"#fff",2.5);
+ }},
+{id:"living",name:"F. Living Icons",blurb:"Each knob's face shows what it does: detuned waves drift apart, width opens, voices multiply, phase slides. Nothing else needs explaining.",
+ draw(c,k,t){
+  const [a,b]=span(k),v=k.shown;
+  arc(c,28,0,1,"#343947",4);arc(c,28,a,b,k.col,4);
+  c.save();shadow(c,8,4);circle(c,0,0,23,"#101218");c.restore();
+  c.save();circle(c,0,0,22);c.clip();
+  const wave=(amp,freq,ph,col,w=1.8,y=0)=>{c.beginPath();for(let x=-22;x<=22;x+=1.5){const yy=y+Math.sin((x/44)*TAU*freq+ph)*amp;x===-22?c.moveTo(x,yy):c.lineTo(x,yy)}c.strokeStyle=col;c.lineWidth=w;c.stroke()};
+  const move=calm?0:t*(1+k.sound*4)*k.sound;
+  const n=k.name;
+  if(n==="Level"){for(let i=0;i<7;i++){const h=(6+22*v)*(.35+.65*Math.abs(Math.sin(i*1.7+move*2)));c.fillStyle=k.col;c.fillRect(-15+i*4.5,-h/2,2.6,h)}}
+  else if(n==="Pan"){const x=(v-.5)*28;glow(c,x,0,17,k.col,.8);circle(c,x,0,5,k.col);for(const s of [-1,1])circle(c,s*16,0,2,"#ffffff55")}
+  else if(n==="Detune"){for(const s of [-1,0,1])wave(8,1.5,move*3+s*v*2.4,s?k.col+"99":"#fff",1.5,s*v*7)}
+  else if(n==="Width"){const w=3+v*17;for(const s of [-1,1]){line2(c,0,0,s*w,0,k.col);line2(c,s*w,0,s*(w-4),-4,k.col);line2(c,s*w,0,s*(w-4),4,k.col)}}
+  else if(n==="Voices"){const count=1+Math.round(v*15);for(let i=0;i<count;i++){const r=count>1?Math.sqrt((i+.3)/count)*17:0,g=i*2.4+move;circle(c,Math.cos(g)*r,Math.sin(g)*r,count>8?2:3.2,i?k.col:"#fff")}}
+  else if(n==="Blend"){wave(3+9*(1-v*.8),1,move*3,"#ffffffaa");wave(2+10*v,3,move*3,k.col)}
+  else if(n==="Start"||n==="Random"){if(n==="Start"){wave(9,1,v*TAU,k.col,2);circle(c,-15,Math.sin((-15/44)*TAU+v*TAU)*9,3,"#fff")}else{for(let i=0;i<14;i++){const j=Math.sin(i*91.7)*v*14;circle(c,-19+i*3,j+(calm?0:Math.sin(move*5+i)*v*2*k.sound),1.7,k.col)}}}
+  else if(n==="Amount"){c.beginPath();for(let x=-20;x<=20;x+=1){const yy=Math.sin(x*.3+move*4)*(1-v+v*Math.sin(x*1.4))*11;x===-20?c.moveTo(x,yy):c.lineTo(x,yy)}c.strokeStyle=k.col;c.lineWidth=1.6;c.stroke()}
+  else {const semis=k.value;for(let i=-3;i<=3;i++){const y=i*7+((v-.5)*56%7);c.fillStyle="#ffffff1c";c.fillRect(-13,y,26,1)}const y=-(v-.5)*30;glow(c,0,y,13,k.col,.7);c.fillStyle=k.col;c.fillRect(-11,y-2,22,4)}
+  c.restore();
+ }},
+{id:"tilt",name:"G. 3D Puck",blurb:"The keyboard's mild 3D carried up to the controls: a ridged puck seen from the front that presses down when you grab it.",
+ draw(c,k){
+  const [a,b]=span(k),an=ang(k.shown),sq=.82,h=9-k.grab*4,top=-h/2-1;
+  c.save();c.translate(0,3);c.scale(1,sq);
+  arc(c,28,0,1,"#07080b",6);c.save();shadow(c,7,0,k.col);arc(c,28,a,b,k.col,3.5);c.restore();c.restore();
+  const disc=(y,r,f)=>{c.beginPath();c.ellipse(0,y,r,r*sq,0,0,TAU);c.fillStyle=f;c.fill()};
+  c.save();shadow(c,10,7);disc(top+h,20,"#0d0e12");c.restore();
+  for(let y=h;y>0;y--)disc(top+y,20,"#1a1c23");
+  for(let n=0;n<30;n++){const g=an+n/30*TAU,sn=Math.sin(g);if(sn<0)continue;const x=Math.cos(g)*20,y=top+sn*20*sq;c.strokeStyle=Math.cos(g)<0?"#666c7d":"#3a3e4a";c.lineWidth=1.4;c.beginPath();c.moveTo(x,y+1);c.lineTo(x,y+h);c.stroke()}
+  disc(top,20,grad(c,top-17,top+17,[[0,"#565c6d"],[1,"#242731"]]));
+  disc(top,16,grad(c,top-13,top+13,[[0,"#262933"],[1,"#3d4251"]]));
+  c.save();c.translate(0,top);c.scale(1,sq);line(c,an,6,17,k.col,4);glow(c,Math.cos(an)*15,Math.sin(an)*15,9,k.col,.4+k.grab*.4);c.restore();
+ }},
+{id:"candy",name:"H. Bouncy",blurb:"Chunky, springy and a bit silly: it overshoots, squashes as you grab it, has eyes that follow the value, and throws sparks at either end.",
+ spring:true,
+ draw(c,k){
+  const [a,b]=span(k),an=ang(k.shown),sx=1+k.grab*.08+clamp(Math.abs(k.vel)*.03,0,.08),sy=1-k.grab*.06;
+  arc(c,28,0,1,"#2b2f3b",7);arc(c,28,a,b,k.col,7);arc(c,29.5,a,b,"#ffffff55",1.5);
+  c.save();c.scale(sx,sy);
+  circle(c,0,4,20,mix(k.col,"#000000",.55));
+  circle(c,0,0,20,grad(c,-20,20,[[0,mix(k.col,"#ffffff",.45)],[.55,k.col],[1,mix(k.col,"#000000",.2)]]));
+  c.beginPath();c.ellipse(-6,-11,8,4,-.5,0,TAU);c.fillStyle="#ffffff77";c.fill();
+  const lx=Math.cos(an)*3,ly=Math.sin(an)*3;
+  for(const s of [-1,1]){c.beginPath();c.ellipse(s*6.5+lx*.6,-1+ly*.6,4.2,k.shown>.985?1.4:5,0,0,TAU);c.fillStyle="#fff";c.fill();if(k.shown<=.985)circle(c,s*6.5+lx,ly,2.3,"#1a1c22")}
+  c.strokeStyle="#1a1c22";c.lineWidth=1.8;c.lineCap="round";c.beginPath();c.moveTo(-5,9);c.quadraticCurveTo(0,9+(k.shown-.3)*9+k.sound*4,5,9);c.stroke();
+  c.restore();
+  circle(c,Math.cos(an)*28,Math.sin(an)*28,5,"#fff");
+  for(const p of k.parts){c.globalAlpha=clamp(p.life);circle(c,p.x,p.y,1+p.life*2,p.col)}c.globalAlpha=1;
+ }},
+];
+function line2(c,x0,y0,x1,y1,col){c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.strokeStyle=col;c.lineWidth=2.4;c.lineCap="round";c.stroke()}
+
+/* ---- The panel, as in the app. */
+const P=(name,min,max,value,unit="%",extra={})=>({name,min,max,value,def:value,unit,...extra});
+const GROUPS=[
+ {name:"Tuning",grow:4,col:"#6db3ff",knobs:[P("Octave",-4,4,0,"",{step:1}),P("Semitones",-12,12,0,"",{step:1}),P("Fine",-100,100,0,"ct"),P("Pitch",-24,24,0,"st")]},
+ {name:"Output",grow:2,col:"#ffb454",knobs:[P("Level",0,100,80),P("Pan",-100,100,0)]},
+ {name:"Unison",grow:4,col:"#5fe0a8",knobs:[P("Voices",1,16,5,"",{step:1}),P("Detune",0,100,32),P("Blend",0,100,75),P("Width",0,100,100)]},
+ {name:"Phase",grow:2,col:"#c795ff",knobs:[P("Start",0,100,25),P("Random",0,100,0)]},
+ {name:"Warp",grow:1,col:"#ff9ccb",knobs:[P("Amount",0,100,10,"%",{mod:[{label:"Env 2",col:"#5fe0a8",amt:.35}]})]},
+];
+
+/* ---- I. The mix: D's machined metal, G's puck at half the tilt, F's living faces for every knob.
+   A face is drawn in a box from -20 to 20. f: v travel, val real value, t its own clock (runs only
+   while the knob is touched or a note sounds), ink main colour, soft secondary, col accent. */
+const F={};
+const path2=(c,pts,col,w=2)=>{c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.strokeStyle=col;c.lineWidth=w;c.lineCap="round";c.lineJoin="round";c.stroke()};
+const fn=(c,f,col,w=2,x0=-17,x1=17)=>{const p=[];for(let x=x0;x<=x1;x+=1)p.push([x,f(x)]);path2(c,p,col,w)};
+const area=(c,f,col,x0=-17,x1=17,base=14)=>{c.beginPath();c.moveTo(x0,base);for(let x=x0;x<=x1;x+=1)c.lineTo(x,f(x));c.lineTo(x1,base);c.closePath();c.save();c.globalAlpha=.28;c.fillStyle=col;c.fill();c.restore()};
+const dot=(c,x,y,r,col)=>circle(c,x,y,r,col);
+const rect=(c,x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(x,y,w,h)};
+const curveAt=(c,f,col)=>{area(c,f,col);fn(c,f,col)};
+
+F.level=(c,f)=>{for(let i=0;i<7;i++){const h=(3+26*f.v)*(.4+.6*Math.abs(Math.sin(i*1.7+f.t*7)));rect(c,-16+i*4.8,13-h,3,h,f.col)}};
+F.macro=(c,f)=>{const n=8,r=4+f.v*13;const p=[];for(let i=0;i<=n*2;i++){const a=i/(n*2)*TAU+f.t,q=i%2?r*.5:r;p.push([Math.cos(a)*q,Math.sin(a)*q])}c.beginPath();p.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.fillStyle=f.col;c.fill();dot(c,0,0,2.5,f.ink)};
+F.pan=(c,f)=>{const x=(f.v-.5)*26;for(const s of [-1,1]){const near=1-Math.abs(s*13-x)/26;for(let i=1;i<=3;i++){c.beginPath();c.arc(s*16,0,i*3.4,s<0?-.8:Math.PI-.8,s<0?.8:Math.PI+.8);c.strokeStyle=near>i/4?f.col:f.soft;c.lineWidth=1.4;c.stroke()}}dot(c,x,0,4.5,f.col)};
+F.phase=(c,f)=>{const w=x=>Math.sin((x/34)*TAU+f.v*TAU+f.t*3)*9;fn(c,w,f.col);path2(c,[[-12,-14],[-12,14]],f.soft,1);dot(c,-12,w(-12),3,f.ink)};
+F.random=(c,f)=>{for(let i=0;i<15;i++){const j=Math.sin(i*91.7)*f.v*14+Math.sin(f.t*9+i*2)*f.v*3;dot(c,-16+i*2.3,j,1.7,i%3?f.col:f.ink)}};
+F.octave=(c,f)=>{const n=Math.round(f.max-f.min)+1,at=Math.round(f.val-f.min),h=30/n;for(let i=0;i<n;i++){const y=15-(i+1)*h,on=i===at,zero=f.min+i===0;rect(c,on?-14:zero?-10:-7,y+.6,on?28:zero?20:14,h-1.2,on?f.col:f.soft)}};
+F.semi=(c,f)=>{const white=[0,2,4,5,7,9,11],black={1:0,3:1,6:3,8:4,10:5},pc=((Math.round(f.val)%12)+12)%12;white.forEach((n,i)=>rect(c,-17+i*4.9,-10,4.2,22,n===pc?f.col:f.soft));for(const [n,i] of Object.entries(black))rect(c,-17+i*4.9+3.1,-10,3.2,13,+n===pc?f.col:f.ink);c.fillStyle=f.ink;c.font="700 7px system-ui";c.textAlign="center";c.fillText((f.val>0?"+":"")+Math.round(f.val),0,-12)};
+F.fine=(c,f)=>{for(let i=-4;i<=4;i++){const a=-Math.PI/2+i*.24;line(c,a,i?14:12,17,i?f.soft:f.ink,i?1:2)}const x=f.val/(f.max||100),a=-Math.PI/2+x*.96+Math.sin(f.t*14)*.02;c.save();c.translate(0,6);path2(c,[[0,0],[Math.cos(a)*19,Math.sin(a)*19]],f.col,2.2);dot(c,0,0,2.5,f.ink);c.restore()};
+F.pitch=(c,f)=>{for(let i=-2;i<=2;i++)path2(c,[[-17,i*6],[17,i*6]],f.soft,.8);const y=-(f.v-.5)*28+Math.sin(f.t*5)*.8;c.beginPath();c.ellipse(-2,y,5,3.6,-.4,0,TAU);c.fillStyle=f.col;c.fill();path2(c,[[2.6,y-1],[2.6,y-13]],f.col,1.6)};
+F.position=(c,f)=>{const at=f.v*4;for(let i=4;i>=0;i--){const near=clamp(1-Math.abs(i-at)),oy=8-i*4.6,ox=-5+i*2.4,mixv=i/4;c.save();c.globalAlpha=.35+near*.65;fn(c,x=>{const u=(x-ox+12)/24*TAU;return oy-(Math.sin(u)*(1-mixv)+(Math.sin(u)>0?1:-1)*mixv)*5},near>.4?f.col:f.soft,1+near*1.4,ox-12,ox+12);c.restore()}};
+F.voices=(c,f)=>{const n=Math.round(f.val);for(let i=0;i<n;i++){const r=n>1?Math.sqrt((i+.3)/n)*15:0,g=i*2.4+f.t*1.5;dot(c,Math.cos(g)*r,Math.sin(g)*r,n>8?2:3.2,i?f.col:f.ink)}};
+F.detune=(c,f)=>{for(const s of [-1,1,0])fn(c,x=>Math.sin(x*.28+f.t*4+s*f.v*2.2)*8+s*f.v*7,s?f.col:f.ink,s?1.6:1.8)};
+F.width=(c,f)=>{const w=3+f.v*14;for(const s of [-1,1]){path2(c,[[0,0],[s*w,0]],f.col,2.4);path2(c,[[s*(w-4),-4.5],[s*w,0],[s*(w-4),4.5]],f.col,2.4)}path2(c,[[0,-9],[0,9]],f.soft,1.2)};
+F.blend=(c,f)=>{for(let i=-3;i<=3;i++){const h=i?3+f.v*20*(1-(Math.abs(i)-1)*.16):22-f.v*9;rect(c,i*4.8-1.6,-h/2,3.2,h*(.9+.1*Math.sin(f.t*6+i)),i?f.col:f.ink)}};
+F.warp=(c,f)=>fn(c,x=>Math.sin(x*.3+f.t*5)*(1-f.v+f.v*Math.sin(x*1.4))*11,f.col,1.8);
+F.drive=(c,f)=>{const g=1+f.v*5;path2(c,[[-17,0],[17,0]],f.soft,.8);curveAt(c,x=>-clamp(Math.sin(x*.3+f.t*4)*g,-1,1)*11,f.col)};
+F.cutoff=(c,f)=>{const at=-14+f.v*28;curveAt(c,x=>x<at?-4-Math.exp(-((x-at+3)**2)/10)*4:Math.min(14,-4+(x-at)*1.7),f.col);path2(c,[[at,-13],[at,14]],f.soft,1)};
+F.resonance=(c,f)=>{curveAt(c,x=>(x<3?2:2+(x-3)*1.1)-f.v*15*Math.exp(-((x-3)**2)/(14-f.v*9))*(1+Math.sin(f.t*12)*.06),f.col)};
+F.character=(c,f)=>fn(c,x=>{const u=x*.37+f.t*3,a=Math.sin(u),b=Math.asin(a)*.64,d=a>0?1:-1;return -(f.v<.5?b+(a-b)*f.v*2:a+(d-a)*(f.v-.5)*1.6)*11},f.col);
+F.morph=(c,f)=>curveAt(c,x=>{const lp=x<0?-6:-6+x*1.3,bp=-9+Math.abs(x)*1.3,hp=x>0?-6:-6-x*1.3,u=f.v*2;return Math.min(14,u<1?lp+(bp-lp)*u:bp+(hp-bp)*(u-1))},f.col);
+F.tone=(c,f)=>{for(let i=0;i<9;i++){const x=i/8,keep=clamp((f.v+.12-x)*6),h=4+20*(1-x*.6)*(.15+.85*keep);rect(c,-16+i*3.8,13-h,2.6,h,keep>.5?f.col:f.soft)}};
+F.damping=(c,f)=>{for(let row=0;row<4;row++)for(let i=0;i<8;i++){const x=i/7,keep=clamp(1-(x-f.v)*row*1.4);c.save();c.globalAlpha=(1-row*.2)*(.15+.85*keep);dot(c,-14+i*4,-11+row*7.4,1.9,f.col);c.restore()}};
+F.mix=(c,f)=>{c.save();circle(c,-6,0,10);c.strokeStyle=f.ink;c.lineWidth=1.4;c.stroke();c.restore();c.save();c.globalAlpha=.25+f.v*.75;dot(c,6,0,10,f.col);c.restore();path2(c,[[-14,14],[14,14]],f.soft,2);path2(c,[[-14,14],[-14+28*f.v,14.01]],f.col,2)};
+F.rate=(c,f)=>{circle(c,0,0,13);c.strokeStyle=f.soft;c.lineWidth=1.5;c.stroke();const a=f.spin;for(let i=8;i>=0;i--){c.save();c.globalAlpha=1-i/9;const b=a-i*(.08+f.v*.22);dot(c,Math.cos(b)*13,Math.sin(b)*13,3.4-i*.25,f.col);c.restore()}dot(c,0,0,2+f.v*3*Math.abs(Math.sin(a)),f.ink)};
+F.smooth=(c,f)=>fn(c,x=>{const u=x*.22+f.t*2,stepped=Math.round(Math.sin(Math.floor(u/.9)*.9)*2)/2;return -(stepped*(1-f.v)+Math.sin(u-.45)*f.v)*11},f.col);
+F.depth=(c,f)=>{const h=2+f.v*12;path2(c,[[-17,-h],[17,-h]],f.soft,.8);path2(c,[[-17,h],[17,h]],f.soft,.8);fn(c,x=>Math.sin(x*.3+f.t*4)*h,f.col)};
+F.feedback=(c,f)=>{const amt=Math.abs(f.val)/100,dir=f.val<0?-1:1,p=[];for(let i=0;i<=90;i++){const u=i/90,a=u*TAU*(.5+amt*3)*dir-Math.PI/2+f.t*2*dir,r=15*(1-u*(.15+amt*.75));p.push([Math.cos(a)*r,Math.sin(a)*r])}path2(c,p,f.col,1.8);dot(c,p[0][0],p[0][1],3,f.ink)};
+F.time=(c,f)=>{const gap=4+f.v*13;path2(c,[[-17,11],[17,11]],f.soft,1);for(let i=0;i<6;i++){const x=-14+i*gap;if(x>16)break;const lit=Math.floor(f.t*3/(.3+f.v))%6===i&&f.t>0;path2(c,[[x,11],[x,11-22*(1-i*.14)]],lit?f.ink:f.col,3)}};
+/* The envelope, with the part this knob sets lit. */
+const envFace=part=>(c,f)=>{const len=k=>part===k?2+f.v*13:5,sus=part==="sustain"?11-f.v*22:-1;
+  let x=-17;const pts=[[x,12]],seg={};
+  const go=(k,nx,ny)=>{seg[k]=[pts[pts.length-1],[nx,ny]];pts.push([nx,ny]);x=nx};
+  if(part==="delay")go("delay",x+len("delay"),12);
+  go("attack",x+len("attack"),-12);
+  if(part==="hold")go("hold",x+len("hold"),-12);
+  go("decay",x+len("decay"),sus);go("sustain",x+7,sus);go("release",Math.min(17,x+len("release")),12);
+  path2(c,pts,f.soft,1.6);path2(c,seg[part],f.col,3);dot(c,...seg[part][1],2.6,f.ink)};
+for(const p of ["delay","attack","hold","decay","sustain","release"])F["env_"+p]=envFace(p);
+const bend=rising=>(c,f)=>{const k=Math.pow(4,-f.val/100),p=[];for(let i=0;i<=30;i++){const u=i/30,q=Math.pow(u,k);p.push([-15+u*30,rising?12-q*24:-12+q*24])}path2(c,[p[0],p[30]],f.soft,1);path2(c,p,f.col,2.8);dot(c,...p[Math.round((f.t*.6%1)*30)],2.8,f.ink)};
+F.attack_curve=bend(true);F.decay_curve=bend(false);F.release_curve=bend(false);
+F.glide=(c,f)=>{const w=f.v*13,p=[[-17,8],[-4-w,8]];for(let i=0;i<=16;i++){const u=i/16,e=u*u*(3-2*u);p.push([-4-w+u*(8+2*w),8-16*e])}p.push([17,-8]);path2(c,p,f.col,2.4);const u=(f.t*.7)%1;dot(c,...p[Math.min(p.length-1,Math.floor(u*p.length))],3,f.ink)};
+F.bend=(c,f)=>{const dy=-clamp(f.val/48,-1,1)*13,p=[];for(let i=0;i<=20;i++){const u=i/20;p.push([-15+u*26,dy*u*u])}path2(c,[[-15,0],[15,0]],f.soft,1);path2(c,p,f.col,2.6);dot(c,11,dy,3.5,f.ink);c.fillStyle=f.ink;c.font="700 8px system-ui";c.textAlign="center";c.fillText((f.val>0?"+":"")+Math.round(f.val),0,dy>0?-9:14)};
+F.velocity=(c,f)=>{const hit=f.t?Math.abs(Math.sin(f.t*5)):0,h=4+f.v*13;rect(c,-9,6+hit*f.v*3,18,9,f.ink);path2(c,[[0,2-h+hit*h],[0,4-h*.3+hit*h*.3]],f.col,5);for(const s of [-1,1])path2(c,[[s*11,5],[s*(11+f.v*6),5-f.v*7]],f.col,1.8)};
+F.bits=(c,f)=>{const levels=Math.max(1,Math.pow(2,Math.min(f.val,6))-1);fn(c,x=>-(Math.round((Math.sin(x*.19+f.t*3)*.5+.5)*levels)/levels*2-1)*12,f.col,2)};
+F.samples=(c,f)=>{const n=Math.round(4+f.v*18);path2(c,[[-17,0],[17,0]],f.soft,.8);for(let i=0;i<n;i++){const x=-16+i*32/(n-1),y=-Math.sin(x*.19+f.t*3)*12;path2(c,[[x,0],[x,y]],f.col,1.2);dot(c,x,y,n>14?1.4:2.2,f.col)}};
+F.threshold=(c,f)=>{const y=13-f.v*26;for(let i=0;i<7;i++){const h=6+20*Math.abs(Math.sin(i*2.3+f.t*5)),top=13-h;rect(c,-16+i*4.8,Math.max(top,y),3,13-Math.max(top,y),f.soft);if(top<y)rect(c,-16+i*4.8,top,3,y-top,f.col)}path2(c,[[-18,y],[18,y]],f.ink,1.6)};
+F.ratio=(c,f)=>{path2(c,[[-15,14],[15,-16]],f.soft,.8);const slope=1/f.val;path2(c,[[-15,14],[-2,1],[15,1-17*slope]],f.col,2.8);dot(c,-2,1,2.8,f.ink)};
+const eqFace=kind=>(c,f)=>{const lift=f.val/18*11;path2(c,[[-17,0],[17,0]],f.soft,.8);curveAt(c,x=>-lift*(kind==="low"?1/(1+Math.exp((x+3)/2.5)):kind==="high"?1/(1+Math.exp(-(x-3)/2.5)):Math.exp(-x*x/45)),f.col)};
+F.gain_low=eqFace("low");F.gain_mid=eqFace("mid");F.gain_high=eqFace("high");
+F.frequency=(c,f)=>{for(let i=0;i<=10;i++)path2(c,[[-16+i*3.2,13],[-16+i*3.2,i%5?10:7]],f.soft,1);const at=-16+f.v*32;curveAt(c,x=>10-18*Math.exp(-((x-at)**2)/14),f.col);dot(c,at,-9,2.6,f.ink)};
+F.q=(c,f)=>{const w=190*Math.pow(1-f.v,2.2)+4;curveAt(c,x=>10-21*Math.exp(-x*x/w),f.col)};
+F.size=(c,f)=>{const s=4+f.v*11,d=s*.45;c.strokeStyle=f.soft;c.lineWidth=1.3;c.strokeRect(-s+d,-s-d+2,s*1.6,s*1.6);for(const [x,y] of [[-s,-s],[s*.6,-s],[-s,s*.6],[s*.6,s*.6]])path2(c,[[x,y+2],[x+d,y-d+2]],f.soft,1.3);c.strokeStyle=f.col;c.lineWidth=2;c.strokeRect(-s,-s+2,s*1.6,s*1.6);const r=(f.t*14)%(s*1.4);c.save();c.globalAlpha=f.t?1-r/(s*1.4):0;circle(c,-s*.2,2+-s*.2,r*.6);c.strokeStyle=f.ink;c.stroke();c.restore()};
+F.tail=(c,f)=>{const fall=3+f.v*26;for(let i=0;i<16;i++){const x=-16+i*2.2,h=26*Math.exp(-(i*2.2)/fall)*(.55+.45*Math.abs(Math.sin(i*5.3+f.t*8)));path2(c,[[x,12],[x,12-h]],f.col,1.4)}};
+F.predelay=(c,f)=>{const at=-10+f.v*20;path2(c,[[-15,12],[-15,-13]],f.ink,3);path2(c,[[-12,0],[at-2,0]],f.soft,1);for(let i=0;i<8;i++){const x=at+i*2.6;if(x>17)break;path2(c,[[x,12],[x,12-20*Math.exp(-i/4)]],f.col,1.6)}};
+
+V.push({id:"mix",name:"★ Your mix",live:true,
+ blurb:"Machined metal with a knurled edge, tilted half as much as the 3D Puck, and a living face for every knob. Faces move while you touch a knob or hold a note.",
+ draw(c,k){
+  const an=ang(k.shown),sq=.91,h=4.5-k.grab*2,top=-h/2-.5,glass=!engraved;
+  c.save();c.translate(0,top+h/2);c.scale(1,sq);
+  const [a,b]=span(k);arc(c,28,0,1,"#07080b",5.5);arc(c,28,0,1,"#343947",3.5);
+  c.save();shadow(c,7,0,k.col);arc(c,28,a,b,k.col,3.5);c.restore();
+  c.restore();
+  const disc=(y,r,f)=>{c.beginPath();c.ellipse(0,y,r,r*sq,0,0,TAU);c.fillStyle=f;c.fill()};
+  c.save();shadow(c,9,6);disc(top+h,23,"#1c1e24");c.restore();
+  for(let y=h;y>0;y-=.6)disc(top+y,23,"#4b4f59");
+  for(let n=0;n<44;n++){const g=an+n/44*TAU,sn=Math.sin(g);if(sn<0)continue;const x=Math.cos(g)*23,y=top+sn*23*sq;c.strokeStyle=Math.cos(g)<0?"#aab0bc":"#24262d";c.lineWidth=1.1;c.beginPath();c.moveTo(x,y+.5);c.lineTo(x,y+h);c.stroke()}
+  c.translate(0,top);c.scale(1,sq);
+  circle(c,0,0,23,grad(c,-23,23,[[0,"#b9bec9"],[1,"#3a3e47"]]));
+  for(let n=0;n<44;n++){const g=an+n/44*TAU;line(c,g,21,22.6,Math.sin(g)<0?"#eef0f5aa":"#00000077",1.2)}
+  const R=20.2;
+  if(glass){circle(c,0,0,R+.8,"#7d838f");circle(c,0,0,R,grad(c,-R,R,[[0,"#07080b"],[1,"#181b23"]]))}
+  else{if(c.createConicGradient){const g=c.createConicGradient(-1.2,0,0);["#e3e6ec","#9096a2","#d2d6de","#848a96","#e3e6ec","#9096a2","#d2d6de","#848a96","#e3e6ec"].forEach((col,n)=>g.addColorStop(n/8,col));circle(c,0,0,R,g)}else circle(c,0,0,R,"#bbc0ca")}
+  c.save();circle(c,0,0,R-.5);c.clip();c.scale(.96,.96);
+  const face=F[k.p.face];
+  if(face){const col=glass?k.col:mix(k.col,"#3a1c00",.55);
+   face(c,{v:clamp(k.shown),val:k.p.of(clamp(k.shown)),min:k.p.min,max:k.p.max,t:k.clock,spin:k.spin,col,ink:glass?"#ffffff":"#121317",soft:glass?"#ffffff30":"#00000040"})}
+  c.restore();
+  if(glass){c.beginPath();c.ellipse(-4,-10,11,6,-.35,0,TAU);c.fillStyle=grad(c,-17,-4,[[0,"#ffffff22"],[1,"#ffffff00"]]);c.fill()}
+  const x=Math.cos(an),y=Math.sin(an);
+  line(c,an,20,23,"#14151a",4.6);line(c,an,20.4,22.8,k.col,2.8);
+  glow(c,x*22,y*22,8,k.col,.3+k.grab*.5);
+ }});
+
+/* Which face each parameter wears. */
+const FACE_OF={Level:"level",Pan:"pan",Start:"phase",Random:"random",Octave:"octave",Semitones:"semi",Fine:"fine",Pitch:"pitch",Voices:"voices",Detune:"detune",Width:"width",Blend:"blend",Amount:"warp"};
+
+/* Every knob in the synth: [label, min, max, value, unit, face, {log | skew | step | mod}] */
+const S={step:1}, hz={log:true}, sec={skew:.3};
+const ALL=[
+ ["Oscillator",[["Level",0,100,75,"%","level"],["Pan",-100,100,0,"%","pan"],["Octave",-4,4,0,"","octave",S],["Semitones",-12,12,0,"","semi",S],["Fine",-100,100,0,"ct","fine"],["Pitch",-48,48,0,"st","pitch"],["Position",0,100,30,"%","position"],["Voices",1,16,7,"","voices",S],["Detune",0,100,30,"%","detune"],["Blend",0,100,75,"%","blend"],["Width",0,100,80,"%","width"],["Start",0,100,25,"%","phase"],["Random",0,100,40,"%","random"],["Warp",0,100,35,"%","warp"]]],
+ ["Noise tune",[["Tune",-96,60,0,"st","pitch"]]],
+ ["Envelope",[["Delay",0,10,.5,"s","env_delay",sec],["Attack",0,20,.4,"s","env_attack",sec],["Hold",0,10,.3,"s","env_hold",sec],["Decay",0,20,.5,"s","env_decay",sec],["Sustain",0,100,65,"%","env_sustain"],["Release",0,20,1.2,"s","env_release",sec],["Atk curve",-100,100,40,"%","attack_curve"],["Dec curve",-100,100,-40,"%","decay_curve"],["Rel curve",-100,100,20,"%","release_curve"]]],
+ ["Filter",[["Cutoff",20,20000,2000,"Hz","cutoff",hz],["Resonance",0,100,45,"%","resonance"],["Drive",0,100,30,"%","drive"],["Mix",0,100,80,"%","mix"],["Pan",-100,100,20,"%","pan"],["Character",0,100,50,"%","character"]]],
+ ["LFO",[["Rate",.01,50,2,"Hz","rate",hz],["Phase",0,100,25,"%","phase"],["Smooth",0,100,30,"%","smooth"]]],
+ ["Macro",[["Macro 1",0,100,50,"%","macro"]]],
+ ["Master",[["Gain",-60,6,-6,"dB","level"],["Glide",0,5,.4,"s","glide",{skew:.4}],["Bend up",-48,48,2,"","bend",S],["Bend down",-48,48,-2,"","bend",S],["Velocity",0,100,100,"%","velocity"]]],
+ ["Bitcrush",[["Mix",0,100,90,"%","mix"],["Bits",1,16,3,"","bits",S],["Rate",200,48000,8000,"Hz","samples",hz]]],
+ ["Chorus",[["Mix",0,100,50,"%","mix"],["Rate",.05,8,.6,"Hz","rate",hz],["Depth",0,100,50,"%","depth"],["Delay",.002,.03,.012,"s","time"],["Feedback",0,100,30,"%","feedback"]]],
+ ["Compressor",[["Mix",0,100,100,"%","mix"],["Threshold",-60,0,-18,"dB","threshold"],["Ratio",1,20,4,"","ratio",{skew:.5}],["Attack",.0005,.2,.005,"s","env_attack",hz],["Release",.0005,2,.12,"s","env_release",hz],["Makeup",0,30,6,"dB","level"],["Low",-12,12,4,"dB","gain_low"],["Mid",-12,12,-3,"dB","gain_mid"],["High",-12,12,5,"dB","gain_high"]]],
+ ["Delay",[["Mix",0,100,30,"%","mix"],["Time",.001,2,.3,"s","time",sec],["Time R",.001,2,.45,"s","time",sec],["Feedback",0,100,40,"%","feedback"],["Tone",200,20000,6000,"Hz","tone",hz]]],
+ ["Distortion",[["Mix",0,100,100,"%","mix"],["Drive",0,100,40,"%","drive"],["Tone",200,20000,9000,"Hz","tone",hz],["Output",-24,12,-6,"dB","level"],["Cutoff",20,20000,330,"Hz","cutoff",hz],["Morph",0,100,25,"%","morph"],["Resonance",0,100,50,"%","resonance"]]],
+ ["EQ",[["Mix",0,100,100,"%","mix"],["Low freq",20,20000,120,"Hz","frequency",hz],["Low gain",-18,18,6,"dB","gain_low"],["Low Q",.1,20,.7,"","q",hz],["Mid freq",20,20000,1000,"Hz","frequency",hz],["Mid gain",-18,18,-7,"dB","gain_mid"],["Mid Q",.2,10,1,"","q",hz],["High freq",20,20000,6000,"Hz","frequency",hz],["High gain",-18,18,8,"dB","gain_high"],["High Q",.1,20,.7,"","q",hz]]],
+ ["Flanger",[["Mix",0,100,50,"%","mix"],["Rate",.02,10,.25,"Hz","rate",hz],["Depth",0,100,70,"%","depth"],["Feedback",-100,100,-40,"%","feedback"]]],
+ ["Hyper",[["Mix",0,100,50,"%","mix"],["Rate",.05,10,.8,"Hz","rate",hz],["Detune",0,100,40,"%","detune"],["Size",0,100,50,"%","size"],["Width",0,100,100,"%","width"]]],
+ ["Phaser",[["Mix",0,100,50,"%","mix"],["Rate",.02,10,.4,"Hz","rate",hz],["Depth",0,100,70,"%","depth"],["Frequency",50,8000,700,"Hz","frequency",hz],["Feedback",-100,100,30,"%","feedback"]]],
+ ["Reverb",[["Mix",0,100,25,"%","mix"],["Size",0,100,60,"%","size"],["Decay",.1,20,2,"s","tail",sec],["Damping",500,20000,6000,"Hz","damping",hz],["Pre-delay",0,.25,.05,"s","predelay"],["Width",0,100,100,"%","width"]]],
+];
+const SAMPLES=[["Level",0,100,80],["Pan",-100,100,-40],["Detune",0,100,32],["Voices",1,16,5,{step:1}],["Blend",0,100,75],["Amount",0,100,10,{mod:[{label:"Env 2",col:"#5fe0a8",amt:.35},{label:"LFO 1",col:"#6db3ff",amt:.2,bi:true}]}]];
+
+let engraved=false, chosen="ivory", note=false, noteAt=0, sound=0, hues=false, ticks=false, knobs=[], audio=null;
+const main=document.getElementById("main");
+
+function tick(t){
+  if(!ticks)return;
+  audio=audio||new AudioContext();
+  const o=audio.createOscillator(),g=audio.createGain(),n=audio.currentTime;
+  o.type="triangle";o.frequency.value=500+t*900;g.gain.setValueAtTime(.04,n);g.gain.exponentialRampToValueAtTime(.001,n+.035);
+  o.connect(g).connect(audio.destination);o.start(n);o.stop(n+.04);
+}
+
+function makeKnob(p,variant,group){
+  const el=document.createElement("div");el.className="knob";
+  el.innerHTML=`<div class="dial"><canvas></canvas><div class="hit" role="slider" tabindex="0" aria-label="${p.name}"></div></div><div>${p.name}</div><output></output>`;
+  for(const m of p.mod||[]){const s=document.createElement("span");s.className="tag";s.style.color=m.col;s.textContent=`${m.label} ${Math.round(m.amt*100)}%`;el.append(s)}
+  p.face=p.face||FACE_OF[p.name];
+  const travel=v=>p.log?Math.log(v/p.min)/Math.log(p.max/p.min):Math.pow((v-p.min)/(p.max-p.min),p.skew||1);
+  p.of=t=>{const v=p.log?p.min*Math.pow(p.max/p.min,t):p.min+(p.max-p.min)*Math.pow(t,1/(p.skew||1));return p.step?Math.round(v/p.step)*p.step:v};
+  const k={name:p.name,p,variant,group,canvas:el.querySelector("canvas"),out:el.querySelector("output"),t:travel(p.value),raw:travel(p.value),shown:travel(p.value),
+    bi:p.min===-p.max,value:p.value,vel:0,grab:0,held:false,ripple:0,sound:0,parts:[],dirty:true,col:"#ffb454",speed:0,clock:0,spin:0,hover:false};
+  const set=t=>{
+    k.raw=clamp(t);
+    let v=p.of(k.raw);
+    const before=Math.round(k.t*24);
+    k.value=v;k.t=travel(v);k.dirty=true;
+    k.out.textContent=`${p.step?v:v.toFixed(Math.abs(v)>=100?0:p.unit==="s"||Math.abs(v)<1&&v?3:1)} ${p.unit}`;
+    if(Math.round(k.t*24)!==before){tick(k.t);if(k.held&&navigator.vibrate&&navigator.userActivation?.hasBeenActive)navigator.vibrate(4)}
+    if(variant.spring&&(k.t===0||k.t===1)&&Math.round(k.t*24)!==before&&!calm)
+      for(let i=0;i<10;i++){const a=ang(k.t)+(Math.random()-.5)*1.6,s=30+Math.random()*50;k.parts.push({x:Math.cos(a)*28,y:Math.sin(a)*28,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,col:["#fff",k.col,"#5fe0a8","#ff9ccb"][i%4]})}
+  };
+  set(k.t);
+  const hit=el.querySelector(".hit");let y=0;
+  hit.onpointerenter=e=>{if(e.pointerType==="mouse")k.hover=true};
+  hit.onpointerleave=()=>{k.hover=false;k.dirty=true};
+  hit.onpointerdown=e=>{hit.setPointerCapture(e.pointerId);y=e.clientY;k.held=true;k.raw=k.t;k.dirty=true;e.preventDefault()};
+  hit.onpointermove=e=>{if(!k.held)return;set(k.raw+(y-e.clientY)/(e.shiftKey?2000:200));y=e.clientY};
+  hit.onpointerup=hit.onpointercancel=()=>{if(k.held)k.ripple=1;k.held=false};
+  hit.ondblclick=()=>{set(travel(p.def));k.ripple=1};
+  hit.onwheel=e=>{e.preventDefault();set(k.t+(e.deltaY<0?1:-1)*(p.step?p.step/(p.max-p.min):e.shiftKey?.005:.03))};
+  hit.onkeydown=e=>{const d={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[e.key];if(!d)return;e.preventDefault();set(k.t+d*(p.step?p.step/(p.max-p.min):.02))};
+  knobs.push(k);
+  return el;
+}
+
+function section(title,variant,params,colour,grow,pick){
+  const s=document.createElement("section");const each=parseInt(getComputedStyle(document.documentElement).getPropertyValue("--dial"))+18;
+  s.style.flex=`${grow} 1 ${Math.min(Math.min(grow,4)*each+24,innerWidth-32)}px`;
+  s.innerHTML=`<h2><span>${title}</span></h2>`;
+  if(pick){const b=document.createElement("button");b.textContent="Open";b.onclick=()=>show(variant.id);s.firstChild.append(b)}
+  const row=document.createElement("div");row.className="knobs";
+  for(const p of params)row.append(makeKnob(p,variant,colour));
+  s.append(row);return s;
+}
+
+function show(id){
+  chosen=id;knobs=[];main.textContent="";
+  const all=id==="all", every=id==="every", v=V.find(x=>x.id===(every?"mix":id));
+  document.getElementById("blurb").textContent=every?"The mix on every knob in the synth, each with its own face. Point at or drag one to see it move, or hold a note to move them all.":all?"Every variant with the same six knobs. Drag any of them.":v.blurb+" Drag up or down, scroll, shift for fine, double-click to reset.";
+  if(every)for(const [title,list] of ALL){const s=section(title,v,list.map(([n,a,b,val,unit,face,more])=>P(n,a,b,val,unit,{face,...more})),"#ffb454",Math.min(4,list.length),false);s.style.flexGrow=list.length;s.style.flexBasis=Math.min(list.length*(parseInt(getComputedStyle(document.documentElement).getPropertyValue("--dial"))+20)+24,innerWidth-32)+"px";main.append(s)}
+  else if(all)for(const x of V){const s=section(x.name,x,SAMPLES.map(([n,a,b,val,more])=>P(n,a,b,val,n==="Voices"?"":"%",more)),"#ffb454",4,true);s.style.flexBasis="560px";main.append(s)}
+  else for(const g of GROUPS)main.append(section(g.name,v,g.knobs,g.col,g.grow));
+  for(const b of document.querySelectorAll("#tabs button"))b.setAttribute("aria-pressed",b.dataset.id===id);
+  history.replaceState(null,"","#"+id);
+}
+
+/* A knob is drawn again only while something about it is changing. */
+let last=0;
+function frame(time){
+  requestAnimationFrame(frame);
+  const dt=Math.min(.033,(time-last)/1000||.016),t=time/1000;last=time;
+  const age=t-noteAt;
+  sound+=((note?1:0)-sound)*Math.min(1,dt*(note?18:5));if(sound<.005)sound=0;
+  const dpr=Math.min(2,devicePixelRatio||1);
+  for(const k of knobs){
+    const before=k.shown;
+    /* While a note sounds the dial follows modulation, as in the app. */
+    let want=k.t,env=0;
+    for(const m of k.p.mod||[]){const src=m.bi?Math.sin(t*5)*sound:(note?.35+.65*Math.exp(-age*1.4):0)*sound;want+=m.amt*src;env=1}
+    want=clamp(want);
+    if(k.variant.spring&&!calm){k.speed+=(want-k.shown)*420*dt-k.speed*17*dt;k.shown=clamp(k.shown+k.speed*dt,-.03,1.03)}
+    else k.shown+=(want-k.shown)*Math.min(1,dt*30);
+    k.vel+=((k.shown-before)/dt-k.vel)*Math.min(1,dt*10);
+    k.grab+=((k.held?1:0)-k.grab)*Math.min(1,dt*18);
+    k.ripple=Math.max(0,k.ripple-dt*2);
+    for(const p of k.parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=90*dt;p.life-=dt*2.2}
+    const hadParts=k.parts.length;k.parts=k.parts.filter(p=>p.life>0);
+    const soundChanged=k.sound!==sound;k.sound=sound;
+    const alive=k.variant.live&&!calm&&(k.held||k.hover||sound>0);
+    if(alive){k.clock+=dt;k.spin+=dt*(1+clamp(k.shown)*14)}
+    const busy=k.dirty||alive||soundChanged||Math.abs(k.shown-before)>.0004||Math.abs(k.vel)>.01||(k.held?k.grab<.99:k.grab>.01)||k.ripple>0||hadParts||(sound&&(env||k.variant.id==="liquid"||k.variant.id==="living"));
+    if(!busy)continue;
+    k.dirty=false;
+    const size=k.canvas.clientWidth;if(!size){k.dirty=true;continue}
+    if(k.canvas.width!==Math.round(size*dpr))k.canvas.width=k.canvas.height=Math.round(size*dpr);
+    const c=k.canvas.getContext("2d");
+    c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,k.canvas.width,k.canvas.height);
+    const u=k.canvas.width/112;c.setTransform(u,0,0,u,56*u,56*u);
+    k.col=hues?k.group:"#ffb454";
+    c.save();k.variant.draw(c,k,t);c.restore();noShadow(c);
+    (k.p.mod||[]).forEach((m,i)=>{const r=37-i*3.8,from=clamp(m.bi?k.t-m.amt:k.t),to=clamp(k.t+m.amt);arc(c,r,Math.min(from,to),Math.max(from,to),m.col,2.6);if(sound){const a=ang(want);circle(c,Math.cos(a)*r,Math.sin(a)*r,2.4,"#fff")}});
+  }
+}
+
+const tabs=document.getElementById("tabs");
+for(const v of [V.find(x=>x.id==="mix"),{id:"every",name:"★ Every knob"},...V.filter(x=>x.id!=="mix"),{id:"all",name:"Compare all"}]){const b=document.createElement("button");b.textContent=v.name;b.dataset.id=v.id;b.onclick=()=>show(v.id);tabs.append(b)}
+const redraw=()=>knobs.forEach(k=>k.dirty=true);
+function size(px){document.documentElement.style.setProperty("--dial",px+"px");for(const b of document.querySelectorAll("[data-size]"))b.setAttribute("aria-pressed",b.dataset.size==px);redraw()}
+for(const b of document.querySelectorAll("[data-size]"))b.onclick=()=>size(+b.dataset.size);
+document.getElementById("note").onclick=e=>{note=!note;noteAt=performance.now()/1000;e.currentTarget.setAttribute("aria-pressed",note)};
+document.getElementById("hues").onclick=e=>{hues=!hues;e.currentTarget.setAttribute("aria-pressed",hues);redraw()};
+document.getElementById("ticks").onclick=e=>{ticks=!ticks;e.currentTarget.setAttribute("aria-pressed",ticks)};
+size(innerWidth<720?64:80);
+document.getElementById("face").onclick=e=>{engraved=!engraved;e.currentTarget.setAttribute("aria-pressed",engraved);redraw()};
+show(V.some(v=>v.id===location.hash.slice(1))||["#all","#every"].includes(location.hash)?location.hash.slice(1):"mix");
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

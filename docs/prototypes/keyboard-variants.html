@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tern keyboard: 8 variants</title>
+<style>
+:root{color-scheme:dark;--well:#0d0f13;--ground:#14161b;--card:#1d2028;--raised:#2a2e39;--text:#eceef3;--quiet:#a2a9b8;--accent:#ffb454}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--text);font:13px/1.4 system-ui,sans-serif;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+header{padding:16px 16px 8px}
+h1{font-size:17px;margin:0 0 4px}
+p{margin:0;color:var(--quiet)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 16px}
+button{font:inherit;color:var(--text);background:var(--raised);border:0;border-radius:999px;padding:0 14px;min-height:36px;cursor:pointer}
+button[aria-pressed=true]{background:var(--accent);color:#14161b;font-weight:600}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sep{width:12px}
+#stage{padding:0 16px 24px;display:grid;gap:20px}
+.card{display:grid;gap:8px}
+.card header{padding:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.card h2{font-size:15px;margin:0}
+.card header p{flex:1;min-width:200px}
+.screen{position:relative;border-radius:14px;overflow:hidden;background:var(--well)}
+canvas{display:block;width:100%;height:100%;touch-action:none;-webkit-touch-callout:none}
+.card.full{position:fixed;inset:0;z-index:10;gap:0;grid-template-rows:auto 1fr;background:#08090c;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.card.full header{padding:6px 10px;flex-wrap:nowrap}
+.card.full header p{display:none}
+.card.full header h2{flex:1;white-space:nowrap;overflow:hidden}
+.card.full .screen{height:auto!important;border-radius:0;min-height:0}
+.full-only{display:none}
+.card.full .full-only{display:inline-block}
+@media (max-width:600px){#stage,.bar,body>header{padding-left:10px;padding-right:10px}.hint{display:none}
+  #tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}#tabs button{flex:none}
+  .card:not(.full) header h2{flex:1}.card:not(.full) header p{order:3;flex-basis:100%;min-width:0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tern on-screen keyboard: 8 variants</h1>
+  <p>Play by clicking, sliding or with several fingers. Lower on a key is louder. <span class="hint">A to K play, Z and X change octave.</span></p>
+</header>
+<div class="bar" id="tabs"></div>
+<div class="bar">
+  <button id="octDown" aria-label="octave down">−</button><span id="octText">Octave 3</span><button id="octUp" aria-label="octave up">+</button>
+  <span class="sep"></span>
+  <button id="docked" aria-pressed="false">App size (docked)</button>
+  <button id="demo" aria-pressed="false">Play demo</button>
+  <button id="mute" aria-pressed="false">Mute</button>
+</div>
+<div id="stage"></div>
+
+<script>
+"use strict";
+const NAMES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const isBlack=n=>NAMES[n%12].length>1;
+const nameOf=n=>NAMES[n%12]+(Math.floor(n/12)-1);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const calm=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const RAINBOW=["#ff7f66","#ff9a5c","#ffb454","#f4d35e","#b6e36a","#5fe0a8","#45d6dc","#6db3ff","#8f9dff","#c795ff","#e895e8","#ff9ccb"];
+const hue=n=>RAINBOW[n%12];
+
+/* ---------- sound: a small synth, only so the keys can be judged while playing ---------- */
+let ac,master,muted=false;const voices=new Map();
+function audio(){
+  if(!ac){
+    const A=window.AudioContext||window.webkitAudioContext;if(!A)return;
+    ac=new A();
+    const comp=ac.createDynamicsCompressor();comp.connect(ac.destination);
+    master=ac.createGain();master.gain.value=.5;master.connect(comp);
+    const delay=ac.createDelay(1),fb=ac.createGain(),wet=ac.createGain();
+    delay.delayTime.value=.27;fb.gain.value=.3;wet.gain.value=.25;
+    master.connect(delay);delay.connect(fb);fb.connect(delay);delay.connect(wet);wet.connect(comp);
+  }
+  if(ac.state==="suspended")ac.resume();
+}
+function soundOn(n,vel){
+  if(muted)return;audio();if(!ac)return;
+  const t=ac.currentTime,f=440*2**((n-69)/12),g=ac.createGain(),lp=ac.createBiquadFilter();
+  lp.type="lowpass";lp.Q.value=4;lp.frequency.setValueAtTime(Math.min(f*3+vel*4500,12000),t);lp.frequency.setTargetAtTime(f*2+300,t,.25);
+  const osc=[-7,7].map(d=>{const o=ac.createOscillator();o.type="sawtooth";o.frequency.value=f;o.detune.value=d;o.connect(lp);o.start();return o});
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.05+vel*.14,t+.008);g.gain.setTargetAtTime(.04+vel*.06,t+.01,.35);
+  lp.connect(g);g.connect(master);voices.set(n,{g,osc});
+}
+function soundOff(n){
+  const v=voices.get(n);if(!v)return;voices.delete(n);
+  const t=ac.currentTime;v.g.gain.cancelScheduledValues(t);v.g.gain.setTargetAtTime(0,t,.09);v.osc.forEach(o=>o.stop(t+.7));
+}
+
+/* ---------- notes held, from any source ---------- */
+const held=new Map();   // note -> {by:Set, vel, at}
+const history=[];       // {note, on, off, vel}
+const instances=[];
+let octave=3;
+function press(n,src,vel=.8){
+  let h=held.get(n);
+  if(h){h.by.add(src);return}
+  const now=performance.now()/1000;
+  h={by:new Set([src]),vel,at:now,rec:{note:n,on:now,off:null,vel}};
+  held.set(n,h);history.push(h.rec);if(history.length>200)history.shift();
+  soundOn(n,vel);
+  instances.forEach(i=>i.strike(n,vel));
+}
+function release(n,src){
+  const h=held.get(n);if(!h)return;h.by.delete(src);
+  if(h.by.size)return;h.rec.off=performance.now()/1000;held.delete(n);soundOff(n);
+}
+function releaseAll(){for(const [n,h] of [...held]){h.by.clear();h.rec.off=performance.now()/1000;held.delete(n);soundOff(n)}instances.forEach(i=>i.fingers.clear())}
+
+/* ---------- drawing helpers ---------- */
+function rr(c,x,y,w,h,r,top=0){ // rounded at the bottom, square-ish at the top
+  r=Math.max(0,Math.min(r,w/2,h/2));const t=Math.min(top,r||top);
+  c.beginPath();c.moveTo(x+t,y);c.lineTo(x+w-t,y);c.arcTo(x+w,y,x+w,y+t,t);
+  c.lineTo(x+w,y+h-r);c.arcTo(x+w,y+h,x+w-r,y+h,r);c.lineTo(x+r,y+h);c.arcTo(x,y+h,x,y+h-r,r);
+  c.lineTo(x,y+t);c.arcTo(x,y,x+t,y,t);c.closePath();
+}
+function grad(c,x0,y0,x1,y1,stops){const g=c.createLinearGradient(x0,y0,x1,y1);stops.forEach(([o,col])=>g.addColorStop(o,col));return g}
+function glow(c,x,y,r,color,alpha){
+  if(alpha<=0.01||r<=0)return;const g=c.createRadialGradient(x,y,0,x,y,r);
+  g.addColorStop(0,color);g.addColorStop(1,color+"00");
+  c.save();c.globalAlpha=alpha;c.globalCompositeOperation="lighter";c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2);c.restore();
+}
+function label(c,key,color,y){
+  if(key.note%12)return;c.fillStyle=color;c.font="600 11px system-ui";c.textAlign="center";
+  c.fillText(nameOf(key.note),key.x+key.w/2,y??key.y+key.h-9);
+}
+function particle(inst,p){if(calm||inst.parts.length>350)return;inst.parts.push({life:1,fade:1,g:0,vx:0,vy:0,size:3,rot:0,spin:0,...p})}
+function step(inst,dt){
+  inst.parts=inst.parts.filter(p=>(p.life-=dt*p.fade)>0);
+  for(const p of inst.parts){p.vy+=p.g*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.rot+=p.spin*dt}
+}
+const centre=k=>k.x+k.w/2;
+const keyAt=(inst,n)=>inst.keys.find(k=>k.note===n);
+
+/* ---------- the eight variants ----------
+   head: share of the height kept free above the keys for effects.                     */
+const V=[];
+
+/* 1. A real instrument, lit from above. */
+V.push({id:"grand",name:"1. Concert Grand",accent:"#ffb454",head:.12,
+ blurb:"Realistic ivory and ebony, red felt, keys that visibly go down and a warm lamp over each note.",
+ draw(c,i){
+  const {W,H}=i;c.fillStyle=grad(c,0,0,0,H,[[0,"#17110d"],[1,"#07060a"]]);c.fillRect(0,0,W,H);
+  for(const row of i.rows){
+    const {x,y,w,h}=row;
+    for(const k of row.keys)if(k.p>.02)glow(c,centre(k),y,h*.55,"#ffb454",k.p*.5);
+    c.fillStyle=grad(c,0,row.top,0,y,[[0,"#24150f00"],[.6,"#2a1912"],[1,"#0a0605"]]);c.fillRect(x,row.top,w,y-row.top);
+    for(const k of row.whites){
+      const d=k.p*h*.035, lip=h*.075*(1-k.p*.65);
+      c.fillStyle="#000";c.fillRect(k.x,y,k.w,h);
+      rr(c,k.x+1,y,k.w-2,h-lip+d,5);
+      c.fillStyle=grad(c,0,y,0,y+h,[[0,"#c9c3b6"],[.12,"#f2eee4"],[1,k.p>.05?"#ffe3b0":"#fffdf6"]]);c.fill();
+      rr(c,k.x+1,y+h-lip+d-3,k.w-2,lip+1,5);c.fillStyle=grad(c,0,y+h-lip+d,0,y+h+d,[[0,"#b9b1a0"],[1,"#6f685c"]]);c.fill();
+      if(k.p>.02){c.fillStyle=grad(c,0,y,0,y+h,[[0,`rgba(0,0,0,${.22*k.p})`],[1,`rgba(255,180,84,${.3*k.p})`]]);rr(c,k.x+1,y,k.w-2,h-lip+d,5);c.fill()}
+      c.fillStyle="rgba(0,0,0,.18)";c.fillRect(k.x+k.w-2,y,1,h-lip);
+      label(c,k,"#6f685c",y+h-lip-8+d);
+    }
+    c.fillStyle="#8d1f2d";c.fillRect(x,y-4,w,7);c.fillStyle="#0006";c.fillRect(x,y+3,w,5);
+    for(const k of row.blacks){
+      const lift=1-k.p*.7, face=k.h*.09*lift+2;
+      c.save();c.shadowColor="rgba(0,0,0,.55)";c.shadowBlur=10;c.shadowOffsetX=4*lift;c.shadowOffsetY=7*lift;
+      rr(c,k.x,y,k.w,k.h,5);c.fillStyle="#08080a";c.fill();c.restore();
+      rr(c,k.x+2,y,k.w-4,k.h-face,4);c.fillStyle=grad(c,k.x,0,k.x+k.w,0,[[0,"#34343c"],[.45,"#1b1b20"],[1,"#0d0d10"]]);c.fill();
+      rr(c,k.x+4,y+k.h-face-k.h*.18,k.w-8,k.h*.18,4);c.fillStyle=grad(c,0,y+k.h*.7,0,y+k.h-face,[[0,"#ffffff00"],[1,"#ffffff30"]]);c.fill();
+      if(k.p>.02){rr(c,k.x+2,y,k.w-4,k.h-face,4);c.fillStyle=`rgba(255,180,84,${.6*k.p})`;c.fill()}
+    }
+    c.fillStyle=grad(c,0,y,0,y+14,[[0,"#000a"],[1,"#0000"]]);c.fillRect(x,y+3,w,12);
+  }
+ }});
+
+/* 2. A true 3D keyboard with its own projection. */
+const BL=3.3, WL=5.2;
+function camera(row){
+  const count=row.whites.length, tilt=row.h/row.w>.3?1.12:.92, D=Math.max(14,count*1.15);
+  const sin=Math.sin(tilt), cos=Math.cos(tilt);
+  const raw=(X,Y,Z,yaw)=>{
+    const dx=X-count/2, dz=Z-WL/2;
+    const vy=Y*cos-dz*sin, depth=D-(Y*sin+dz*cos);
+    const vx=dx+yaw*(Y*sin+dz*cos);
+    return [vx*D/depth, -vy*D/depth];
+  };
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const X of [0,count])for(const Y of [-.9,.7])for(const Z of [0,WL]){const [a,b]=raw(X,Y,Z,0);x0=Math.min(x0,a);x1=Math.max(x1,a);y0=Math.min(y0,b);y1=Math.max(y1,b)}
+  const s=Math.min(row.w/(x1-x0), row.h/(y1-y0));
+  const sx=Math.min(row.w/(x1-x0), s*1.9), sy=Math.min(row.h/(y1-y0), s*1.35);
+  const ox=row.x+row.w/2, oy=row.y+row.h/2-(y0+y1)/2*sy;
+  return (X,Y,Z)=>{const [a,b]=raw(X,Y,Z,row.yaw||0);return [ox+a*sx, oy+b*sy]};
+}
+function poly(c,pts,fill,stroke){c.beginPath();pts.forEach(([x,y],n)=>n?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fillStyle=fill;c.fill();if(stroke){c.strokeStyle=stroke;c.lineWidth=1;c.stroke()}}
+const inside=(pts,x,y)=>{let r=false;for(let a=0,b=pts.length-1;a<pts.length;b=a++){const [ax,ay]=pts[a],[bx,by]=pts[b];if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)r=!r}return r};
+function mix(a,b,t){const p=s=>[1,3,5].map(n=>parseInt(s.slice(n,n+2),16));const A=p(a),B=p(b);return "#"+A.map((v,n)=>Math.round(v+(B[n]-v)*t).toString(16).padStart(2,"0")).join("")}
+V.push({id:"stage",name:"2. 3D Stage",accent:"#6db3ff",head:.1,
+ blurb:"Real perspective. Keys hinge at the back, light spills onto the floor, and the camera leans with your pointer.",
+ draw(c,i,t,dt){
+  const {W,H}=i;c.fillStyle=grad(c,0,0,0,H,[[0,"#070a16"],[.6,"#141c36"],[1,"#05060c"]]);c.fillRect(0,0,W,H);
+  for(const row of i.rows){
+    const want=calm?0:(i.pointerX==null?Math.sin(t*.35)*.025:(i.pointerX/W-.5)*.09);
+    row.yaw=(row.yaw||0)+(want-(row.yaw||0))*Math.min(1,dt*3);
+    const P=camera(row), n=row.whites.length;
+    for(const k of row.keys){const u=k.u, [gx,gy]=P(u,-.9,isBlack(k.note)?1.6:WL);if(k.p>.02)glow(c,gx,gy,row.h*.6,hue(k.note),k.p*.8)}
+    poly(c,[P(-.25,-.9,-.7),P(n+.25,-.9,-.7),P(n+.25,.55,-.1),P(-.25,.55,-.1)],"#1b2140");
+    poly(c,[P(-.25,.55,-.1),P(n+.25,.55,-.1),P(n+.25,.55,-.7),P(-.25,.55,-.7)],"#2c3566");
+    const box=(x0,x1,Z,yTop,yBot,p,top,side,front)=>{
+      const drop=p*.36, T=(x,z)=>P(x,yTop-drop*z/Z,z), B=(x,z)=>P(x,yBot-drop*z/Z,z);
+      if((x0+x1)/2>n/2)poly(c,[T(x0,0),T(x0,Z),B(x0,Z),B(x0,0)],side);else poly(c,[T(x1,0),T(x1,Z),B(x1,Z),B(x1,0)],side);
+      poly(c,[T(x0,Z),T(x1,Z),B(x1,Z),B(x0,Z)],front);
+      const face=[T(x0,0),T(x1,0),T(x1,Z),T(x0,Z)];
+      poly(c,face,top,"#00000055");
+    };
+    const outward=list=>[...list].sort((a,b)=>Math.abs(b.u-n/2)-Math.abs(a.u-n/2));
+    for(const k of outward(row.whites)){
+      const q=k.u-.5, col=hue(k.note);
+      box(q+.025,q+.975,WL,0,-.7,k.p, mix("#e9edf7",col,k.p*.85), mix("#7c84a4",col,k.p*.5), mix("#b7bdd4",col,k.p*.7));
+      k.poly=[P(q,0,0),P(q+1,0,0),P(q+1,0,WL),P(q+1,-.7,WL),P(q,-.7,WL),P(q,0,WL)];
+      if(k.note%12===0){const [lx,ly]=P(k.u,-k.p*.36,WL-.45);c.fillStyle="#3a4060";c.font="700 11px system-ui";c.textAlign="center";c.fillText(nameOf(k.note),lx,ly)}
+    }
+    for(const k of outward(row.blacks)){
+      const col=hue(k.note);
+      poly(c,[P(k.u-.3,.01,0),P(k.u+.55,.01,0),P(k.u+.55,.01,BL+.25),P(k.u-.3,.01,BL+.25)],"#00000040");
+      box(k.u-.3,k.u+.3,BL,.65,0,k.p, mix("#232738",col,k.p*.9), mix("#0a0c14",col,k.p*.4), mix("#141724",col,k.p*.6));
+      k.poly=[P(k.u-.3,.65,0),P(k.u+.3,.65,0),P(k.u+.3,.65,BL),P(k.u+.3,0,BL),P(k.u-.3,0,BL),P(k.u-.3,.65,BL)];
+    }
+    for(const k of row.keys)if(k.p>.05){const [gx,gy]=P(k.u,0,isBlack(k.note)?BL*.7:WL*.8);glow(c,gx,gy,row.h*.18,hue(k.note),k.p*.28)}
+  }
+ },
+ hit(i,x,y){
+  for(const list of ["blacks","whites"])for(const row of i.rows)for(const k of row[list])if(k.poly&&inside(k.poly,x,y)){
+    const ys=k.poly.map(p=>p[1]),a=Math.min(...ys),b=Math.max(...ys);return {note:k.note,vel:clamp(.35+(y-a)/(b-a)*.65,.35,1)};
+  }
+  return null;
+ }});
+
+/* 3. Outlines and light beams. */
+V.push({id:"neon",name:"3. Neon",accent:"#45d6dc",head:.36,
+ blurb:"Black glass with thin neon edges. Each note throws a beam of its own colour and ripples along the rail.",
+ strike(i,n){const k=keyAt(i,n);if(k)i.parts.push({ring:true,x:centre(k),y:k.row.y,life:1,fade:1.6,vx:0,vy:0,g:0,rot:0,spin:0,col:hue(n)})},
+ draw(c,i,t){
+  const {W,H}=i;c.fillStyle="#05060a";c.fillRect(0,0,W,H);
+  c.strokeStyle="#ffffff0a";c.lineWidth=1;for(let x=(t*8)%40;x<W;x+=40){c.beginPath();c.moveTo(x,0);c.lineTo(x,H);c.stroke()}
+  for(const row of i.rows){
+    const {x,y,w,h,top}=row;
+    for(const k of row.keys)if(k.p>.02){
+      c.save();c.globalCompositeOperation="lighter";c.globalAlpha=k.p*.75;
+      c.fillStyle=grad(c,0,y,0,top,[[0,hue(k.note)+"cc"],[1,hue(k.note)+"00"]]);
+      c.beginPath();c.moveTo(k.x+3,y);c.lineTo(k.x+k.w-3,y);c.lineTo(k.x+k.w+k.w*.3,top);c.lineTo(k.x-k.w*.3,top);c.fill();c.restore();
+    }
+    for(const k of [...row.whites,...row.blacks]){
+      const black=isBlack(k.note), col=hue(k.note), sink=k.p*4;
+      rr(c,k.x+2,y+sink+(black?0:3),k.w-4,k.h-sink-(black?0:5),9);
+      c.fillStyle=black?"#090b12":grad(c,0,y,0,y+h,[[0,"#0b0f1c"],[1,"#1a2036"]]);c.fill();
+      if(k.p>.02){c.save();c.globalAlpha=k.p;c.fillStyle=grad(c,0,y,0,y+k.h,[[0,col+"22"],[1,col+"ee"]]);c.fill();c.restore()}
+      c.strokeStyle=k.p>.1?col:black?"#c795ff":"#45d6dc";
+      c.globalAlpha=.18+k.p*.3;c.lineWidth=6;c.stroke();c.globalAlpha=.75+k.p*.25;c.lineWidth=1.5;c.stroke();c.globalAlpha=1;
+      if(!black)label(c,k,k.p>.4?"#05060a":"#8fe9ee");
+    }
+    c.save();c.shadowColor="#45d6dc";c.shadowBlur=12;c.fillStyle="#c9fbff";c.fillRect(x,y-2,w,2);c.restore();
+  }
+  c.save();c.globalCompositeOperation="lighter";
+  for(const p of i.parts)if(p.ring){c.globalAlpha=p.life;c.strokeStyle=p.col;c.lineWidth=2;c.beginPath();c.ellipse(p.x,p.y,(1-p.life)*140,(1-p.life)*26,0,0,7);c.stroke()}
+  c.restore();
+ }});
+
+/* 4. What you play rises as bars. */
+V.push({id:"rise",name:"4. Note Rise",accent:"#5fe0a8",head:.52,
+ blurb:"Everything you play floats upward as glowing bars, like a live piano roll, with sparks where keys are struck.",
+ strike(i,n,v){const k=keyAt(i,n);if(k)for(let j=0;j<8+v*14;j++)particle(i,{x:centre(k)+rnd(-k.w*.3,k.w*.3),y:k.row.y,vx:rnd(-90,90),vy:rnd(-220,-40),g:420,fade:rnd(1.3,2.4),size:rnd(1.5,3.5),col:hue(n)})},
+ draw(c,i){
+  const {W,H}=i,now=performance.now()/1000;c.fillStyle=grad(c,0,0,0,H,[[0,"#04070a"],[1,"#0d1a1c"]]);c.fillRect(0,0,W,H);
+  for(const row of i.rows){
+    const {x,y,w,h,top}=row, room=y-top, speed=Math.max(45,room*.55);
+    for(const k of row.whites)if(k.note%12===0||k.note%12===5){c.fillStyle="#ffffff0c";c.fillRect(k.x,top,1,room)}
+    for(let s=(now*speed)%(speed/2);s<room;s+=speed/2){c.fillStyle="#ffffff0a";c.fillRect(x,y-s,w,1)}
+    c.save();c.beginPath();c.rect(x,top,w,room);c.clip();
+    for(const r of history){
+      const k=keyAt(i,r.note);if(!k||k.row!==row)continue;
+      const y1=y-(r.off==null?0:(now-r.off)*speed), y0=y-(now-r.on)*speed;if(y1<top)continue;
+      const bw=isBlack(r.note)?k.w:k.w*.72, bx=centre(k)-bw/2, col=hue(r.note);
+      c.globalAlpha=.22;rr(c,bx-4,y0-4,bw+8,Math.max(8,y1-y0)+8,9,9);c.fillStyle=col;c.fill();
+      c.globalAlpha=.5+r.vel*.5;rr(c,bx,y0,bw,Math.max(5,y1-y0),5,5);c.fillStyle=col;c.fill();
+      c.globalAlpha=.8;c.fillStyle="#fff";c.fillRect(bx+2,y0+1,bw-4,2);c.globalAlpha=1;
+    }
+    c.fillStyle=grad(c,0,top,0,top+room*.45,[[0,"#04070a"],[1,"#04070a00"]]);c.fillRect(x,top,w,room*.45);c.restore();
+    for(const k of [...row.whites,...row.blacks]){
+      const black=isBlack(k.note), col=hue(k.note), d=k.p*4;
+      rr(c,k.x+1,y,k.w-2,k.h-(black?0:5)+d,6);
+      c.fillStyle=black?grad(c,0,y,0,y+k.h,[[0,"#06080a"],[1,"#232c31"]]):grad(c,0,y,0,y+h,[[0,"#aeb9bd"],[.25,"#e8f0f0"],[1,"#fff"]]);c.fill();
+      if(k.p>.02){c.save();c.globalAlpha=k.p;c.fillStyle=grad(c,0,y,0,y+k.h,[[0,col],[1,col+"99"]]);c.fill();c.restore()}
+      if(!black)label(c,k,"#40575a",y+k.h-13+d);
+      if(k.p>.05)glow(c,centre(k),y,k.w*1.3,col,k.p*.45);
+    }
+    c.fillStyle="#5fe0a8";c.fillRect(x,y-2,w,2);
+  }
+  for(const p of i.parts){c.globalAlpha=p.life;c.fillStyle=p.col;c.beginPath();c.arc(p.x,p.y,p.size*p.life+.5,0,7);c.fill()}c.globalAlpha=1;
+ }});
+
+/* 5. Tern's own idea: the wave you are playing, on a scope above the keys. */
+V.push({id:"scope",name:"5. Wavetable Scope",accent:"#ff9ccb",head:.42,
+ blurb:"Tern's own look: a live scope draws the waves you are holding, and held keys carry a little wave of their own.",
+ draw(c,i,t){
+  const {W,H}=i;c.fillStyle="#14161b";c.fillRect(0,0,W,H);
+  const notes=[...held.keys()];
+  for(const row of i.rows){
+    const {x,y,w,h,top}=row, mid=(top+y)/2, amp=(y-top)*.36;
+    rr(c,x,top+4,w,y-top-10,10,10);c.fillStyle="#0d0f13";c.fill();
+    c.strokeStyle="#ffffff0d";c.lineWidth=1;for(let g=1;g<8;g++){c.beginPath();c.moveTo(x+w*g/8,top+6);c.lineTo(x+w*g/8,y-8);c.stroke()}
+    i.level=(i.level||0)+((notes.length?1:0)-(i.level||0))*.08;
+    if(notes.length)i.last=notes.slice(-5);
+    const list=i.last||[];
+    const sample=(n,u)=>{const cyc=2**((n-48)/12)*3, ph=(u*cyc+t*1.4)%1;return (Math.sin(ph*6.283)*.55+(1-2*ph)*.45)};
+    const line=(f,col,wid,alpha)=>{c.beginPath();for(let px=0;px<=w-12;px+=3){const u=px/(w-12), env=Math.sin(u*3.1416)**.35;const yy=mid-f(u)*amp*env*i.level+(notes.length?0:Math.sin(u*14+t*2)*1.5*(1-i.level));px?c.lineTo(x+6+px,yy):c.moveTo(x+6,yy)}c.strokeStyle=col;c.lineWidth=wid;c.globalAlpha=alpha;c.stroke();c.globalAlpha=1};
+    c.save();c.globalCompositeOperation="lighter";
+    for(const n of list)line(u=>sample(n,u),hue(n),1.5,.45);
+    line(u=>list.length?list.reduce((s,n)=>s+sample(n,u),0)/Math.sqrt(list.length):0,"#ffffff",7,.12);
+    line(u=>list.length?list.reduce((s,n)=>s+sample(n,u),0)/Math.sqrt(list.length):0,"#ffd9ec",2,1);
+    c.restore();
+    for(const k of [...row.whites,...row.blacks]){
+      const black=isBlack(k.note), col=hue(k.note), d=k.p*5, wk=k.w-(black?0:4), xx=k.x+(black?0:2);
+      rr(c,xx,y+2,wk,k.h-4,10);c.fillStyle="#000";c.fill();
+      rr(c,xx,y+d,wk,k.h-8,10);c.fillStyle=black?grad(c,0,y,0,y+k.h,[[0,"#12141a"],[1,"#373c4a"]]):grad(c,0,y,0,y+h,[[0,"#cfd3de"],[1,"#f6f7fb"]]);c.fill();
+      if(k.p>.02){c.save();c.clip();c.globalAlpha=k.p;c.fillStyle=grad(c,0,y,0,y+k.h,[[0,col+"55"],[1,col]]);c.fillRect(xx,y,wk,k.h+8);
+        c.strokeStyle=black?"#fff":"#14161b";c.lineWidth=2.5;c.beginPath();for(let px=0;px<=wk;px+=2){const u=px/wk,yy=y+k.h*.6+Math.sin(u*6.283*2+t*14)*Math.sin(u*3.1416)*Math.min(12,k.h*.1);px?c.lineTo(xx+px,yy):c.moveTo(xx,yy)}c.stroke();c.restore()}
+      c.fillStyle=col;c.globalAlpha=.55+k.p*.45;c.fillRect(xx+wk*.3,y+d+k.h-17,wk*.4,3);c.globalAlpha=1;
+      if(!black)label(c,k,"#555b6b",y+d+k.h-24);
+    }
+  }
+ }});
+
+/* 6. A toy you want to hit. */
+V.push({id:"candy",name:"6. Candy Arcade",accent:"#ff9ccb",head:.22,
+ blurb:"Fat, bouncy keys with thick edges. They squash, spring back and pop out stars and notes.",
+ stiff:600,damp:14,
+ strike(i,n,v){const k=keyAt(i,n);if(!k)return;const G=["★","♪","♫","●","✦"];
+   for(let j=0;j<3+v*5;j++)particle(i,{x:centre(k),y:k.row.y,vx:rnd(-150,150),vy:rnd(-300,-90),g:600,fade:rnd(1,1.5),size:rnd(12,22),spin:rnd(-5,5),text:G[Math.floor(rnd(0,G.length))],col:RAINBOW[Math.floor(rnd(0,12))]})},
+ draw(c,i){
+  const {W,H}=i;c.fillStyle=grad(c,0,0,W,H,[[0,"#3b2463"],[1,"#1b2a55"]]);c.fillRect(0,0,W,H);
+  c.fillStyle="#ffffff0a";for(let y=10;y<H;y+=26)for(let x=(y/26%2)*13+8;x<W;x+=26){c.beginPath();c.arc(x,y,3,0,7);c.fill()}
+  for(const row of i.rows){
+    const {x,y,w,h}=row;
+    rr(c,x-4,y-12,w+8,h+17,18,18);c.fillStyle="#12102a";c.fill();
+    for(const k of [...row.whites,...row.blacks]){
+      const black=isBlack(k.note), col=hue(k.note), edge=black?9:13, p=k.spring, d=p*edge*.8, xx=k.x+2+(black?0:1), ww=k.w-(black?4:6), r=Math.min(ww/2,16);
+      rr(c,xx,y+edge,ww,k.h-edge-2,r,4);c.fillStyle=black?"#0f0b1f":mix(col,"#1b1240",.35);c.fill();
+      rr(c,xx-p*1.5,y+d,ww+p*3,k.h-edge-3,r,4);
+      c.fillStyle=black?grad(c,0,y,0,y+k.h,[[0,"#2a2150"],[1,mix("#453775",col,clamp(k.p,0,1))]]):grad(c,0,y,0,y+h,[[0,mix("#d9d2f5",col,clamp(k.p,0,1))],[1,mix("#fffaff",col,clamp(k.p*.8,0,1))]]);c.fill();
+      rr(c,xx+ww*.18,y+d+k.h*.08,ww*.16,k.h*.5,ww*.08,ww*.08);c.fillStyle=black?"#ffffff22":"#ffffffaa";c.fill();
+      if(!black){c.fillStyle=col;c.beginPath();c.arc(centre(k),y+d+k.h-edge-17,Math.min(9,ww*.2)*(1+p*.4),0,7);c.fill();label(c,k,"#3b2463",y+d+k.h-edge-32)}
+    }
+    c.fillStyle="#12102a";c.fillRect(x-4,y-12,w+8,13);
+  }
+  c.textAlign="center";c.textBaseline="middle";
+  for(const p of i.parts){c.save();c.translate(p.x,p.y);c.rotate(p.rot);c.globalAlpha=Math.min(1,p.life*2);c.fillStyle=p.col;c.font=`${p.size}px system-ui`;c.fillText(p.text,0,0);c.restore()}
+  c.textBaseline="alphabetic";
+ }});
+
+/* 7. A hardware synth: wood, a screen that names the chord, a lamp over each key. */
+const CHORDS={"0,4,7":"","0,3,7":"m","0,3,6":"dim","0,4,8":"aug","0,2,7":"sus2","0,5,7":"sus4","0,4,7,11":"maj7","0,4,7,10":"7","0,3,7,10":"m7","0,3,6,10":"m7b5","0,3,6,9":"dim7","0,7":"5"};
+function chord(){
+  const ns=[...held.keys()].sort((a,b)=>a-b);if(!ns.length)return null;
+  const pcs=[...new Set(ns.map(n=>n%12))];
+  for(const root of pcs){const k=pcs.map(p=>(p-root+12)%12).sort((a,b)=>a-b).join();if(k in CHORDS&&pcs.length>1)return NAMES[root]+CHORDS[k]+(ns[0]%12!==root?"/"+NAMES[ns[0]%12]:"")}
+  return ns.map(nameOf).join(" ");
+}
+V.push({id:"hardware",name:"7. Hardware Synth",accent:"#ffb454",head:.3,
+ blurb:"A desk synth with wooden cheeks, a lamp above every key and a screen that names the note or chord. Useful as well as pretty.",
+ draw(c,i,t){
+  const {W,H}=i;c.fillStyle="#0b0c0f";c.fillRect(0,0,W,H);
+  const name=chord();if(name){i.lastName=name}
+  i.rows.forEach((row,ri)=>{
+    const {x,y,w,h,top}=row, side=Math.min(18,w*.03);
+    rr(c,x-side,top+3,w+side*2,y+h-top+2,12,12);c.fillStyle=grad(c,x,0,x+w,0,[[0,"#7a4a28"],[.5,"#935a31"],[1,"#6b3f22"]]);c.fill();
+    c.strokeStyle="#00000030";for(let g=top+10;g<y+h;g+=7){c.beginPath();c.moveTo(x-side+2,g);c.bezierCurveTo(x-side/2,g+3,x-4,g-3,x,g);c.stroke();c.beginPath();c.moveTo(x+w,g);c.bezierCurveTo(x+w+side/2,g-3,x+w+4,g+3,x+w+side-2,g);c.stroke()}
+    c.fillStyle=grad(c,0,top,0,y,[[0,"#343844"],[1,"#1d2028"]]);c.fillRect(x,top+8,w,y-top-8);
+    const panel=y-top-26;
+    if(panel>18&&ri===0){
+      const sw=Math.min(220,w*.6), sh=Math.min(58,panel), sx=x+(w-sw)/2, sy=top+8+(y-top-22-sh)/2;
+      rr(c,sx,sy,sw,sh,6,6);c.fillStyle="#1a0f02";c.fill();c.strokeStyle="#000";c.lineWidth=3;c.stroke();
+      c.textAlign="center";c.textBaseline="middle";c.fillStyle="#ffb454";c.globalAlpha=name?1:.45;
+      c.save();c.shadowColor="#ffb454";c.shadowBlur=name?10:0;let fs=sh*.55;c.font=`700 ${fs}px ui-monospace,Consolas,monospace`;const text=name||i.lastName||"TERN";if(c.measureText(text).width>sw-16){fs*= (sw-16)/c.measureText(text).width;c.font=`700 ${fs}px ui-monospace,Consolas,monospace`}c.fillText(text,sx+sw/2,sy+sh/2);c.restore();c.globalAlpha=1;c.textBaseline="alphabetic";
+      for(const side2 of [-1,1]){const room=(w-sw)/2;if(room<50)continue;const kx=sx+sw/2+side2*(sw/2+room/2), r=Math.min(17,sh*.34);
+        if(r<7)continue;
+        c.beginPath();c.arc(kx,sy+sh/2,r,0,7);c.fillStyle="#0e1015";c.fill();
+        const lv=side2<0?Math.min(1,held.size/4):octave/7, a=2.36+lv*4.71;
+        c.lineWidth=3;c.strokeStyle="#ffb454";c.beginPath();c.arc(kx,sy+sh/2,r+4,2.36,a);c.stroke();
+        c.strokeStyle="#eceef3";c.beginPath();c.moveTo(kx,sy+sh/2);c.lineTo(kx+Math.cos(a)*r*.85,sy+sh/2+Math.sin(a)*r*.85);c.stroke()}
+    }
+    for(const k of row.keys){c.fillStyle=k.p>.05?mix("#3a1f10",hue(k.note),Math.min(1,k.p)):"#0d0f13";rr(c,centre(k)-5,y-13-(isBlack(k.note)?5:0),10,4,2,2);c.fill();if(k.p>.05)glow(c,centre(k),y-11-(isBlack(k.note)?5:0),18,hue(k.note),k.p)}
+    c.fillStyle="#000";c.fillRect(x,y-3,w,h+3);
+    for(const k of row.whites){const d=k.p*4;rr(c,k.x+1,y,k.w-2,h-9+d,4);c.fillStyle=grad(c,0,y,0,y+h,[[0,"#bfb9aa"],[.15,"#eee8d8"],[1,mix("#f8f3e4","#ffc978",clamp(k.p,0,1))]]);c.fill();c.fillStyle="#8d8676";c.fillRect(k.x+1,y+h-9+d,k.w-2,6-d);label(c,k,"#6d6656",y+h-18+d)}
+    for(const k of row.blacks){const d=k.p*4;rr(c,k.x,y,k.w,k.h,4);c.fillStyle="#050506";c.fill();rr(c,k.x+3,y,k.w-6,k.h-9+d,3);c.fillStyle=grad(c,0,y,0,y+k.h,[[0,"#17181d"],[1,mix("#3a3c45","#d98a2b",clamp(k.p,0,1))]]);c.fill()}
+  });
+ }});
+
+/* 8. Soft jelly and liquid light. */
+V.push({id:"liquid",name:"8. Liquid Glass",accent:"#c795ff",head:.3,
+ blurb:"Frosted keys over a drifting aurora. Holding a key fills it with colour, bubbles rise, and it drains when you let go.",
+ strike(i,n){const k=keyAt(i,n);if(k){k.wob=1;for(let j=0;j<7;j++)particle(i,{x:centre(k)+rnd(-k.w*.3,k.w*.3),y:k.row.y+rnd(-10,4),vx:rnd(-12,12),vy:rnd(-90,-30),fade:rnd(.5,1),size:rnd(2,7),col:hue(n)})}},
+ draw(c,i,t,dt){
+  const {W,H}=i;c.fillStyle="#090a18";c.fillRect(0,0,W,H);
+  const blobs=["#3b2d8f","#12707a","#8f2d6b"];
+  blobs.forEach((col,j)=>glow(c,W*(.5+.4*Math.sin(t*.17+j*2.1)),H*(.4+.3*Math.cos(t*.23+j*1.7)),Math.max(W,H)*.45,col,.75));
+  let h0=0;for(const n of held.keys())glow(c,W*((n%24)/24),H*.2,H*.8,hue(n),.3),h0++;
+  for(const row of i.rows){
+    const {y,h}=row;
+    for(const k of [...row.whites,...row.blacks]){
+      const black=isBlack(k.note), col=hue(k.note), on=held.has(k.note);
+      k.fill=(k.fill||0)+((on?1:0)-(k.fill||0))*Math.min(1,dt*(on?5:2.2));k.wob=(k.wob||0)*Math.pow(.08,dt);
+      const squish=Math.sin(t*22)*k.wob*2.5, xx=k.x+2-squish/2, ww=k.w-4+squish, hh=k.h-4+k.p*4, r=Math.min(ww/2,18);
+      rr(c,xx,y,ww,hh,r,6);c.fillStyle=black?"rgba(10,8,28,.86)":grad(c,0,y,0,y+h,[[0,"rgba(255,255,255,.34)"],[1,"rgba(255,255,255,.72)"]]);c.fill();
+      if(k.fill>.01){c.save();c.clip();const lv=y+hh-hh*k.fill*.92;c.beginPath();c.moveTo(xx-4,y+hh+4);
+        for(let px=-4;px<=ww+4;px+=4)c.lineTo(xx+px,lv+Math.sin(px*.11+t*6)*4*(1.2-k.fill*.5));
+        c.lineTo(xx+ww+4,y+hh+4);c.closePath();c.fillStyle=grad(c,0,lv,0,y+hh,[[0,col+"ee"],[1,col]]);c.fill();c.restore()}
+      rr(c,xx,y,ww,hh,r,6);c.strokeStyle=black?"rgba(199,149,255,.55)":"rgba(255,255,255,.85)";c.lineWidth=1.2;c.stroke();
+      rr(c,xx+ww*.14,y+hh*.1,ww*.13,hh*.55,ww*.07,ww*.07);c.fillStyle=black?"#ffffff1c":"#ffffff70";c.fill();
+      if(!black)label(c,k,"#232047",y+hh-12);
+      if(k.p>.05)glow(c,centre(k),y+k.h*.8,k.w*1.4,col,k.p*.45);
+    }
+  }
+  for(const p of i.parts){c.globalAlpha=p.life*.9;c.strokeStyle=p.col;c.fillStyle=p.col+"44";c.lineWidth=1.5;c.beginPath();c.arc(p.x,p.y,p.size,0,7);c.fill();c.stroke()}c.globalAlpha=1;
+ }});
+
+/* ---------- one keyboard on screen ---------- */
+class Instance{
+  constructor(v,canvas,card){this.v=v;this.canvas=canvas;this.card=card;this.parts=[];this.rows=[];this.keys=[];this.fingers=new Map();this.visible=true;this.pointerX=null;
+    this.ro=new ResizeObserver(()=>this.layout());this.ro.observe(canvas);
+    this.io=new IntersectionObserver(e=>this.visible=e[0].isIntersecting);this.io.observe(canvas);
+    const at=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top]};
+    const src=e=>this.v.id+":"+e.pointerId;
+    const move=(e,hit)=>{const was=this.fingers.get(e.pointerId), now=hit?hit.note:null;if(was===now)return;if(was!=null)release(was,src(e));this.fingers.set(e.pointerId,now);if(now!=null)press(now,src(e),hit.vel)};
+    canvas.addEventListener("pointerdown",e=>{if(e.button)return;audio();e.preventDefault();canvas.setPointerCapture(e.pointerId);this.fingers.set(e.pointerId,null);move(e,this.hit(...at(e)))});
+    canvas.addEventListener("pointermove",e=>{this.pointerX=at(e)[0];if(this.fingers.has(e.pointerId))move(e,this.hit(...at(e)))});
+    const up=e=>{audio();if(!this.fingers.has(e.pointerId))return;move(e,null);this.fingers.delete(e.pointerId)};
+    ["pointerup","pointercancel","lostpointercapture"].forEach(n=>canvas.addEventListener(n,up));
+    canvas.addEventListener("pointerleave",()=>this.pointerX=null);
+    canvas.addEventListener("contextmenu",e=>e.preventDefault());
+  }
+  destroy(){this.ro.disconnect();this.io.disconnect();for(const [p,n] of this.fingers)if(n!=null)release(n,this.v.id+":"+p);this.fingers.clear()}
+  layout(){
+    const r=this.canvas.getBoundingClientRect();if(!r.width||!r.height)return;
+    const dpr=Math.min(2,devicePixelRatio||1);this.W=r.width;this.H=r.height;this.canvas.width=r.width*dpr;this.canvas.height=r.height*dpr;
+    this.ctx=this.canvas.getContext("2d");this.ctx.setTransform(dpr,0,0,dpr,0,0);
+    const full=this.card.classList.contains("full"), tall=full&&this.H>this.W;
+    // Full screen on an upright phone: two rows of one octave, the higher one on top.
+    const plan=tall?[[12,13],[0,13]]:[[0,this.W>=560?25:13]];
+    const old=new Map(this.keys.map(k=>[k.note,k]));
+    const rowH=this.H/plan.length, pad=this.v.id==="hardware"?Math.min(18,this.W*.03)+4:8;
+    this.parts=[];
+    this.rows=plan.map(([offset,count],ri)=>{
+      const top=ri*rowH, head=Math.round(rowH*this.v.head)+4;
+      const row={top,x:pad,y:top+head,w:this.W-pad*2,h:rowH-head-6,keys:[],whites:[],blacks:[]};
+      const from=12*(octave+1)+offset, notes=Array.from({length:count},(_,n)=>from+n);
+      const ww=row.w/notes.filter(n=>!isBlack(n)).length;let white=0;
+      for(const note of notes){
+        const black=isBlack(note), prev=old.get(note);
+        const k={note,row,p:prev?prev.p:0,spring:0,vs:0,u:black?white:white+.5,
+          x:black?row.x+white*ww-ww*.31:row.x+white*ww,y:row.y,w:black?ww*.62:ww,h:black?row.h*.6:row.h};
+        if(!black)white++;
+        row.keys.push(k);(black?row.blacks:row.whites).push(k);
+      }
+      return row;
+    });
+    this.keys=this.rows.flatMap(r=>r.keys);
+  }
+  hit(x,y){
+    if(this.v.hit)return this.v.hit(this,x,y);
+    for(const list of ["blacks","whites"])for(const row of this.rows)for(const k of row[list])
+      if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<=k.y+k.h+4)return {note:k.note,vel:clamp(.35+(y-k.y)/k.h*.65,.35,1)};
+    return null;
+  }
+  strike(n,v){if(this.visible&&this.v.strike)this.v.strike(this,n,v)}
+  frame(t,dt){
+    if(!this.visible||!this.ctx)return;
+    for(const k of this.keys){
+      const on=held.has(k.note)?1:0;
+      k.p+=(on-k.p)*Math.min(1,dt*(on?38:14));
+      k.vs+=((on-k.spring)*(this.v.stiff||600)-k.vs*(this.v.damp||30))*dt;k.spring+=k.vs*dt;
+      if(calm)k.spring=k.p;
+    }
+    step(this,dt);this.v.draw(this.ctx,this,t,dt);
+  }
+}
+
+/* ---------- page ---------- */
+const stage=document.getElementById("stage"), tabs=document.getElementById("tabs");
+let current=location.hash.slice(1), docked=false;
+if(current!=="all"&&!V.some(v=>v.id===current))current="grand";
+
+function setFull(card,on){
+  releaseAll();card.classList.toggle("full",on);document.body.style.overflow=on?"hidden":"";
+  // The overlay alone covers the page; real full screen also hides the browser's bars, where allowed.
+  if(on)card.requestFullscreen?.({navigationUI:"hide"}).catch(()=>{});
+  else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  requestAnimationFrame(()=>instances.forEach(i=>i.layout()));
+}
+document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement){const c=document.querySelector(".card.full.real");if(c)setFull(c,false)}
+  else document.fullscreenElement.classList.add("real")});
+
+function heightFor(){
+  if(docked)return Math.round(clamp(innerHeight*.2,110,190));
+  if(current==="all")return innerWidth<600?220:260;
+  return innerWidth<600?Math.round(clamp(innerHeight*.4,240,360)):Math.round(clamp(innerHeight*.52,260,460));
+}
+function build(){
+  releaseAll();instances.splice(0).forEach(i=>i.destroy());stage.textContent="";
+  for(const v of V.filter(v=>current==="all"||v.id===current)){
+    const card=document.createElement("section");card.className="card";
+    card.innerHTML=`<header><h2>${v.name}</h2><p>${v.blurb}</p><button class="full-only" data-d="-1" aria-label="octave down">−</button><button class="full-only" data-d="1" aria-label="octave up">+</button><button data-full>Full screen</button></header><div class="screen"><canvas aria-label="${v.name} keyboard"></canvas></div>`;
+    card.querySelector(".screen").style.height=heightFor()+"px";
+    card.querySelector("[data-full]").addEventListener("click",e=>{const on=!card.classList.contains("full");e.currentTarget.textContent=on?"Exit":"Full screen";card.classList.remove("real");setFull(card,on)});
+    card.querySelectorAll("[data-d]").forEach(b=>b.addEventListener("click",()=>shift(+b.dataset.d)));
+    stage.append(card);
+    const inst=new Instance(v,card.querySelector("canvas"),card);instances.push(inst);inst.layout();
+  }
+  [...tabs.children].forEach(b=>{b.setAttribute("aria-pressed",b.dataset.id===current);if(b.dataset.id===current&&tabs.scrollWidth>tabs.clientWidth)tabs.scrollLeft=b.offsetLeft-tabs.clientWidth/2+b.offsetWidth/2});
+}
+for(const [id,text] of [...V.map(v=>[v.id,v.name]),["all","Compare all"]]){
+  const b=document.createElement("button");b.textContent=text;b.dataset.id=id;
+  b.onclick=()=>{current=id;history_(id);build()};tabs.append(b);
+}
+function history_(id){try{window.history.replaceState(null,"","#"+id)}catch{}}
+function shift(d){
+  octave=clamp(octave+d,1,6);document.getElementById("octText").textContent="Octave "+octave;
+  releaseAll();instances.forEach(i=>i.layout());
+}
+document.getElementById("octDown").onclick=()=>shift(-1);
+document.getElementById("octUp").onclick=()=>shift(1);
+document.getElementById("docked").onclick=e=>{docked=!docked;e.currentTarget.setAttribute("aria-pressed",docked);build()};
+document.getElementById("mute").onclick=e=>{muted=!muted;e.currentTarget.setAttribute("aria-pressed",muted);if(muted)[...voices.keys()].forEach(soundOff)};
+
+/* A short loop of our own, so the animations can be watched without playing. */
+let demo=null;
+document.getElementById("demo").onclick=e=>{
+  const b=e.currentTarget;audio();
+  if(demo){clearInterval(demo);demo=null;releaseAll();b.setAttribute("aria-pressed",false);b.textContent="Play demo";return}
+  b.setAttribute("aria-pressed",true);b.textContent="Stop demo";
+  const tune=[[0,7,12],[],[16],[19],[14],[],[5,9],[17],[12,21],[],[19],[16],[7,11,14],[],[23],[24]];
+  let n=0;const tick=()=>{for(const s of tune[n%tune.length]){const note=12*(octave+1)+s;press(note,"demo",rnd(.55,1));setTimeout(()=>release(note,"demo"),s<10?620:260)}n++};
+  tick();demo=setInterval(tick,240);
+};
+
+const KEYS="KeyA KeyW KeyS KeyE KeyD KeyF KeyT KeyG KeyY KeyH KeyU KeyJ KeyK".split(" "), typed=new Map();
+addEventListener("keydown",e=>{
+  if(e.key==="Escape"){const c=document.querySelector(".card.full");if(c){c.querySelector("[data-full]").textContent="Full screen";setFull(c,false)}return}
+  if(e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+  if(e.code==="KeyZ")shift(-1);if(e.code==="KeyX")shift(1);
+  const s=KEYS.indexOf(e.code);if(s<0||typed.has(e.code))return;
+  const note=12*(octave+2)+s;typed.set(e.code,note);press(note,"typed");
+});
+addEventListener("keyup",e=>{const n=typed.get(e.code);if(n!=null){typed.delete(e.code);release(n,"typed")}});
+addEventListener("blur",()=>{typed.clear();releaseAll()});
+document.addEventListener("visibilitychange",releaseAll);
+addEventListener("resize",()=>{if(!document.querySelector(".card.full"))document.querySelectorAll(".screen").forEach(s=>s.style.height=heightFor()+"px")});
+
+let last=performance.now();
+(function loop(now){
+  const dt=Math.min(.033,Math.max(0,(now-last)/1000));last=now;
+  for(const i of instances)i.frame(now/1000,dt);
+  requestAnimationFrame(loop);
+})(last);
+build();
+</script>
+</body>
+</html>

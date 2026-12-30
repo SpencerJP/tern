@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tern fonts</title>
+<!-- A picker over the real app. It has to be served beside a web build: copy it to
+     target/web/fonts.html. The fonts come from Google Fonts, so this page needs the internet. -->
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: #0d0f13; color: #eceef3; font: 13px system-ui, sans-serif; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; align-items: center; }
+  button { padding: 6px 12px; border: 0; border-radius: 6px; background: #2a2e39; color: inherit; font: inherit; cursor: pointer; }
+  button[aria-pressed="true"] { background: #ffb454; color: #14161b; font-weight: 700; }
+  a { margin-left: auto; color: #a2a9b8; }
+  iframe { flex: 1; border: 0; width: 100%; }
+</style>
+<nav></nav>
+<iframe src="./" title="Tern"></iframe>
+<script>
+  const fonts = ["Current", "Barlow", "Barlow Semi Condensed", "IBM Plex Sans", "Space Grotesk", "Exo 2", "Chakra Petch", "Rajdhani"];
+  const nav = document.querySelector("nav");
+  const frame = document.querySelector("iframe");
+  let chosen = "Current";
+
+  function apply() {
+    const doc = frame.contentDocument;
+    if (!doc?.head) return;
+    doc.getElementById("try-font")?.remove();
+    for (const b of nav.querySelectorAll("button")) b.setAttribute("aria-pressed", b.textContent === chosen);
+    if (chosen === "Current") return;
+    const style = doc.createElement("style");
+    style.id = "try-font";
+    const family = chosen.replaceAll(" ", "+");
+    style.textContent = `@import url("https://fonts.googleapis.com/css2?family=${family}:wght@400;500;600;700&display=swap");
+      *, *::before, *::after { font-family: "${chosen}", system-ui, sans-serif !important; }`;
+    doc.head.append(style);
+  }
+
+  for (const name of fonts) {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.setAttribute("aria-pressed", name === chosen);
+    b.onclick = () => { chosen = name; apply(); };
+    nav.append(b);
+  }
+  for (const [text, src] of [["Synth", "./"], ["Studio", "studio/"]]) {
+    const b = document.createElement("a");
+    b.textContent = text;
+    b.href = "#";
+    b.onclick = (e) => { e.preventDefault(); frame.src = src; };
+    nav.append(b);
+  }
+  frame.onload = apply;
+</script>
