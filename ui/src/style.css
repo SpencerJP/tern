@@ -828,55 +828,37 @@ section.open,
 }
 
 .dial {
+  position: relative;
+  display: block;
   width: var(--dial);
   height: var(--dial);
   touch-action: none;
 }
 
-.dial .hit {
-  fill: transparent;
+/* Wider than the dial, so that its shadow is not cut off. */
+.dial canvas {
+  position: absolute;
+  left: -20%;
+  top: -20%;
+  width: 140%;
+  height: 140%;
+  pointer-events: none;
+}
+
+.dial svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .dial path {
   fill: none;
-  stroke-width: 6;
   stroke-linecap: round;
-}
-
-.dial .track {
-  stroke: var(--lifted);
-}
-
-.dial .fill {
-  stroke: var(--accent);
-}
-
-.dial .cap {
-  fill: var(--raised);
-  transition: fill var(--quick);
-}
-
-.dial .pointer {
-  stroke: var(--text);
-  stroke-width: 4;
 }
 
 .dial .ring {
   stroke-width: 2.5;
-}
-
-@media (hover: hover) {
-  .knob:hover .cap {
-    fill: var(--lifted);
-  }
-}
-
-.knob:active .cap {
-  fill: var(--lifted);
-}
-
-.knob:active .fill {
-  filter: drop-shadow(0 0 4px var(--accent));
 }
 
 .knob output,
@@ -2083,13 +2065,12 @@ footer button {
   pointer-events: none;
 }
 
-section[data-stage="delay"] [data-param$=".delay"] .cap,
-section[data-stage="attack"] [data-param$=".attack"] .cap,
-section[data-stage="hold"] [data-param$=".hold"] .cap,
-section[data-stage="decay"] [data-param$=".decay"] .cap,
-section[data-stage="sustain"] [data-param$=".sustain"] .cap,
-section[data-stage="release"] [data-param$=".release"] .cap {
-  fill: color-mix(in srgb, var(--accent) 45%, var(--raised));
+section[data-stage="delay"] [data-param$=".delay"] canvas,
+section[data-stage="attack"] [data-param$=".attack"] canvas,
+section[data-stage="hold"] [data-param$=".hold"] canvas,
+section[data-stage="decay"] [data-param$=".decay"] canvas,
+section[data-stage="sustain"] [data-param$=".sustain"] canvas,
+section[data-stage="release"] [data-param$=".release"] canvas {
   filter: drop-shadow(0 0 8px var(--accent));
 }
 
