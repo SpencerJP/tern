@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Param, type Route, beginEdit, edit, editOnce, endEdit, live, store } from "./connection";
 import { clamp, follow } from "./drag";
 import { Glyph } from "./Icon";
+import { Dial } from "./Dial";
 import { help } from "./help";
 import { title } from "./layout";
 import { changeRoute, colour, removeRoute } from "./routes";
@@ -105,7 +106,6 @@ function Knob({ param, label }: Props) {
   const set = travelOf(param.value) * SWEEP;
   // A control with a middle, such as Pan, fills from there.
   const rest = param.min === -param.max ? SWEEP / 2 : 0;
-  const [low, high] = [Math.min(rest, turned), Math.max(rest, turned)];
   const whole = param.step || (param.unit === "Hz" && param.value >= 100);
   const decimals = whole ? 0 : param.unit === "s" ? 3 : 1;
 
@@ -220,16 +220,20 @@ function Knob({ param, label }: Props) {
       onPointerCancel={finish}
       onDoubleClick={() => editOnce(param.id, param.default)}
     >
-      <svg className="dial" viewBox="0 0 80 80" aria-hidden>
-        <rect className="hit" width={80} height={80} />
-        <path className="track" d={arc(0, SWEEP)} />
-        <path className="fill" d={arc(low, Math.max(high, low + 0.1))} />
-        <circle className="cap" cx={40} cy={40} r={20} />
+      <span className="dial" aria-hidden>
+        <Dial
+          id={param.id}
+          travel={turned / SWEEP}
+          value={moved ?? param.value}
+          min={param.min}
+          max={param.max}
+          rest={rest / SWEEP}
+        />
+        <svg viewBox="0 0 80 80">
         {moved !== undefined && (
           // Where the knob is set, which is what dragging changes.
-          <path className="set" d="M 40 17 V 9" transform={`rotate(${set - SWEEP / 2} 40 40)`} />
+          <path className="set" d="M 40 17 V 10" transform={`rotate(${set - SWEEP / 2} 40 40)`} />
         )}
-        <path className="pointer" d="M 40 32 V 23" transform={`rotate(${turned - SWEEP / 2} 40 40)`} />
         {mine.slice(0, SHOWN).map(({ route, index }, i) => {
           // How far this route swings the knob, from where it is.
           const reach = travel + route.amount;
@@ -244,7 +248,8 @@ function Knob({ param, label }: Props) {
             />
           );
         })}
-      </svg>
+        </svg>
+      </span>
       <strong
         // A tap on the name is the quickest way to ask what a knob does.
         onPointerUp={(e) => e.pointerType === "touch" && ask(e.currentTarget)}
