@@ -384,5 +384,64 @@ Give agents only the address and a task, and mend what they trip over.
 - **Exports take a file name**, as one of the same name takes the place of the last.
 - **The guide** now says what they looked for in vain: common levels for a mix, how drums are tuned, that volume automation replaces the track's volume, that a cutoff's line is straight by pitch, what MIDI leaves out, and how to duck without a sidechain.
 
+## Matching a sound
+
+An agent that can hear rebuilt a synth from a recording in five passes, and then said what it had lacked: a reference to hold its sound against, numbers for how the two differ, and variations to switch between. Rebuilding its result without its files needed the same things, written by hand: a comparison, and a search over the settings that were not known. These milestones make them part of the studio, for people and for agents.
+
+What is there already, and is built on:
+
+- `tern compare` in the CLI scores two sounds from 0 to 100, lined up at their starts and with levels matched, and says how they differ in level, pitch, brightness, attack, length and width. Tried on one note of Afterglow: 99 for a cutoff 4% higher, 87 for one twice as high, 92 for a decay twice as long, and 12 for Tine Piano.
+- `track.analyze()` renders and measures without a file. In the page one note takes 160 ms, nearly all of it starting a worker. The CLI manages about 70 notes a second.
+- A page may decode audio files before anyone has clicked.
+
+Rules for all of them:
+
+- **None of this reaches the plugin.** The comparison goes to `crates/measure`, which the CLI and the studio share. The rest is the studio's, and `cargo xtask alone` must go on passing. The synth's sound does not change.
+- **A reference is not part of a song.** It is likely someone else's recording, so it is kept by this browser only, and is never in a song file, a link, a WAV or a MIDI file. Tern does not fetch audio from addresses: a person or an agent gives it a file they have.
+- **The song's format stays as it is** until a milestone here cannot do without a change, which is then asked about first.
+
+### M1. A reference, and how far off it is
+- `tern.reference(bytes, { name, start, length })` takes the bytes of any audio file the browser can decode, and keeps the part asked for, 30 seconds at most, as 48 kHz stereo. `tern.references()` lists them, and `.remove()` forgets one. `start` and `length` are in **seconds**, as a recording has no beats: the one place in `tern` where times are not beats, so the names in the guide say so.
+- `reference.analyze()` measures it as a track is measured.
+- `track.compare(reference, { notes })` renders the track, or only the notes given without putting them in the song, and returns the score and the differences, worded so that their direction is plain: `{ score, brightness: "18% darker than the reference", ... }` beside the plain numbers.
+- `tern compare` moves to `crates/measure`, tests and all, with its output as before.
+- **It says when it cannot be trusted.** A reference with drums and a voice in it swamps the score. If the reference seems to be a mix (no clear pitch, sound in every band, several starts that the notes do not explain), a warning says so. What decides that is to be tried on real mixes and single sounds before it is relied on.
+- In the page: a Reference panel where a file is dropped or picked, with its waveform, a region to drag, Play and Loop, and the comparison with the chosen track. Playing it goes past the mixer, so it can be in no export.
+- References are kept in a database of their own, so that an older page still opens the songs.
+- playwright-cli has to get a file into the page. The guide shows how, and the example is run by `cargo xtask studio --test`.
+
+**Done when:** `track.compare` gives the CLI's numbers for the same two sounds, exports with a reference loaded are the same to the byte as without, and the reference is there after a reload.
+
+### M2. Variations, by ear
+- A track can hold up to eight variations of its sound: `track.variant(name)` copies the present one and turns to the copy, `track.variants()` lists them, `track.use(name)` turns to one, `track.keep(name)` drops the rest. Notes, automation, volume and pan are the track's and stay.
+- They are kept by the browser beside the song. An exported song or link has the one in use, so the format does not change. The guide says so.
+- In the page: tabs A, B, C beside the preset's name, which turn while it plays, and a tab for the reference if there is one.
+- **Matched by loudness.** With Match on, each variation and the reference is played as loud as the quietest of them, by LUFS, since the louder of two sounds seems the better one. It changes what is heard and not the track's volume, and it is off in exports.
+- Turning to another goes through the builder worker, as presets do. Notes that sound are to end without a click.
+
+**Done when:** turning between variations as they play makes no click that `analyze` finds and no gap over 20 ms, matched sounds are within 0.5 LU, and each turn is one step to undo.
+
+### M3. Let it search
+- `track.match(reference, { notes, params, seconds })` tries small changes to the parameters named, keeps what scores better, and returns the best with its score and what it changed, as a new variation. Nothing is overwritten. An agent or a person chooses the kind of sound, and this does the fine work.
+- Workers that stay, one for each spare core up to four, each with a synth that is set again for every try. Aim: 40 tries a second on this PC for a one-second note. If it is under 10, it is not worth having as it is, and that is to be said.
+- The method is a plain one (random changes around the best few, by ever smaller steps), which found a match of 0.97 for the start of the recording by hand. No library.
+- It works along each parameter's travel, so a cutoff moves by pitch. Choices, such as the type of filter, are tried only if they are named.
+- It tells of its progress, stops when asked, and always ends within `seconds`, or 20.
+- Small mends that go with it:
+  - `modulate(source, "osc1.pitch", { semitones: 1 })`, and likewise `{ hz }` or `{ db }` where the parameter's travel is even, as the share of 96 semitones is hard to think in.
+  - `track.response("filter1")`, the filter's curve that the page draws, thinned to a dozen points.
+
+**Done when:** for ten of the built-in presets, each with four parameters moved at random, it comes back to a score of 95 or more within 20 seconds for at least eight.
+
+### M4. Does it help?
+Give fresh agents a single sound to copy, some with these commands and some with A4's only, and the same number of passes. Compare their results by the score, and by ear with the agent that can hear. Mend what they trip over.
+
+**Done when:** it is known whether the tools give a closer sound in as many passes. If they do not, that is the finding, and what does not earn its place is taken out.
+
+### Left for later
+- **Settings for single notes** (cutoff, resonance or decay on one note). Worth having, but it changes the song's format, the piano roll and how notes reach the synth, so it gets a plan of its own.
+- **Samples in the main oscillators.** The noise oscillator plays imported recordings already, which covers laying a real attack over a synth.
+- **Envelopes with more stages.** A drawn LFO set to One Shot is one, up to its limits. To be looked at again if M4 shows that agents or people run into those.
+
 ### Then: publish, or not
 Decide whether the studio goes on the web beside the synth, and whether the pages link to each other. Tern by itself stays available on the web and in Ableton in every case.
