@@ -141,7 +141,7 @@ Rules that later work depends on:
 
 **Edits** are small operations (`notes.add`, `notes.move`, `clip.split`, and so on), each of which returns its exact opposite. Undo is a list of those, so its cost depends on the edit and not on the size of the song. A drag is drawn by the page alone and sent as one edit when it ends.
 
-The synth keeps the undo it has, and Undo acts on whichever view you are working in: the song in the arrangement and the notes, the synth in its editor. Decided in S5 against one shared history: it would undo knobs in an editor that is not on show, and the synth would have to report its steps to something it should know nothing of.
+The song and each synth keep the undo they have, and one Undo button takes back whichever was changed last. The synth numbers its steps and says only the number of the next one, so it still knows nothing of songs. What is taken back out of sight is said in words. S5 had decided against this, with Undo acting on the view you were in; the U1 review found that it ignored a volume dragged beside the synth's editor (2026-12-31).
 
 **Clips in one track never overlap.** One put on top of others cuts away what is under it, as in Live. What is left keeps its notes where they were in the song. Moving and resizing leave the notes alone, so undo keeps only the clip's place, length, loop and offset.
 

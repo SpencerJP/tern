@@ -288,12 +288,14 @@ export function edit(change: Edit, join = false): number[] {
 }
 
 /** Shows the track that it changed, or it would seem to have done nothing. */
-function step(reply: SongReply) {
+function step(reply: SongReply): SongReply {
   const changed = [...reply.tracks, ...reply.lanes, ...reply.sounds];
   const [first] = changed;
   if (first !== undefined && !changed.includes(state?.track?.id ?? 0)) choose(first);
+  return reply;
 }
 
+/** The song's own steps alone. ./undoing.ts has those of the synths as well, in turn. */
 export const undo = () => step(take(loaded().song_undo()));
 export const redo = () => step(take(loaded().song_redo()));
 

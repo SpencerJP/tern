@@ -72,6 +72,8 @@ class Studio extends AudioWorkletProcessor {
       this.give(bytes);
       this.tell(wasm.studio_receive(track, currentTime * 1000), "messages", track);
       this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
+      // One that is not on show is not looked at again and again.
+      if (track !== this.chosen) this.tell(wasm.studio_changes(track), "messages", track);
       this.tell(wasm.studio_saves(), "presets");
     } else if (to === "open") {
       // Whatever it says after this is of the new one.

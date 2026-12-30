@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { connectMidi, midi, midiSupported } from "./midi";
 
-/** Connects a MIDI keyboard, where the browser can. */
-export function MidiButton() {
+/** Connects a MIDI keyboard, where the browser can. With `words` it says in full how that is. */
+export function MidiButton({ words = false }: { words?: boolean }) {
   const { status, inputs } = useSyncExternalStore(midi.subscribe, midi.get);
   if (!midiSupported) return null;
   const connected = status === "on" && inputs > 0;
@@ -20,7 +20,7 @@ export function MidiButton() {
       title={says}
       onClick={connectMidi}
     >
-      MIDI
+      {words ? says : "MIDI"}
     </button>
   );
 }

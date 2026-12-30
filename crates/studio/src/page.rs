@@ -1076,12 +1076,12 @@ mod tests {
         let set = r#"{"seq":1,"type":"set","id":"filter1.cutoff","value":500}"#;
         let undo = r#"{"seq":2,"type":"undo"}"#;
         ask(2, set, 0.0);
-        assert!(said(studio_changes(2)).contains(r#""undo":true"#));
+        assert!(said(studio_changes(2)).contains(r#""undo":1"#));
         assert!(said(studio_flush(2)).contains("500"));
         give(br#"{"format":1,"name":"Other"}"#);
         assert_eq!(said(studio_turn(2)), "");
         let news = said(studio_changes(2));
-        assert!(news.contains(r#""undo":false"#) && news.contains("Other"));
+        assert!(news.contains(r#""undo":0"#) && news.contains("Other"));
         assert!(ask(2, undo, 0.0).contains("nothing to undo"));
         give(b"nonsense");
         assert_ne!(said(studio_turn(2)), "");

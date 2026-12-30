@@ -1,15 +1,16 @@
 // The list of tracks, which is also the mixer.
 
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Icon, type IconName } from "../Icon";
+import { Icon } from "../Icon";
 import { attempt } from "./actions";
+import { Press } from "./controls";
 import type { Settings, TrackInfo } from "./generated/song";
 import { hueOf } from "./drawSong";
+import { Menu } from "./Menu";
 import { Place } from "./Place";
 import { panAt, side, valueAt, volumeAt } from "./lanes";
 import { type Freezing, freezing } from "./freeze";
 import { audioLoad, takenOver, takePeaks, touch } from "./player";
-import { set as prefer, useSettings } from "./settings";
 import { choose } from "./song";
 import { startReorder } from "./reorder";
 import { useAt } from "./useAt";
@@ -122,21 +123,14 @@ function Frost({ track }: { track: number }) {
 /** How hard the audio thread works. */
 function Load() {
   const { share, late } = useSyncExternalStore(audioLoad.subscribe, audioLoad.get);
-  const { light } = useSettings();
-  const says = "Light: fewer voices while playing, for a slow device. Files are made in full.";
   return (
-    <>
-      <output
-        className={late || share > 0.7 ? "load over" : "load"}
-        aria-label="Load"
-        title="How much of its time making the sound takes. Near 100% it breaks up: freeze tracks, or turn on Light."
-      >
-        {Math.round(share * 100)}%
-      </output>
-      <button type="button" className="light" aria-pressed={light} title={says} onClick={() => prefer({ light: !light })}>
-        Light
-      </button>
-    </>
+    <output
+      className={late || share > 0.7 ? "load over" : "load"}
+      aria-label="Load"
+      title="Load: how much of its time making the sound takes. Near 100% it breaks up: freeze tracks, or turn on Low CPU under More."
+    >
+      {Math.round(share * 100)}%
+    </output>
   );
 }
 
@@ -195,67 +189,82 @@ const settingsOf = ({ name, gain_db, pan, mute, solo, frozen }: TrackInfo): Sett
   frozen,
 });
 
-function Row({ track, chosen, hue }: { track: TrackInfo; chosen: boolean; hue: string }) {
+const change = (track: TrackInfo, to: Partial<Settings>, join = false) =>
+  void attempt({ type: "track.set", track: track.id, settings: { ...settingsOf(track), ...to } }, join);
+
+/** A track's volume, over its meter where there is one. */
+export function Volume({ track, metered = false }: { track: TrackInfo; metered?: boolean }) {
+  const moved = useMoved(track, "volume");
+  const gain_db = moved === null ? track.gain_db : volumeAt(moved);
+  return (
+    <>
+      <div className="volume">
+        {metered && <Meter track={track.id} />}
+        <Slider
+          says={`Volume of ${track.title}`}
+          className="gain"
+          value={Math.max(LOW, gain_db)}
+          shown={`${loudness(gain_db)} dB`}
+          range={[LOW, HIGH, 0.5]}
+          usual={0}
+          onBegin={() => touch(track.id, "volume")}
+          onChange={(db, join) => change(track, { gain_db: db <= LOW ? SILENT : db }, join)}
+        />
+      </div>
+      <output>{loudness(gain_db)}</output>
+    </>
+  );
+}
+
+function Row({ track, chosen, hue, rail }: { track: TrackInfo; chosen: boolean; hue: string; rail: boolean }) {
   const { id, title, mute, solo } = track;
-  const [volume, across] = [useMoved(track, "volume"), useMoved(track, "pan")];
-  const gain_db = volume === null ? track.gain_db : volumeAt(volume);
+  const across = useMoved(track, "pan");
   const pan = across === null ? track.pan : panAt(across);
-  const set = (change: Partial<Settings>, join = false) => {
-    attempt({ type: "track.set", track: id, settings: { ...settingsOf(track), ...change } }, join);
-  };
+  const set = (to: Partial<Settings>, join = false) => change(track, to, join);
   return (
     <li
-      className={chosen ? "track chosen" : "track"}
+      className={`track${chosen ? " chosen" : ""}${rail && mute ? " silent" : ""}`}
       style={{ borderLeftColor: `var(--${hue})` }}
     >
       <Name track={track} chosen={chosen} onName={(name) => set({ name })} />
-      <button
-        type="button"
-        className="mute"
-        aria-label={`Mute ${title}`}
-        aria-pressed={mute}
-        title="Mute"
-        onClick={() => set({ mute: !mute })}
-      >
-        M
-      </button>
-      <button
-        type="button"
-        className="solo"
-        aria-label={`Solo ${title}`}
-        aria-pressed={solo}
-        title="Solo: hear only this, and others with it on"
-        onClick={() => set({ solo: !solo })}
-      >
-        S
-      </button>
-      <div className="strip">
-        <div className="volume">
-          <Meter track={id} />
-          <Slider
-            says={`Volume of ${title}`}
-            className="gain"
-            value={Math.max(LOW, gain_db)}
-            shown={`${loudness(gain_db)} dB`}
-            range={[LOW, HIGH, 0.5]}
-            usual={0}
-            onBegin={() => touch(id, "volume")}
-            onChange={(db, join) => set({ gain_db: db <= LOW ? SILENT : db }, join)}
-          />
-        </div>
-        <output>{loudness(gain_db)}</output>
-        <Slider
-          says={`Pan of ${title}`}
-          className="pan"
-          value={pan}
-          shown={side(pan)}
-          range={[-1, 1, 0.02]}
-          usual={0}
-          onBegin={() => touch(id, "pan")}
-          // Close to the middle is the middle.
-          onChange={(to, join) => set({ pan: Math.abs(to) < 0.05 ? 0 : to }, join)}
-        />
-      </div>
+      {!rail && (
+        <>
+          <button
+            type="button"
+            className="mute"
+            aria-label={`Mute ${title}`}
+            aria-pressed={mute}
+            title="Mute"
+            onClick={() => set({ mute: !mute })}
+          >
+            M
+          </button>
+          <button
+            type="button"
+            className="solo"
+            aria-label={`Solo ${title}`}
+            aria-pressed={solo}
+            title="Solo: hear only this, and others with it on"
+            onClick={() => set({ solo: !solo })}
+          >
+            S
+          </button>
+          <div className="strip">
+            <Volume track={track} metered />
+            <Slider
+              says={`Pan of ${title}`}
+              className="pan"
+              value={pan}
+              shown={side(pan)}
+              range={[-1, 1, 0.02]}
+              usual={0}
+              onBegin={() => touch(id, "pan")}
+              // Close to the middle is the middle.
+              onChange={(to, join) => set({ pan: Math.abs(to) < 0.05 ? 0 : to }, join)}
+            />
+          </div>
+        </>
+      )}
     </li>
   );
 }
@@ -265,12 +274,14 @@ type Props = {
   chosen: number;
   /** The list, which the timeline scrolls along with. */
   rows: RefObject<HTMLUListElement | null>;
-  /** How much is above the timeline's rows, in pixels. */
+  /** How much is above the timeline's rows, in pixels, if that is beside it. */
   roof: number;
+  /** Only their names, where there is little room. */
+  rail: boolean;
 };
 
 /** What is above the rows is as tall as what is above the timeline's, so that they line up. */
-export function Tracks({ tracks, chosen, rows, roof }: Props) {
+export function Tracks({ tracks, chosen, rows, roof, rail }: Props) {
   const list = useRef<HTMLElement>(null);
   useMeters(list);
   const at = tracks.findIndex((t) => t.id === chosen);
@@ -278,18 +289,6 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
   useEffect(() => {
     list.current?.querySelector(".chosen")?.scrollIntoView({ block: "nearest" });
   }, [chosen, tracks.length]);
-  const act = (icon: IconName, says: string, disabled: boolean, onClick: () => void) => (
-    <button
-      type="button"
-      className="quiet"
-      aria-label={says}
-      title={says}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <Icon name={icon} />
-    </button>
-  );
   const move = (to: number) => attempt({ type: "track.move", track: chosen, to });
   const track = tracks[at];
   const freeze = () => {
@@ -301,40 +300,44 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
     const [made] = attempt({ type: "track.add", after, pads: null });
     if (made !== undefined) choose(made);
   };
+  const adds = (
+    <>
+      <button type="button" className="quiet" title="Add a synth track under this one" onClick={add}>
+        <Icon name="add" />
+        Track
+      </button>
+      <Place name="tracks" track={track} />
+    </>
+  );
   return (
-    <section className="tracks" aria-label="Tracks" ref={list}>
+    <section className={rail ? "tracks rail" : "tracks"} aria-label="Tracks" ref={list}>
       <div className="acts">
-        <button type="button" className="quiet" title="Add a synth track under this one" onClick={add}>
-          <Icon name="add" />
-          Track
-        </button>
-        <Place name="tracks" track={track} />
-        <button
-          type="button"
-          className="quiet"
-          aria-label="Freeze the track"
-          aria-pressed={track?.frozen ?? false}
-          title="Freeze the track: it plays as a recording, for far less work, and sounds the same"
-          disabled={!track}
-          onClick={freeze}
-        >
-          <Icon name="freeze" />
-        </button>
-        {act("up", "Move the track up", at <= 0, () => move(at - 1))}
-        {act("down", "Move the track down", at < 0 || at === tracks.length - 1, () => move(at + 1))}
-        {act("remove", "Remove the track", at < 0 || tracks.length < 2, () =>
-          attempt({ type: "track.remove", track: chosen }),
-        )}
+        {!rail && adds}
+        <Menu says="Tracks" word={rail ? "Tracks" : undefined}>
+          {rail && adds}
+          <Press
+            shape="freeze"
+            says="Freeze the track: it plays as a recording, for far less work, and sounds the same"
+            on={track?.frozen ?? false}
+            disabled={!track}
+            onClick={freeze}
+          />
+          <Press shape="up" says="Move the track up" disabled={at <= 0} onClick={() => move(at - 1)} />
+          <Press
+            shape="down"
+            says="Move the track down"
+            disabled={at < 0 || at === tracks.length - 1}
+            onClick={() => move(at + 1)}
+          />
+          <Press
+            shape="remove"
+            says="Remove the track"
+            disabled={at < 0 || tracks.length < 2}
+            onClick={() => attempt({ type: "track.remove", track: chosen })}
+          />
+        </Menu>
       </div>
-      <div
-        className="output"
-        style={{ flexBasis: roof }}
-        title="Everything together. Red is too loud: turn some tracks down."
-      >
-        Output
-        <Meter track={0} />
-        <Load />
-      </div>
+      {roof > 0 && <div style={{ flex: `0 0 ${roof}px` }} />}
       <ul
         ref={rows}
         onPointerDown={(e) =>
@@ -342,9 +345,14 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
         }
       >
         {tracks.map((track, i) => (
-          <Row key={track.id} track={track} chosen={track.id === chosen} hue={hueOf(i)} />
+          <Row key={track.id} track={track} chosen={track.id === chosen} hue={hueOf(i)} rail={rail} />
         ))}
       </ul>
+      <div className="output" title="Everything together. Red is too loud: turn some tracks down.">
+        Output
+        <Meter track={0} />
+        <Load />
+      </div>
     </section>
   );
 }

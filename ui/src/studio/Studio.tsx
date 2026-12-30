@@ -3,27 +3,29 @@ import { App } from "../App";
 import { store } from "../connection";
 import { Icon } from "../Icon";
 import { keyboardOctave } from "../keyboard";
-import { MidiButton } from "../MidiButton";
 import { Piano } from "../Piano";
-import { Presets } from "../Presets";
 import { GuideLink } from "./GuideLink";
 import { type Actions, actions, attempt } from "./actions";
 import { barOf, type ClipActions, clipActions, describeClips } from "./clips";
-import { Field, Press, SHAPES } from "./controls";
-import { roofOf } from "./drawSong";
+import { Press } from "./controls";
+import { hueOf, roofOf } from "./drawSong";
 import { instrumentOf, layerView, type View } from "./feature";
 import type { ClipInfo, SongInfo } from "./generated/song";
-import { complaints, here, mark, toggle, transport } from "./player";
+import { Header } from "./Header";
+import { Rest } from "./Menu";
+import { complaints, mark, toggle } from "./player";
 import { record, recording } from "./record";
 import { Place } from "./Place";
 import { describe, Roll } from "./Roll";
+import { broad, roomy, tall, touched } from "./screen";
 import { BAR, GRIDS, SNAPS, type Settings, set, settings, useSettings } from "./settings";
-import { choose, redo, song, tempoAt, undo } from "./song";
+import { choose, song, tempoAt } from "./song";
 import { Songs } from "./SongPanel";
-import { SoundBar } from "./SoundBar";
 import { Timeline } from "./Timeline";
+import { Chain, TrackBar } from "./TrackBar";
 import { Tracks } from "./Tracks";
 import { Delete, Loop, Snap } from "./tools";
+import { hush, redo, undo, undoing } from "./undoing";
 import { useAt } from "./useAt";
 
 /** Shown over the page until the sound has started, which takes a tap. */
@@ -39,23 +41,13 @@ function Start({ onStart }: { onStart: () => Promise<void> }) {
   };
   return (
     <>
-      <button type="button" className="start" disabled={busy} onClick={start}>
+      <button type="button" className="start" autoFocus disabled={busy} onClick={start}>
         {says}
       </button>
       <GuideLink />
     </>
   );
 }
-
-const wide = window.matchMedia("(min-width: 720px)");
-const useWide = () =>
-  useSyncExternalStore(
-    (listener) => {
-      wide.addEventListener("change", listener);
-      return () => wide.removeEventListener("change", listener);
-    },
-    () => wide.matches,
-  );
 
 /** Chooses the track so many below the chosen one. */
 function step(by: number) {
@@ -66,7 +58,7 @@ function step(by: number) {
 }
 
 /** Space plays and Ctrl Z undoes, wherever the focus is but in a field. */
-function useShortcuts(synth: boolean) {
+function useShortcuts() {
   useEffect(() => {
     // Space on a button reached with Tab presses it. One that was clicked does not keep the key.
     let tabbed = false;
@@ -80,9 +72,7 @@ function useShortcuts(synth: boolean) {
       const command = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const undoes = command && (key === "z" || key === "y");
-      // The synth's editor undoes its own changes, and scrolls.
-      if (synth && (undoes || key.startsWith("page"))) return;
-      if (undoes) (key === "y" || e.shiftKey ? redo : undo)();
+      if (undoes) void (key === "y" || e.shiftKey ? redo : undo)();
       else if (key === "pageup") step(-1);
       else if (key === "pagedown") step(1);
       else if (key === " " && !(tabbed && e.target instanceof HTMLButtonElement)) {
@@ -100,31 +90,15 @@ function useShortcuts(synth: boolean) {
     const release = (e: KeyboardEvent) => {
       if (e.key === " " && !tabbed && e.target instanceof HTMLButtonElement) e.preventDefault();
     };
-    // Before the first of the changes that the synth's editor undoes comes the turn to this variation,
-    // which is the song's. The editor is not to hear of that.
-    const turns = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase();
-      if (!synth || !(e.ctrlKey || e.metaKey) || (key !== "z" && key !== "y")) return;
-      if (e.target instanceof HTMLInputElement && e.target.type !== "range") return;
-      const again = key === "y" || e.shiftKey;
-      const { history } = store.get();
-      const info = song.get()?.info;
-      if (again ? history.redo || !info?.redo_turns : history.undo || !info?.undo_turns) return;
-      e.preventDefault();
-      e.stopPropagation();
-      (again ? redo : undo)();
-    };
     window.addEventListener("pointerdown", pointer, true);
-    window.addEventListener("keydown", turns, true);
     window.addEventListener("keydown", keys);
     window.addEventListener("keyup", release);
     return () => {
       window.removeEventListener("pointerdown", pointer, true);
-      window.removeEventListener("keydown", turns, true);
       window.removeEventListener("keydown", keys);
       window.removeEventListener("keyup", release);
     };
-  }, [synth]);
+  }, []);
 }
 
 /** Has the computer's keys play in another octave while a track is on show that wants that. */
@@ -158,20 +132,6 @@ function TempoTool({ info }: { info: SongInfo }) {
   );
 }
 
-/** The tempo where the playhead is. */
-function TempoField({ info }: { info: SongInfo }) {
-  const bpm = useAt((tick) => tempoAt(info.tempo, tick).bpm);
-  return (
-    <Field
-      says="Tempo in beats a minute"
-      unit="BPM"
-      className="tempo"
-      value={bpm}
-      onChange={(bpm) => attempt({ type: "tempo.set", at: tempoAt(info.tempo, here()).at, bpm })}
-    />
-  );
-}
-
 function ClipTools(props: {
   info: SongInfo;
   does: ClipActions;
@@ -191,32 +151,35 @@ function ClipTools(props: {
       </button>
       <Press
         shape="select"
-        word="Several"
-        says="Several: tap clips, or drag a box around them"
+        word="Select"
+        says="Select: tap clips, or drag a box around them"
         on={several}
         onClick={() => setSeveral(!several)}
       />
       <Snap says="Snap clips to" options={GRIDS} value={grid} onChange={(grid) => set({ grid })} />
-      <Press shape="draw" word="Notes" says="Open the clip's notes" disabled={none} onClick={onOpen} />
-      <Press shape="split" word="Split" says="Split at the playhead" hotkey="Ctrl E" onClick={does.split} />
-      <Delete disabled={none} onClick={does.remove} />
       <Press
         shape="duplicate"
+        word="Duplicate"
         says="Duplicate"
         hotkey="Ctrl D"
         disabled={none}
         onClick={does.duplicate}
       />
-      <Press shape="copy" says="Copy" hotkey="Ctrl C" disabled={none} onClick={does.copy} />
-      <Press shape="paste" says="Paste at the playhead" hotkey="Ctrl V" onClick={does.paste} />
-      <Press
-        shape="around"
-        says={none ? "Loop the whole song" : "Loop the chosen clips"}
-        hotkey="Ctrl L"
-        onClick={does.loop}
-      />
-      {layer && <layer.Switch />}
-      <TempoTool info={info} />
+      <Delete disabled={none} onClick={does.remove} />
+      <Rest>
+        <Press shape="draw" word="Notes" says="Open the clip's notes" disabled={none} onClick={onOpen} />
+        <Press shape="split" word="Split" says="Split at the playhead" hotkey="Ctrl E" onClick={does.split} />
+        <Press shape="copy" says="Copy" hotkey="Ctrl C" disabled={none} onClick={does.copy} />
+        <Press shape="paste" says="Paste at the playhead" hotkey="Ctrl V" onClick={does.paste} />
+        <Press
+          shape="around"
+          says={none ? "Loop the whole song" : "Loop the chosen clips"}
+          hotkey="Ctrl L"
+          onClick={does.loop}
+        />
+        {layer && <layer.Switch />}
+        <TempoTool info={info} />
+      </Rest>
     </div>
   );
 }
@@ -254,30 +217,26 @@ function Tools(props: {
       />
       <Snap says="Snap notes to" options={SNAPS} value={snap} onChange={(snap) => set({ snap })} />
       <Loop clip={clip} bar={bar} />
-      <Press
-        shape="quantise"
-        word="Quantise"
-        says={none ? "Quantise every note" : "Quantise the chosen notes"}
-        hotkey="Q"
-        disabled={!any}
-        onClick={does.quantise}
-      />
       <Delete disabled={none} onClick={() => does.remove()} />
-      <Press
-        shape="duplicate"
-        says="Duplicate"
-        hotkey="Ctrl D"
-        disabled={none}
-        onClick={does.duplicate}
-      />
-      <Press shape="copy" says="Copy" hotkey="Ctrl C" disabled={none} onClick={does.copy} />
-      <Press shape="paste" says="Paste at the playhead" hotkey="Ctrl V" onClick={does.paste} />
-      <Press
-        shape="velocity"
-        says="Show velocities"
-        on={velocity}
-        onClick={() => set({ velocity: !velocity })}
-      />
+      <Rest>
+        <Press
+          shape="quantise"
+          word="Quantise"
+          says={none ? "Quantise every note" : "Quantise the chosen notes"}
+          hotkey="Q"
+          disabled={!any}
+          onClick={does.quantise}
+        />
+        <Press shape="duplicate" says="Duplicate" hotkey="Ctrl D" disabled={none} onClick={does.duplicate} />
+        <Press shape="copy" says="Copy" hotkey="Ctrl C" disabled={none} onClick={does.copy} />
+        <Press shape="paste" says="Paste at the playhead" hotkey="Ctrl V" onClick={does.paste} />
+        <Press
+          shape="velocity"
+          says="Show velocities"
+          on={velocity}
+          onClick={() => set({ velocity: !velocity })}
+        />
+      </Rest>
     </div>
   );
 }
@@ -289,18 +248,20 @@ function useLayerOn() {
 }
 
 export function Studio({ onStart }: { onStart: () => Promise<void> }) {
-  const { connected, presets, patch, error } = useSyncExternalStore(store.subscribe, store.get);
+  const { connected, error } = useSyncExternalStore(store.subscribe, store.get);
   const complaint = useSyncExternalStore(complaints.subscribe, complaints.get);
+  const { said } = useSyncExternalStore(undoing.subscribe, undoing.get);
   const state = useSyncExternalStore(song.subscribe, song.get);
-  const playing = useSyncExternalStore(transport.subscribe, transport.get);
   const armed = useSyncExternalStore(recording.subscribe, recording.get);
   const prefs = useSettings();
-  const roomy = useWide();
+  const wide = roomy.use();
+  const full = broad.use();
+  const high = tall.use();
+  const fingers = touched.use();
   const [wanted, setView] = useState<View>("notes");
-  const view = roomy && wanted === "tracks" ? "notes" : wanted;
+  const view = wide && wanted === "tracks" ? "notes" : wanted;
+  useEffect(hush, [view]);
   const other = instrumentOf(state?.track);
-  /** Whether the synth's editor is on show, which has its own undo, presets and keyboard. */
-  const synthView = view === "sound" && !other;
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
   const [several, setSeveral] = useState(false);
@@ -311,24 +272,34 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   const opened = state?.opened;
   useEffect(() => setChosen(new Set()), [shown, open, opened]);
   useEffect(() => setPicked(new Set()), [opened]);
-  useShortcuts(synthView);
+  useShortcuts();
   useOctave(other?.octave);
   const synth = useRef<HTMLDivElement>(null);
   if (!state) return null;
   const { info, track, clip, notes } = state;
-  const { loop } = info;
   const bar = barOf(info);
   const does = view === "notes" && clip && actions(state, clip, chosen, prefs.snap, setChosen);
   const grid = prefs.grid === BAR ? bar : prefs.grid;
   const clips = clipActions(state, picked, grid, setPicked);
   const inSong = view === "song";
   const says = inSong ? describeClips(info, clips.all) : `${track?.title}: ${describe(state, chosen) || `${notes.count} note${notes.count === 1 ? "" : "s"}`}`;
+  /** The tracks have room for all they say. Beside a track's own page on a tablet, only for their names. */
+  const rail = wide && !full && !inSong;
+  // Whoever has touched them decides. Until then they are where notes are written, if there is room.
+  const usual = view === "notes" && high && (other ? wide : fingers);
+  const keys = {
+    open: prefs.keys[view] ?? usual,
+    onOpen: (open: boolean) => set({ keys: { ...prefs.keys, [view]: open } }),
+  };
+  const at = info.tracks.findIndex((t) => t.id === shown);
+  const seen =
+    said && (said.where === view || said.where === "header" || (said.where === "tracks" && wide && !rail));
   const views: [View, string][] = [
     ["song", "Song"],
     ["notes", "Notes"],
     ["sound", "Sound"],
   ];
-  if (!roomy) views.unshift(["tracks", "Tracks"]);
+  if (!wide) views.unshift(["tracks", "Tracks"]);
   const roll = (before?: ReactNode) =>
     does &&
     clip && (
@@ -391,14 +362,14 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
       )}
       <div className="desk">
         <Timeline
-          key={`${opened} ${roomy}`}
+          key={`${opened} ${wide}`}
           state={state}
           picked={picked}
           setPicked={setPicked}
           does={clips}
           grid={grid}
           several={several}
-          list={roomy ? rows : null}
+          list={wide ? rows : null}
           onOpen={() => setView("notes")}
         />
       </div>
@@ -416,119 +387,52 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
           if (e.target instanceof Element && e.target.closest("[data-tab]")) synth.current!.scrollTop = 0;
         }}
       >
-        <App key={`${opened} ${track.id}`} />
+        <App key={`${opened} ${track.id}`} inside />
       </div>
     ) : (
       <p>This version cannot play this track's instrument.</p>
     );
   return (
-    <div className="studio" data-view={view}>
-      <header>
-        <h1>
-          <Icon name="tern" />
-          <span>Tern Studio</span>
-        </h1>
-        {(roomy || view === "tracks") && <Songs />}
-        <div className="transport">
-          <button
-            type="button"
-            className="play"
-            aria-label={playing ? "Stop" : "Play"}
-            title={playing ? "Stop (Space)" : "Play (Space)"}
-            onClick={toggle}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <path d={SHAPES[playing ? "stop" : "play"]} />
-            </svg>
-          </button>
-          <Press
-            shape="record"
-            says={armed ? "Stop recording" : "Record"}
-            hotkey="R"
-            className="record"
-            on={armed}
-            onClick={record}
-          />
-          <TempoField info={info} />
-          <Press
-            shape="metronome"
-            says="Metronome"
-            hotkey="M"
-            on={prefs.metronome}
-            onClick={() => set({ metronome: !prefs.metronome })}
-          />
-          {loop && (
-            <Press
-              shape="loop"
-              says="Loop"
-              hotkey="L"
-              on={loop.on}
-              onClick={() => attempt({ type: "loop", ...loop, on: !loop.on })}
-            />
-          )}
-          <Place name="transport" track={track} />
-          {/* The synth's editor has its own of these, and of the presets below. */}
-          {!synthView && (
-            <>
-              <button
-                type="button"
-                className="quiet"
-                aria-label="Undo"
-                title="Undo (Ctrl Z)"
-                disabled={!info.undo}
-                onClick={undo}
-              >
-                <Icon name="undo" />
-              </button>
-              <button
-                type="button"
-                className="quiet"
-                aria-label="Redo"
-                title="Redo (Ctrl Y)"
-                disabled={!info.redo}
-                onClick={redo}
-              >
-                <Icon name="redo" />
-              </button>
-            </>
-          )}
-          {synthView && !roomy && <span className="which">{track?.title}</span>}
-        </div>
-        <div className="views" role="group" aria-label="Show">
-          {views.map(([name, says]) => (
-            <button key={name} type="button" aria-pressed={view === name} onClick={() => setView(name)}>
-              {says}
-            </button>
-          ))}
-        </div>
-        {(roomy ? !synthView : view === "tracks") &&
-          (track && other ? (
-            <other.Picker track={track} />
-          ) : (
-            <Presets key={`${opened} ${shown}`} presets={presets} patch={patch} connected={connected} />
-          ))}
-        {(roomy || view === "tracks" || view === "sound") && track && track.patch !== null && (
-          <SoundBar key={`variants ${opened} ${shown}`} track={track} />
+    <>
+      {/* Nothing behind the cover is to take the focus. */}
+      <div className="studio" data-view={view} data-synth={view === "sound" && !other} inert={!connected}>
+        <Header info={info} track={track} view={view} views={views} setView={setView} />
+        {complaint || error ? (
+          <p className="toast error" role="alert">
+            {complaint || error}
+          </p>
+        ) : (
+          said &&
+          !seen && (
+            <p className="toast" role="status">
+              {said.text}
+            </p>
+          )
         )}
-        <Place name="header" track={track} />
-        {!synthView && <MidiButton />}
-      </header>
-      {/* The synth's editor shows its own errors. */}
-      {(complaint || (error && !synthView)) && (
-        <p className="toast error" role="alert">
-          {complaint || error}
-        </p>
-      )}
-      <Place name="panel" track={track} />
-      <div className="rooms">
-        {(roomy || view === "tracks") && <Tracks tracks={info.tracks} chosen={shown ?? 0} rows={rows} roof={roofOf(info)} />}
-        {view !== "tracks" && (
-          <div className="work">{view === "sound" ? sound : inSong ? arrangement : written}</div>
-        )}
-      </div>
-      {!synthView && (
-        <>
-          {track && other ? <other.Keys track={track} /> : <Piano />}
+        <Place name="panel" track={track} />
+        <div className="rooms">
+          {(wide || view === "tracks") && (
+            <div className="side">
+              {!wide && <Songs />}
+              <Tracks
+                tracks={info.tracks}
+                chosen={shown ?? 0}
+                rows={rows}
+                roof={wide && !rail ? roofOf(info) : 0}
+                rail={rail}
+              />
+            </div>
+          )}
+          {view !== "tracks" && (
+            <div className="work">
+              {track && !inSong && <TrackBar track={track} opened={state.opened} hue={hueOf(at)} />}
+              {track && view === "sound" && <Chain track={track} />}
+              {view === "sound" ? sound : inSong ? arrangement : written}
+            </div>
+          )}
+        </div>
+        <div className="foot">
+          {track && other ? <other.Keys track={track} {...keys} /> : <Piano {...keys} />}
           <footer>
             <span role="status">
               {armed ? "Recording. " : ""}
@@ -539,14 +443,16 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
                 (layer?.hint ?? "Double-click to add or open a clip. Drag an end to repeat it.")
               ) : other ? (
                 <other.Hint view={view} />
+              ) : view === "sound" ? (
+                "Play with A to K."
               ) : (
                 "Play with A to K. Ctrl and wheel to zoom."
               )}
             </span>
           </footer>
-        </>
-      )}
+        </div>
+      </div>
       {!connected && <Start onStart={onStart} />}
-    </div>
+    </>
   );
 }

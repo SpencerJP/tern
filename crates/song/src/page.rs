@@ -61,11 +61,10 @@ pub struct SongInfo {
     #[serde(rename = "loop")]
     cycle: Option<LoopInfo>,
     tracks: Vec<TrackInfo>,
-    undo: bool,
-    redo: bool,
-    /// Whether what `undo` and `redo` would do is to change a track's variations.
-    undo_turns: bool,
-    redo_turns: bool,
+    /// The numbers of the steps that `undo` and `redo` would do next, or 0 for none. Later steps
+    /// have a higher one.
+    undo: u32,
+    redo: u32,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -217,10 +216,8 @@ fn info(editor: &Editor) -> SongInfo {
             .cycle
             .map(|Cycle { start, end, on }| LoopInfo { start, end, on }),
         tracks: tracks.collect(),
-        undo: editor.can_undo(),
-        redo: editor.can_redo(),
-        undo_turns: editor.turns().0,
-        redo_turns: editor.turns().1,
+        undo: editor.next().0,
+        redo: editor.next().1,
     }
 }
 
@@ -501,7 +498,7 @@ mod tests {
         );
         let reply = said(song_edit());
         assert!(reply.contains(r#""ids":[3],"tracks":[1]"#), "{reply}");
-        assert!(reply.contains(r#""undo":true"#), "{reply}");
+        assert!(reply.contains(r#""undo":1"#), "{reply}");
 
         assert_eq!(song_notes(2), 28);
         let len = song_played(1);

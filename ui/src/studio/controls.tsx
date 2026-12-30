@@ -1,6 +1,9 @@
 // Small parts that several of the studio's panels are made of.
 
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
+
+/** Whether what is drawn is in a menu, where a button says in words what it does. */
+export const InMenu = createContext(false);
 
 /** A number to type, or to step with the arrows. */
 export function Field(props: {
@@ -62,6 +65,13 @@ export const SHAPES = {
   automation: "M3 18l5-9 6 5 7-10M8 9h.01M14 14h.01",
   tempo: "M6 3v18M6 4h12l-3 4 3 4H6",
   wave: "M3 12h2l2-7 4 15 3-11 2 5h5",
+  light: "M13 2L5 14h6l-1 8 8-12h-6l1-8Z",
+  up: "M12 19V5M6 11l6-6 6 6",
+  down: "M12 5v14M6 13l6 6 6-6",
+  freeze: "M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17",
+  remove: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
+  add: "M12 5v14M5 12h14",
+  clear: "M6 6l12 12M18 6L6 18",
   zoom: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.5 15.5L21 21M8 10.5h5",
   point: "M3 17l7-7 11 5M10 10h.01M17 3v6M14 6h6",
 };
@@ -79,6 +89,7 @@ export function Press(props: {
   onClick: () => void;
 }) {
   const { shape, says, hotkey, word, on, className = "", disabled, onClick } = props;
+  const words = useContext(InMenu);
   return (
     <button
       type="button"
@@ -92,7 +103,8 @@ export function Press(props: {
       <svg className="icon" viewBox="0 0 24 24" aria-hidden>
         <path d={SHAPES[shape]} />
       </svg>
-      {word && <span>{word}</span>}
+      {words ? <span>{says}</span> : word && <span>{word}</span>}
+      {words && hotkey && <kbd>{hotkey}</kbd>}
     </button>
   );
 }

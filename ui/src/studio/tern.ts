@@ -32,7 +32,8 @@ import { analyze, together } from "./analysis";
 import { ask, flush, listAllPresets, play, seek, sounding, stop, wholeSong, wholeTrack } from "./player";
 import { match } from "./matching";
 import { library } from "./saving";
-import { edit, notesOf, redo, song, TICKS, undo } from "./song";
+import { edit, notesOf, song, TICKS, undo } from "./song";
+import { partOfAdding, redo as redoLast, undo as undoLast } from "./undoing";
 import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename, shareSong } from "./songs";
 
 type Mix = Partial<{ name: string; gainDb: number; pan: number; mute: boolean; solo: boolean }>;
@@ -469,7 +470,11 @@ const tern = {
       edit({ type: "clips.remove", clips: added.clips.map((c) => c.id) }, true);
       try {
         setMix(added, mix, true);
-        if (preset !== undefined) await loadPreset(added.id, preset);
+        if (preset !== undefined) {
+          await loadPreset(added.id, preset);
+          await flush();
+          partOfAdding(added.id);
+        }
       } catch (error) {
         // All of it is one step.
         undo();
@@ -507,8 +512,9 @@ const tern = {
   /** A track by its ID or name. */
   track: (which: number | string) => inTurn(() => find(which)),
 
-  undo: () => inTurn(() => undo()),
-  redo: () => inTurn(() => redo()),
+  /** What was done last, in the song or to a sound. Gives what that was in words. */
+  undo: () => inTurn(() => flush().then(undoLast)),
+  redo: () => inTurn(() => flush().then(redoLast)),
 
   /** Plays from a beat. */
   play: (from = 0) =>

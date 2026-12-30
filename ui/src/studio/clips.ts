@@ -1,6 +1,7 @@
 // What can be done to clips on the timeline, for the mouse, the keyboard and the buttons alike.
 
 import { attempt, clamp, nearest } from "./actions";
+import { instrumentOf } from "./feature";
 import type { ClipInfo, NewClip, Place, SongInfo, Span } from "./generated/song";
 import { mark, playhead, transport } from "./player";
 import { choose, clipAt, notesOf, type SongState } from "./song";
@@ -123,8 +124,8 @@ export function clipActions(
       const before = to.clips.filter((c) => endOf(c) <= tick).map(endOf);
       const at = Math.max(Math.floor(tick / bar) * bar, ...before);
       const next = Math.min(...to.clips.filter((c) => c.at > tick).map((c) => c.at));
-      const loop = FRESH * bar;
-      const length = Math.min(loop, next - at);
+      const length = Math.min(FRESH * bar, next - at);
+      const loop = (instrumentOf(to)?.repeats ?? FRESH) * bar;
       const clip = { track: to.id, at, length, loop: Math.min(loop, Math.max(length, 30)), offset: 0, notes: [] };
       pick(attempt({ type: "clips.add", clips: [clip] }));
     },

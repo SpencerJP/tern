@@ -1217,6 +1217,13 @@ section.open,
 
 /* ---- Presets */
 
+/* Under a panel or a menu, for the click that puts it away. */
+.shade {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+}
+
 /* Browsing and saving each have their own panel, under the header. */
 .panel {
   position: fixed;

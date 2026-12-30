@@ -41,12 +41,6 @@
   font: var(--type-group);
 }
 
-.songs .shade {
-  position: fixed;
-  inset: 0;
-  z-index: 4;
-}
-
 .songs .files {
   display: flex;
   align-items: center;
@@ -146,17 +140,6 @@
   color: var(--text);
 }
 
-/* The track whose sound it is, where the list of them is not beside it. */
-.which {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-  font: var(--type-group);
-}
-
 /* The synth's own page, which scrolls in here and not in the window. */
 .synth {
   flex: 1;
@@ -169,21 +152,69 @@
 
 .synth > main {
   min-height: 100%;
+  padding-left: 0;
 }
 
-/* The studio's header has said it already. */
-.synth h1 {
-  display: none;
+/* Its pages, and beside them what moves its knobs, where there is room for both. */
+.synth .top {
+  margin: 0;
+  padding: 0 0 var(--space-2);
+}
+
+.synth nav {
+  margin: 0;
+}
+
+@media (min-width: 1700px) {
+  .synth .top {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+  }
 }
 
 /* ---- The tracks */
 
-.tracks {
+.side {
   flex: 0 0 240px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.side:has(.rail) {
+  flex-basis: 116px;
+}
+
+.tracks {
+  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding-bottom: var(--space-1);
+}
+
+/* Only their names, beside the work on a narrow screen. */
+.rail .track {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rail .silent .name {
+  opacity: 0.5;
+}
+
+.rail .acts .menu,
+.rail .acts .menu > button {
+  flex: 1;
+}
+
+.rail .output {
+  grid-template-columns: auto 1fr;
+}
+
+.rail .output .meter {
+  display: none;
 }
 
 .tracks ul {
@@ -282,7 +313,8 @@
   gap: var(--space-2);
 }
 
-.strip output {
+.strip output,
+.level output {
   color: var(--quiet);
   font: var(--type-hint);
   font-variant-numeric: tabular-nums;
@@ -320,7 +352,7 @@
   background: var(--danger);
 }
 
-.strip input {
+:is(.strip, .level) input {
   position: relative;
   width: 100%;
   min-width: 0;
@@ -332,7 +364,11 @@
   touch-action: pan-y;
 }
 
-.strip input::-webkit-slider-thumb {
+.level input {
+  background: linear-gradient(var(--slot), var(--slot)) center / 100% 4px no-repeat;
+}
+
+:is(.strip, .level) input::-webkit-slider-thumb {
   appearance: none;
   width: 12px;
   height: 16px;
@@ -341,7 +377,7 @@
   background: var(--text);
 }
 
-.strip input::-moz-range-thumb {
+:is(.strip, .level) input::-moz-range-thumb {
   width: 12px;
   height: 16px;
   border: 0;
@@ -365,17 +401,20 @@
   padding-bottom: var(--space-1);
 }
 
-/* Freezing and what is after it are at the other end from adding. */
-.acts > [aria-pressed] {
+/* What is done to a track is at the other end from adding one. */
+.acts > .menu {
   margin-left: auto;
 }
 
-/* As tall as what is above the timeline's rows, which the page says. */
+/* The last row, as everything goes there. */
 .output {
   flex: none;
+  min-height: var(--target);
+  margin-top: 2px;
   padding: 0 var(--space-2);
+  border-left: 3px solid var(--lifted);
   display: grid;
-  grid-template-columns: auto 1fr 32px auto;
+  grid-template-columns: auto 1fr 32px;
   align-items: center;
   gap: var(--space-2);
   color: var(--quiet);
@@ -392,27 +431,174 @@
   color: var(--danger);
 }
 
-.light {
-  min-height: var(--chip);
-  padding: 0 var(--space-2);
-  color: var(--quiet);
-  font: var(--type-group);
-}
-
-.light[aria-pressed="true"],
-.acts [aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
+/* ---- The top, in one shape whatever is on show. */
 
 .studio > header {
-  flex-wrap: wrap;
   padding: var(--space-2) 0;
 }
 
-.studio > header .presets {
-  flex: 0 1 200px;
+.studio > header .history {
   margin-left: auto;
+}
+
+/* ---- A button with the rest under it */
+
+.menu {
+  flex: none;
+  display: flex;
+}
+
+.menu > button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* Three dots. */
+.menu > button .icon:only-child {
+  width: 18px;
+  height: 18px;
+  stroke-width: 3.5;
+}
+
+.items {
+  position: fixed;
+  z-index: 5;
+  width: max-content;
+  max-width: 280px;
+  max-height: 70dvh;
+  overflow-y: auto;
+  padding: var(--space-1);
+  display: grid;
+  gap: 2px;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow:
+    var(--plate-edge),
+    var(--shadow);
+}
+
+.items button {
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-1) var(--space-3);
+  justify-content: flex-start;
+  gap: var(--space-2);
+  color: var(--text);
+  font: var(--type-label);
+  text-align: left;
+  white-space: normal;
+}
+
+.items button,
+.items .midi {
+  background: none;
+  box-shadow: none;
+}
+
+.items button span {
+  flex: 1;
+}
+
+.items [aria-pressed="true"],
+.items .midi.on {
+  color: var(--accent);
+}
+
+.items kbd {
+  color: var(--quiet);
+  font: var(--type-hint);
+}
+
+@media (pointer: coarse) {
+  .items kbd {
+    display: none;
+  }
+}
+
+/* ---- Above a track's notes and its sound */
+
+.trackbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-bottom: var(--space-2);
+  padding-left: var(--space-2);
+  border-left: 3px solid;
+}
+
+.trackbar h2 {
+  flex: 0 1 auto;
+  min-width: 48px;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-group);
+}
+
+.trackbar .presets {
+  flex: 0 1 300px;
+}
+
+.trackbar .variants {
+  margin-left: auto;
+}
+
+/* Under the header and this bar. */
+@media (min-width: 720px) {
+  .trackbar .panel {
+    top: calc(2 * var(--target) + 4 * var(--space-2));
+    left: auto;
+    max-width: calc(100vw - 116px - 3 * var(--space-3));
+  }
+
+  .trackbar .browser {
+    height: min(600px, 100dvh - 2 * var(--target) - 6 * var(--space-2));
+  }
+}
+
+@media (min-width: 1100px) {
+  .trackbar .panel {
+    max-width: calc(100vw - 240px - 3 * var(--space-3));
+  }
+}
+
+/* What the sound goes through, in order. */
+.chain {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.chain .link {
+  display: flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-small);
+  background: var(--glass);
+  box-shadow:
+    var(--slot-edge),
+    inset 0 -2px 0 var(--osc);
+  color: color-mix(in srgb, var(--osc) 75%, white);
+  font: var(--type-group);
+}
+
+.chain .level {
+  flex: 0 1 280px;
+  min-width: 180px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .transport {
@@ -500,14 +686,46 @@
   pointer-events: none;
 }
 
-.studio > footer {
-  min-height: var(--target);
+/* The button for the keys, with what is chosen beside it, or under the keys once they are open. */
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.foot footer {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
   margin: 0;
   font: var(--type-label);
 }
 
-.studio > footer button {
-  min-height: var(--target);
+.foot footer span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* There are no page tabs here for it to stand above. */
+.foot > .piano {
+  position: static;
+  margin: 0;
+  padding: 0;
+}
+
+.foot > .open {
+  flex: 1 0 100%;
+}
+
+/* What is lit is what plays or is chosen, which this is not. */
+.foot .piano-bar button[aria-expanded="true"] {
+  background: var(--cap);
+  box-shadow: var(--cap-edge);
+  color: var(--quiet);
+  text-shadow: none;
 }
 
 .press[aria-pressed="true"] {
@@ -607,12 +825,6 @@
   font: var(--type-group);
 }
 
-/* Last, so that they go under the presets where there is no room beside them. */
-.studio > header .variants {
-  order: 1;
-  margin-left: auto;
-}
-
 .variants button {
   flex: none;
   display: flex;
@@ -642,11 +854,6 @@
   color: var(--text);
 }
 
-/* There are no page tabs here for it to stand above. */
-.studio > .piano {
-  position: static;
-}
-
 /* Any smaller and a phone zooms in on the field. */
 @media (pointer: coarse) {
   .tempo input,
@@ -656,12 +863,30 @@
   }
 }
 
-@media (max-width: 719px) {
-  .studio > header {
-    flex-wrap: wrap;
+/* A tablet upright: all of the header on one row. */
+@media (max-width: 1099px) {
+  .tempo {
+    font-size: 0;
   }
 
-  .tracks {
+  .songs {
+    flex: 1 1 60px;
+  }
+
+  .studio > header .history {
+    margin-left: 0;
+  }
+
+}
+
+@media (max-width: 719px) {
+  /* Two rows: the transport, and what is on show under it. */
+  .studio > header {
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-1);
+  }
+
+  .side {
     flex: 1;
   }
 
@@ -670,60 +895,131 @@
   }
 
   .views {
-    flex: 1;
+    order: 1;
+    flex: 1 0 100%;
   }
 
   .views button {
     flex: 1;
-    /* Two more buttons share the row. */
     padding: 0 2px;
+  }
+
+  .studio > header .history {
+    margin-left: auto;
   }
 
   .synth {
     margin: 0 calc(-1 * var(--space-3));
   }
 
-  /* A row of its own, above the presets. */
-  .transport {
-    flex: 1 0 100%;
-    gap: var(--space-1);
-    justify-content: space-between;
+  .synth > main {
+    padding: 0 var(--space-3);
   }
 
-  .tempo {
-    font-size: 0;
+  /* Its pages are at the bottom, under the thumbs, and the keys above them. */
+  .studio[data-synth="true"] {
+    padding-bottom: calc(56px + env(safe-area-inset-bottom));
+  }
+
+  .transport {
+    gap: var(--space-1);
+  }
+
+  .play {
+    width: 40px;
   }
 
   /* The pictures alone, so that what acts on notes is in reach. */
-  .tools span {
+  .tools span:not(.items span) {
     display: none;
   }
 
+  .tools .bars {
+    font-size: 0;
+  }
+
   .tools select {
-    width: 72px;
+    width: 64px;
   }
 
   .songs {
-    flex: 1 1 35%;
-    order: 1;
+    flex: none;
+    margin-bottom: var(--space-2);
   }
 
-  /* On a row with the songs. */
-  .studio > header .presets {
-    flex: 1 1 55%;
-    order: 1;
-    margin: 0;
+  .trackbar {
+    gap: var(--space-1);
   }
 
-  /* A row of its own, under those. Eight of them scroll. */
-  .studio > header .variants {
-    flex: 1 0 100%;
-    order: 2;
-    margin: 0;
+  .trackbar h2 {
+    max-width: 5.5em;
   }
 
-  .variants .tab {
-    flex: 1 0 36px;
+  .trackbar .presets {
+    flex: 1 1 200px;
+  }
+
+  /* Eight of them scroll. */
+  .trackbar .variants {
+    flex: 0 1 auto;
+  }
+
+  /* With any to choose from they have a row, or the preset would lose its name. */
+  .trackbar:has(.variants .tab) {
+    flex-wrap: wrap;
+  }
+
+  .trackbar .variants:has(.tab) {
+    flex: 1 1 100%;
+  }
+
+  .reference .tools:has(> p) {
+    flex-wrap: wrap;
+  }
+
+  .reference .tools > p {
+    flex: 1 1 100%;
+    white-space: normal;
+  }
+
+  .chain .level {
+    flex: 1;
+  }
+}
+
+/* A phone on its side: a track's bar shares a row with the tools for its notes, or its chain. */
+@media (min-width: 720px) and (max-height: 479px) {
+  .studio > header {
+    padding: var(--space-1) 0;
+  }
+
+  .work:has(> .trackbar):has(> .tools, > .chain) {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr);
+    column-gap: var(--space-2);
+  }
+
+  .work > .trackbar ~ :not(.tools, .chain) {
+    grid-column: 1 / -1;
+  }
+
+  .trackbar .variants span,
+
+  .trackbar ~ .tools > button span {
+    display: none;
+  }
+
+  .trackbar ~ .tools .bars {
+    font-size: 0;
+  }
+
+  .trackbar,
+  .chain {
+    margin-bottom: var(--space-1);
+  }
+
+  .trackbar .presets {
+    flex: 0 1 220px;
   }
 }
 
@@ -761,10 +1057,9 @@
 :is(
   .transport button,
   .views button,
-  .tools button,
-  .acts button,
-  .studio > footer button:not(.piano button),
-  .output .light,
+  .tools button:not(.items button),
+  .acts button:not(.items button),
+  .menu > button,
   .track .mute,
   .track .solo,
   .songs .files button,
@@ -784,7 +1079,7 @@
     .views button,
     .tools button,
     .acts button,
-    .output .light,
+    .menu > button,
     .track .mute,
     .track .solo,
     .songs .files button,
@@ -795,7 +1090,7 @@
 }
 
 @media (hover: hover) {
-  :is(.transport button, .views button, .tools button, .acts button):not(
+  :is(.transport button, .views button, .tools button, .acts button, .menu > button):not(
       :disabled,
       [aria-pressed="true"]
     ):hover {
@@ -825,9 +1120,7 @@
 
 /* Lit solid, for what has to be seen at a glance. */
 .transport .play,
-.track .mute[aria-pressed="true"],
-.output .light[aria-pressed="true"],
-.acts button[aria-pressed="true"] {
+.track .mute[aria-pressed="true"] {
   --face: linear-gradient(
     color-mix(in srgb, var(--accent) 80%, white),
     color-mix(in srgb, var(--accent) 88%, black)
@@ -906,12 +1199,12 @@
   background: linear-gradient(var(--slot), var(--slot)) center / 100% 4px no-repeat;
 }
 
-.strip input::-webkit-slider-thumb {
+:is(.strip, .level) input::-webkit-slider-thumb {
   background: linear-gradient(#eef0f5, #9da3b0 45%, #333844 50%, #9da3b0 55%, #5d626e);
   box-shadow: 0 2px 4px #000c;
 }
 
-.strip input::-moz-range-thumb {
+:is(.strip, .level) input::-moz-range-thumb {
   background: linear-gradient(#eef0f5, #9da3b0 45%, #333844 50%, #9da3b0 55%, #5d626e);
   box-shadow: 0 2px 4px #000c;
 }

@@ -27,7 +27,8 @@ const TABS: { name: string; icon: IconName; slots: string[] }[] = [
   { name: "FX", icon: "fx", slots: [] },
 ];
 
-export function App() {
+/** `inside` is for a page that has the presets, undo, the keys and the errors itself, around this. */
+export function App({ inside = false }: { inside?: boolean }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.get);
   const { connected, params, patch, error, routes, sources, fxOrder, lfos, history, presets } =
     snapshot;
@@ -35,6 +36,7 @@ export function App() {
   const [chosen, setChosen] = useState({ osc: "osc1", env: "env1", lfo: "lfo1" });
   // In the plugin window these keys belong to Live.
   useEffect(() => {
+    if (inside) return;
     const keys = (e: KeyboardEvent) => {
       if (window.ipc || !(e.ctrlKey || e.metaKey) || e.target instanceof HTMLInputElement) return;
       const key = e.key.toLowerCase();
@@ -112,34 +114,38 @@ export function App() {
     <main data-page={tab}>
       <div className="top">
         <header>
-          <h1>
-            <Icon name="tern" />
-            <span>{plugin.product}</span>
-          </h1>
-          <Presets presets={presets} patch={patch} connected={connected} />
-          <MidiButton />
-          <div className="history">
-            <button
-              type="button"
-              className="quiet"
-              aria-label="Undo"
-              title={`Undo${undoKeys[0]}`}
-              disabled={!history.undo}
-              onClick={undo}
-            >
-              <Icon name="undo" />
-            </button>
-            <button
-              type="button"
-              className="quiet"
-              aria-label="Redo"
-              title={`Redo${undoKeys[1]}`}
-              disabled={!history.redo}
-              onClick={redo}
-            >
-              <Icon name="redo" />
-            </button>
-          </div>
+          {!inside && (
+            <>
+              <h1>
+                <Icon name="tern" />
+                <span>{plugin.product}</span>
+              </h1>
+              <Presets presets={presets} patch={patch} connected={connected} />
+              <MidiButton />
+              <div className="history">
+                <button
+                  type="button"
+                  className="quiet"
+                  aria-label="Undo"
+                  title={`Undo${undoKeys[0]}`}
+                  disabled={!history.undo}
+                  onClick={undo}
+                >
+                  <Icon name="undo" />
+                </button>
+                <button
+                  type="button"
+                  className="quiet"
+                  aria-label="Redo"
+                  title={`Redo${undoKeys[1]}`}
+                  disabled={!history.redo}
+                  onClick={redo}
+                >
+                  <Icon name="redo" />
+                </button>
+              </div>
+            </>
+          )}
           <nav aria-label="Pages">
             {TABS.map(({ name, icon }) => (
               <button
@@ -155,17 +161,19 @@ export function App() {
             ))}
           </nav>
           {/* When all is well, a light says so. The words are there for a screen reader. */}
-          <span
-            className={connected ? "status on" : "status"}
-            role="status"
-            title={connected ? "Connected to the synth" : undefined}
-          >
-            <span>{connected ? "Connected" : "Not connected"}</span>
-          </span>
+          {!inside && (
+            <span
+              className={connected ? "status on" : "status"}
+              role="status"
+              title={connected ? "Connected to the synth" : undefined}
+            >
+              <span>{connected ? "Connected" : "Not connected"}</span>
+            </span>
+          )}
         </header>
         <Sources sources={sources} changed={changed} onOpen={open} />
       </div>
-      {error && (
+      {error && !inside && (
         <p className="toast error" role="alert">
           {error}
         </p>
@@ -241,33 +249,35 @@ export function App() {
         )}
       </div>
       <Tips />
-      {!window.ipc && <Piano />}
-      <footer>
-        {window.ipc ? (
+      {!window.ipc && !inside && <Piano />}
+      {!inside && (
+        <footer>
+          {window.ipc ? (
+            <span>
+              Window size
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => tellWindow({ type: "resize", width: 900, height: 560 })}
+              >
+                Normal
+              </button>
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => tellWindow({ type: "resize", width: 1200, height: 750 })}
+              >
+                Large
+              </button>
+            </span>
+          ) : (
+            <span className="keys">Play with A to K, black keys above. Z and X change octave.</span>
+          )}
           <span>
-            Window size
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => tellWindow({ type: "resize", width: 900, height: 560 })}
-            >
-              Normal
-            </button>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => tellWindow({ type: "resize", width: 1200, height: 750 })}
-            >
-              Large
-            </button>
+            {plugin.branch} {plugin.commit}
           </span>
-        ) : (
-          <span className="keys">Play with A to K, black keys above. Z and X change octave.</span>
-        )}
-        <span>
-          {plugin.branch} {plugin.commit}
-        </span>
-      </footer>
+        </footer>
+      )}
     </main>
   );
 }

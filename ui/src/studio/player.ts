@@ -139,6 +139,17 @@ function show(track: number) {
   old.onclose?.();
 }
 
+type HearHistory = (track: number, undo: number, redo: number) => void;
+let historyHeard: HearHistory | undefined;
+
+/** Hears of the steps that a track's synth would undo and redo next, by their numbers, or 0. */
+export function hearHistory(listener: HearHistory) {
+  historyHeard = listener;
+}
+
+/** Has a track's synth undo or redo what was done to its sound. */
+export const stepIn = (track: number, again: boolean) => send(track, { type: again ? "redo" : "undo" });
+
 const touching = new Set<(track: number, key: string) => void>();
 
 /** Hears of each control that someone takes hold of: "volume", "pan" or a parameter's ID. */
@@ -210,7 +221,7 @@ export const audioLoad = {
 function takeLoad({ share, late }: Load) {
   lateFor = late && playing ? lateFor + 1 : 0;
   if (lateFor === LATE_SECONDS) {
-    complain("this device cannot keep up: freeze a track, or turn on Light");
+    complain("this device cannot keep up: freeze a track, or turn on Low CPU under More");
   }
   load = { share, late };
   for (const listener of weighing) listener();
@@ -528,6 +539,10 @@ function take(message: FromWorklet) {
       if (line.includes('"type":"presets"')) presetList = line;
       if (answered(line)) continue;
       heedPreset(message.track, line);
+      if (line.includes('"type":"history"')) {
+        const { undo, redo } = JSON.parse(line) as { undo: number; redo: number };
+        historyHeard?.(message.track, undo, redo);
+      }
       if (line && message.track === link.track) link.onmessage?.({ data: line });
     }
   } else if (message.kind === "warnings") {

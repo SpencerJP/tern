@@ -175,11 +175,12 @@ tempo: Array<Tempo>,
 /**
  * Beats in a bar, and which note is one.
  */
-beats: number, unit: number, loop: LoopInfo | null, tracks: Array<TrackInfo>, undo: boolean, redo: boolean, 
+beats: number, unit: number, loop: LoopInfo | null, tracks: Array<TrackInfo>, 
 /**
- * Whether what `undo` and `redo` would do is to change a track's variations.
+ * The numbers of the steps that `undo` and `redo` would do next, or 0 for none. Later steps
+ * have a higher one.
  */
-undo_turns: boolean, redo_turns: boolean, };
+undo: number, redo: number, };
 
 export type SongReply = { 
 /**

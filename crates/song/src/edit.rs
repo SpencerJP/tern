@@ -12,8 +12,8 @@ use ts_rs::TS;
 
 use crate::document::{
     Clip, Content, Cycle, FASTEST, Id, Instrument, LONGEST, LOUDEST, Lane, MOST_TEMPOS,
-    MOST_TRACKS, Note, Pattern, Point, QUIETEST, SHORTEST_LOOP, SLOWEST, Song, Target, Tempo,
-    Track,
+    MOST_TRACKS, Note, Pattern, Point, QUIETEST, SHORTEST_LOOP, SLOWEST, Song, TICKS, Target,
+    Tempo, Track,
 };
 use crate::document::{MOST_SWING, STRAIGHT, certain, is_certain, is_unshifted};
 use crate::pads::{Pad, settle_pads};
@@ -369,6 +369,8 @@ impl Change {
 
 /// A change, and whether undoing it also undoes the one before.
 struct Step {
+    /// Later ones have a higher one.
+    number: u32,
     change: Change,
     joined: bool,
 }
@@ -396,6 +398,8 @@ pub struct Editor {
     called: HashMap<String, String>,
     done: VecDeque<Step>,
     undone: Vec<Step>,
+    /// How many steps there have been.
+    made: u32,
 }
 
 /// Whether a track can have these, playing this one.
@@ -458,6 +462,7 @@ impl Editor {
             called: HashMap::new(),
             done: VecDeque::new(),
             undone: Vec::new(),
+            made: 0,
         }
     }
 
@@ -495,10 +500,10 @@ impl Editor {
         tracks.filter(|(_, v)| !v.is_empty()).collect()
     }
 
-    /// Whether the next thing to undo, and to redo, is a change of variations.
-    pub fn turns(&self) -> (bool, bool) {
-        let turn = |s: Option<&Step>| s.is_some_and(|s| matches!(s.change, Change::Sounds { .. }));
-        (turn(self.done.back()), turn(self.undone.last()))
+    /// The numbers of the steps to undo and to redo next, or 0 for none.
+    pub fn next(&self) -> (u32, u32) {
+        let number = |step: Option<&Step>| step.map_or(0, |s| s.number);
+        (number(self.done.back()), number(self.undone.last()))
     }
 
     pub fn song(&self) -> &Song {
@@ -738,6 +743,11 @@ impl Editor {
                 let mut track = Box::new(Track::new(id, id + 1, String::new()));
                 if let Some(mut pads) = pads {
                     settle_pads(&mut pads)?;
+                    // A beat is a bar long as a rule, and its steps show one.
+                    if let Content::Notes(pattern) = &mut track.clips[0].content {
+                        pattern.cycle =
+                            self.song.meter.first().map_or(4 * TICKS, crate::Meter::bar);
+                    }
                     track.instrument = Instrument::Drums { pads };
                 }
                 self.song.next_id = after;
@@ -778,7 +788,9 @@ impl Editor {
             ..Done::default()
         };
         if !change.is_empty() {
+            let end = self.end();
             self.apply(&change, &mut done);
+            let after = self.end();
             self.undone.clear();
             // A slider sends every place it passes. Only where it ends is worth keeping.
             if joined
@@ -787,17 +799,45 @@ impl Editor {
             {
                 return Ok(done);
             }
-            if self.done.len() == STEPS {
-                self.done.pop_front();
-                // Not the end of a step without its beginning.
-                while self.done.front().is_some_and(|s| s.joined) {
-                    self.done.pop_front();
-                }
+            self.push(change, joined);
+            // The loop goes on being all of the song, until someone has it be a part.
+            if let Some(from) = self.song.cycle
+                && after != end
+                && after >= SHORTEST_LOOP
+                && from.start == 0
+                && (from.end == end || end == 0)
+            {
+                let to = Some(Cycle { end: after, ..from });
+                let from = Some(from);
+                let change = Change::Loop { from, to };
+                self.apply(&change, &mut done);
+                self.push(change, true);
             }
-            let joined = joined && !self.done.is_empty();
-            self.done.push_back(Step { change, joined });
         }
         Ok(done)
+    }
+
+    fn push(&mut self, change: Change, joined: bool) {
+        if self.done.len() == STEPS {
+            self.done.pop_front();
+            // Not the end of a step without its beginning.
+            while self.done.front().is_some_and(|s| s.joined) {
+                self.done.pop_front();
+            }
+        }
+        let joined = joined && !self.done.is_empty();
+        self.made += 1;
+        self.done.push_back(Step {
+            number: self.made,
+            change,
+            joined,
+        });
+    }
+
+    /// Where the last clip ends, or 0.
+    fn end(&self) -> u32 {
+        let clips = self.song.tracks.iter().flat_map(|t| &t.clips);
+        clips.map(Clip::end).max().unwrap_or(0)
     }
 
     /// Takes out the change at `out`, and puts one at `at` if there is a `bpm`.
@@ -1355,6 +1395,48 @@ mod tests {
     }
 
     #[test]
+    fn the_loop_follows_the_end_of_the_song_until_someone_sets_it() {
+        let mut editor = editor();
+        let cycle = |editor: &Editor| editor.song().cycle.map(|c| (c.start, c.end));
+        let copy = |at| Edit::CopyClips {
+            clips: vec![Place {
+                clip: CLIP,
+                track: 1,
+                at,
+            }],
+        };
+        let whole = editor.song().tracks[0].clips[0].length;
+        editor.edit(copy(whole)).unwrap();
+        assert_eq!(cycle(&editor), Some((0, 2 * whole)));
+        // One step with what made the song longer.
+        editor.undo();
+        assert_eq!(cycle(&editor), Some((0, whole)));
+        assert!(!editor.can_undo());
+        editor.redo();
+        assert_eq!(cycle(&editor), Some((0, 2 * whole)));
+        let part = Edit::Loop {
+            start: 0,
+            end: whole,
+            on: true,
+        };
+        editor.edit(part).unwrap();
+        editor.edit(copy(2 * whole)).unwrap();
+        assert_eq!(cycle(&editor), Some((0, whole)));
+    }
+
+    #[test]
+    fn a_new_drum_clip_repeats_one_bar() {
+        let mut editor = editor();
+        let pads = Some(Vec::new());
+        editor.edit(Edit::AddTrack { after: None, pads }).unwrap();
+        let clip = &editor.song().tracks[1].clips[0];
+        let Content::Notes(pattern) = &clip.content else {
+            unreachable!()
+        };
+        assert_eq!((clip.length, pattern.cycle), (4 * 3840, 3840));
+    }
+
+    #[test]
     fn joined_edits_are_undone_and_done_again_as_one() {
         let mut editor = editor();
         let add = |at| Edit::AddNotes {
@@ -1448,7 +1530,7 @@ mod tests {
         let both = [of("A", "a"), of("B", "b")];
         let file = serde_json::to_string(editor.song()).unwrap();
         assert_eq!(editor.edit(turn("b", &both)).unwrap().sounds, [1]);
-        assert_eq!(editor.turns(), (true, false));
+        assert_eq!(editor.next(), (1, 0));
         editor.edit(call("Tuned")).unwrap();
         assert_eq!(sound(&editor), is("b", "Tuned"));
         // The one in use is all that a file has.

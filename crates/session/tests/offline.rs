@@ -100,10 +100,7 @@ fn edits_undo_and_presets_work_and_every_client_hears_of_them() {
     let history = |undo, redo| ServerMessage::History { undo, redo };
 
     ask(r#"{"seq":1,"type":"set","id":"master.gain","value":-6}"#, 1);
-    assert_eq!(
-        session.changes(&mut listener),
-        [gain(-6.0), history(true, false)]
-    );
+    assert_eq!(session.changes(&mut listener), [gain(-6.0), history(1, 0)]);
     assert_eq!(session.changes(&mut listener), []);
     ask(r#"{"seq":2,"type":"preset.save","name":"Soft"}"#, 2);
     // A second edit, long enough after the first to be its own step.
@@ -118,7 +115,7 @@ fn edits_undo_and_presets_work_and_every_client_hears_of_them() {
             ServerMessage::Patch {
                 name: "Soft".into()
             },
-            history(true, true)
+            history(1, 2)
         ]
     );
     ask(
@@ -126,7 +123,7 @@ fn edits_undo_and_presets_work_and_every_client_hears_of_them() {
         9,
     );
     ask(r#"{"seq":6,"type":"preset.load","name":"Soft"}"#, 10);
-    assert_eq!(session.changes(&mut listener), [history(true, false)]);
+    assert_eq!(session.changes(&mut listener), [history(4, 0)]);
     let get = ask(r#"{"seq":7,"type":"get","id":"master.gain"}"#, 11);
     assert!(matches!(get, ServerMessage::Value { value, .. } if value == -6.0));
 }

@@ -16,10 +16,11 @@ export type View = "tracks" | "song" | "notes" | "sound";
  * - `tracks`: after the button that adds a track
  * - `transport`: after the loop
  * - `sound`: in the bar beside the preset
- * - `header`: at its end
+ * - `chain`: in the sound's chain, between the instrument and the volume
+ * - `header`: in its menu, where a `Press` says in words what it does
  * - `panel`: across the page, under the header
  */
-export type PlaceName = "tracks" | "transport" | "sound" | "header" | "panel";
+export type PlaceName = "tracks" | "transport" | "sound" | "chain" | "header" | "panel";
 
 /** `order` counts among the parts of one place. */
 export type Part = { place: PlaceName; order?: number; Part: ComponentType<{ track: TrackInfo | undefined }> };
@@ -27,11 +28,15 @@ export type Part = { place: PlaceName; order?: number; Part: ComponentType<{ tra
 /** How the tracks of a kind of instrument are shown, for any but the synth. */
 export type InstrumentView = {
   shows: (track: TrackInfo) => boolean;
+  /** What to call it. */
+  name: string;
+  /** How many bars of a new clip repeat. Without it, all do. */
+  repeats?: number;
   /** Where the computer's keys play. */
   octave: number;
   /** In place of the presets, the piano, and the synth's editor. */
   Picker: ComponentType<{ track: TrackInfo }>;
-  Keys: ComponentType<{ track: TrackInfo }>;
+  Keys: ComponentType<{ track: TrackInfo; open: boolean; onOpen: (open: boolean) => void }>;
   Sound: ComponentType<{ track: TrackInfo }>;
   /** `roll` is the piano roll of the clip, with something before its other tools. */
   Notes: ComponentType<{ state: SongState; clip: ClipInfo; roll: (before: ReactNode) => ReactNode }>;

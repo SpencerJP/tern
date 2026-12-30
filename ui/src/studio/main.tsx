@@ -13,6 +13,7 @@ import { followKeys } from "./record";
 import { loadCode } from "./song";
 import { openLast, openLinked, saying } from "./songs";
 import { Studio } from "./Studio";
+import { followSteps } from "./undoing";
 import { installTern } from "./tern";
 import "./studio.css";
 
@@ -22,6 +23,7 @@ addGuides(features);
 async function openSaved() {
   await loadCode();
   followSong();
+  followSteps();
   followFrozen();
   for (const { start } of features) start?.();
   followMatched((error) => complain(`could not match: ${saying(error)}`));

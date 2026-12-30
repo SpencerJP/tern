@@ -93,7 +93,7 @@ pub struct Connection {
     params: Vec<ParamInfo>,
     name: String,
     version: u64,
-    history: (bool, bool),
+    history: (u32, u32),
     live: Vec<(usize, f32)>,
     heads: Vec<Head>,
 }
@@ -131,7 +131,7 @@ impl Session {
             params: self.target.params(),
             name: self.target.patch_name(),
             version: self.version(),
-            history: (false, false),
+            history: (0, 0),
             live: Vec::new(),
             heads: Vec::new(),
         }
@@ -169,7 +169,7 @@ impl Session {
     pub fn changes(&self, client: &mut Connection) -> Vec<ServerMessage> {
         let mut news = Vec::new();
         // Read first and told last, so a client hears of a change before it can be undone.
-        let history = self.history().available();
+        let history = self.history().next();
         let name = self.target.patch_name();
         if name != client.name {
             client.name.clone_from(&name);

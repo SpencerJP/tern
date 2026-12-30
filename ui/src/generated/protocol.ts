@@ -79,7 +79,7 @@ fx_order: Array<string>,
 /**
  * Every modulation source's name.
  */
-sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, fx_order: Array<string>, } | { "type": "history", undo: boolean, redo: boolean, } | { "type": "presets", seq: number, names: Array<string>, 
+sources: Array<string>, } | { "type": "modulation", routes: Array<RouteInfo>, lfos: Array<LfoInfo>, fx_order: Array<string>, } | { "type": "history", undo: number, redo: number, } | { "type": "presets", seq: number, names: Array<string>, 
 /**
  * By preset name, for those with any.
  */

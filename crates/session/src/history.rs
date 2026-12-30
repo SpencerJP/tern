@@ -54,8 +54,10 @@ pub enum Group {
 
 #[derive(Default)]
 pub struct History {
-    done: Vec<Edit>,
-    undone: Vec<Edit>,
+    /// Each with its number. Later ones have a higher one.
+    done: Vec<(u32, Edit)>,
+    undone: Vec<(u32, Edit)>,
+    made: u32,
     last: Option<(Group, Duration)>,
 }
 
@@ -69,7 +71,7 @@ impl History {
             *last == group && (matches!(group, Group::Gesture(_)) || now.saturating_sub(*at) < JOIN)
         });
         match self.done.last_mut() {
-            Some(top) if joins => {
+            Some((_, top)) if joins => {
                 top.join(edit);
                 // Dragged back to where it started, so there is nothing to undo.
                 if top.is_empty() {
@@ -78,7 +80,10 @@ impl History {
                     return;
                 }
             }
-            _ => self.done.push(edit),
+            _ => {
+                self.made += 1;
+                self.done.push((self.made, edit));
+            }
         }
         if self.done.len() > DEPTH {
             self.done.remove(0);
@@ -89,22 +94,23 @@ impl History {
 
     /// The step to reverse, which then becomes the one to redo.
     pub fn undo(&mut self) -> Option<Edit> {
-        let edit = self.done.pop()?;
-        self.undone.push(edit.clone());
+        let step = self.done.pop()?;
         self.last = None;
-        Some(edit)
+        self.undone.push(step.clone());
+        Some(step.1)
     }
 
     pub fn redo(&mut self) -> Option<Edit> {
-        let edit = self.undone.pop()?;
-        self.done.push(edit.clone());
+        let step = self.undone.pop()?;
         self.last = None;
-        Some(edit)
+        self.done.push(step.clone());
+        Some(step.1)
     }
 
-    /// Whether there is something to undo, and to redo.
-    pub fn available(&self) -> (bool, bool) {
-        (!self.done.is_empty(), !self.undone.is_empty())
+    /// The numbers of the steps to undo and to redo next, or 0 for none.
+    pub fn next(&self) -> (u32, u32) {
+        let top = |steps: &[(u32, Edit)]| steps.last().map_or(0, |(number, _)| *number);
+        (top(&self.done), top(&self.undone))
     }
 }
 
@@ -134,7 +140,7 @@ mod tests {
         let step = history.undo().unwrap();
         assert_eq!(step.params["a"], (0.0, 2.0));
         assert_eq!(step.params["b"], (5.0, 6.0));
-        assert_eq!(history.available(), (false, true));
+        assert_eq!(history.next(), (0, 1));
     }
 
     #[test]
@@ -147,7 +153,12 @@ mod tests {
         assert_eq!(history.undo().unwrap().params["a"], (2.0, 3.0));
         assert_eq!(history.undo().unwrap().params["a"], (0.0, 2.0));
         assert!(history.undo().is_none());
+        assert_eq!(history.next(), (0, 1));
         assert_eq!(history.redo().unwrap().params["a"], (0.0, 2.0));
+        assert_eq!(history.next(), (1, 2));
+        // A number is never used again, though its step is gone.
+        history.record(set("a", 2.0, 4.0), kind("a"), start + JOIN * 9);
+        assert_eq!(history.next(), (3, 0));
     }
 
     #[test]
@@ -157,11 +168,11 @@ mod tests {
         history.record(set("a", 0.0, 1.0), kind("a"), now);
         history.undo();
         history.record(set("b", 0.0, 0.0), kind("b"), now);
-        assert_eq!(history.available(), (false, true));
+        assert_eq!(history.next(), (0, 1));
         history.record(set("b", 0.0, 1.0), kind("b"), now);
-        assert_eq!(history.available(), (true, false));
+        assert_eq!(history.next(), (2, 0));
         // Back to the start within the same drag.
         history.record(set("b", 1.0, 0.0), kind("b"), now);
-        assert_eq!(history.available(), (false, false));
+        assert_eq!(history.next(), (0, 0));
     }
 }

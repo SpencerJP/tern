@@ -46,8 +46,8 @@ function useStrikes() {
   return { down, strike, lift };
 }
 
-export function Pads({ pads }: { pads: readonly Pad[] }) {
-  const [open, setOpen] = useState(() => window.matchMedia("(min-width: 720px) and (min-height: 700px)").matches);
+export function Pads(props: { pads: readonly Pad[]; open: boolean; onOpen: (open: boolean) => void }) {
+  const { pads, open, onOpen } = props;
   const [full, setFull] = useState(false);
   const chosen = usePad(pads);
   const { down, strike, lift } = useStrikes();
@@ -94,7 +94,7 @@ export function Pads({ pads }: { pads: readonly Pad[] }) {
     <div className={`padroom${open ? " open" : ""}${full ? " full" : ""}`} ref={whole}>
       <div className="piano-bar">
         {!full && (
-          <button type="button" className="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button type="button" className="quiet" aria-expanded={open} onClick={() => onOpen(!open)}>
             {open ? "Hide pads" : "Show pads"}
           </button>
         )}

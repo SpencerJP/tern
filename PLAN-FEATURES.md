@@ -44,7 +44,8 @@ The same files take most of it: `studio.css` (1,514 lines), `player.ts` (848), `
 1. **The song format goes to 4** (needed by F1). Songs of formats 1 to 3 open as before. An older Studio would refuse a song of format 4 instead of dropping its effects silently. There is no way to have effects without this.
 2. **What to call them.** The synth has an FX tab, and a track would have effects too. I suggest "FX" stays the synth's and is saved in the preset, while the track's are "Effects" and saved in the song. The review should test whether that is clear enough.
 3. **Sends and return tracks.** I left them for later (F5). Per-track effects, a sidechain and effects on the output cover pumping bass and a limiter. One reverb shared by many tracks is what needs sends.
-4. **Undo.** U1 found that Undo ignores the tracks while Sound is open. The proposal is one button that undoes whatever changed last ([docs/ux-review.md](docs/ux-review.md)).
+
+Decided on 2026-12-31: **one Undo**, which undoes whatever changed last, in the song or in a sound.
 
 Decided on 2026-12-30: **layout C**, with a track's chain in Sound: Synth › its effects › volume, and the chosen link opens below.
 
@@ -163,7 +164,7 @@ ui/src/studio/      the core: song, player, settings, transport, shell
 One at a time, each with `check`, `test`, `alone` and the page tests passing.
 
 ### U1. Review
-**Status, 2026-12-30:** done, in [docs/ux-review.md](docs/ux-review.md), with three layouts to choose from in [docs/prototypes/studio-layout.html](docs/prototypes/studio-layout.html). Layout C was chosen. How Undo behaves waits for a decision.
+**Status, 2026-12-30:** done, in [docs/ux-review.md](docs/ux-review.md), with three layouts to choose from in [docs/prototypes/studio-layout.html](docs/prototypes/studio-layout.html). Layout C was chosen.
 
 Output: a list of findings by severity, and mock-ups of a new layout for you to choose from. No code changes. I look at desktop, tablet and phone, by mouse, finger and keyboard, through five tasks: a first beat, a bass line, arranging, mixing, and changing a sound.
 
@@ -210,6 +211,27 @@ The general pair in `Source`, named messages, and `Track::render` in two halves.
 ### U2. The new layout
 What you chose in U1, now a matter of moving places around. Includes the empty place for effects.
 **Done when** the five tasks from U1 go better than before, step by step.
+
+**Status, 2026-12-31:** built. The five tasks at the same three sizes, old and new pages side by side:
+
+| | Before | After |
+|---|---|---|
+| Things to press that were off screen | Automation, on tablet and phone | None |
+| Drum step on an upright tablet | 15 px wide | 29 px |
+| Piano roll on an upright tablet | 470 px wide | 656 px |
+| Piano roll on a phone on its side | 66 px high | 266 px |
+| Duplicated clips are heard | No, the loop stayed on 4 bars | Yes, the loop follows |
+| Presses, desktop (beat, bass, arrange, mix, sound) | 14, 9, 6, 7, 6 | 14, 9, 6, 7, 7 |
+| Presses, tablet | 14, 9, 7, 7, 6 | 15, 10, 7, 7, 7 |
+| Presses, phone | 16, 10, 7, 8, 6 | 16, 10, 7, 8, 7 |
+
+So the gain is in what can be seen and hit, not in fewer presses. The one more in Sound opens the reference, now under
+the three dots. On a tablet, adding a track beside Notes or Sound takes one more, as only the names are there. The
+roll on an upright phone is 352 px high, 32 less than before, since the preset now has a row there.
+
+- **The empty place is `chain`,** between a track's instrument and its volume, on Sound. Output has its row in the track list but nothing to open yet: that comes with its effects in F3.
+- **One Undo** orders the steps of the song and of each synth by when they were made. A synth's history now says the number of its next step in place of yes or no; the synth's own page shows the same as before.
+- **Left for later:** knobs for drums (finding 14, with F1), a new song's silent synth track, and the two drawings from the agents' trial.
 
 ### F1. Effects on a track
 Song format 4, the chain, the panel, automation of effects, commands. Tests first for: nothing changes without effects, no allocation, no clicks when adding, removing and reordering, tails in bounced files, undo.

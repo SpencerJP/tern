@@ -9,10 +9,6 @@
   min-width: 10em;
 }
 
-.studio > header .kit {
-  margin-left: auto;
-}
-
 .kit select,
 .padsound select,
 .padsound .setting input:not([type="range"]),
@@ -335,6 +331,13 @@
   }
 }
 
+/* A tablet upright: the names give way to the steps. */
+@media (max-width: 1099px) {
+  .steps {
+    --names: 164px;
+  }
+}
+
 /* A phone held upright: the chosen pad's steps alone, four to a row, under a button for each pad. */
 @media (max-width: 719px) {
   .steps {
@@ -395,10 +398,8 @@
     min-height: 56px;
   }
 
-  .studio > header .kit {
-    flex: 1 1 55%;
-    order: 1;
-    margin: 0;
+  .kit {
+    flex: 1;
   }
 
   .kit select {
@@ -437,10 +438,6 @@
 
   .padroom:not(.full) .pads button {
     min-height: 56px;
-  }
-
-  .studio > header .kit {
-    flex: none;
   }
 
   .kit select {

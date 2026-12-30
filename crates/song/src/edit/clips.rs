@@ -807,7 +807,9 @@ mod tests {
                     songs.push(same(&editor));
                 }
             }
-            assert_eq!(editor.done.len() - start, songs.len() - 1);
+            // The loop follows the end of the song as part of the same step.
+            let steps = editor.done.iter().skip(start).filter(|s| !s.joined);
+            assert_eq!(steps.count(), songs.len() - 1);
             for song in songs.iter().rev().skip(1) {
                 editor.undo();
                 assert_eq!(same(&editor), *song);

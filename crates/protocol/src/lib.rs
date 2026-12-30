@@ -211,9 +211,10 @@ pub enum ServerMessage {
         lfos: Vec<LfoInfo>,
         fx_order: Vec<String>,
     },
-    /// Sent to a client whenever there starts or stops being something to undo or redo.
+    /// Sent to a client whenever what `undo` or `redo` would do is another step. Each step has a
+    /// number, later ones a higher one, and 0 is for none.
     #[serde(rename = "history")]
-    History { undo: bool, redo: bool },
+    History { undo: u32, redo: u32 },
     /// `Init` first, then the saved presets.
     #[serde(rename = "presets")]
     Presets {

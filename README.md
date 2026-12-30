@@ -399,10 +399,13 @@ of its own, records what you play, and has automation and tempo changes. It serv
 <http://127.0.0.1:5182/studio/>. It is also published, at
 <https://spencerjp.github.io/tern/studio/>. The song's name in its header opens the list of songs,
 and imports and exports them as files. Link there copies an address with the whole song in it, which opens a copy
-of it on any device. On a slow device, freeze tracks (the snowflake) or turn on Light;
+of it on any device. On a slow device, freeze tracks or turn on Low CPU, under the three dots above the tracks and at the top right;
 the percentage beside Output says how busy the sound is.
 
-The wave button beside the views opens a panel that holds a track against a recording: drop a sound file on
+Undo takes back whatever was done last, in the song or in the sound of any track, and says what that was if it is out of
+sight. Sound shows what a track goes through: its instrument, then its volume.
+
+Reference, under the three dots at the top right, opens a panel that holds a track against a recording: drop a sound file on
 it, mark the part with the sound by itself, and Compare gives a score out of 100 and says how the track differs.
 Get closer tries other settings of the same sound for up to 20 seconds, and makes the nearest a variation.
 The recording stays in the browser and is never part of a song or an export.
@@ -462,7 +465,8 @@ parts such as delay lines live in `crates/dsp`.
 ## Add a feature to the studio
 
 A feature of the studio's page is a folder in `ui/src/studio/features` plus its two lines in that folder's `index.ts`.
-[`feature.ts`](ui/src/studio/feature.ts) says what one can add: buttons and panels in named places, an instrument,
+[`feature.ts`](ui/src/studio/feature.ts) says what one can add: buttons and panels in named places (`chain` is between a
+track's instrument and its volume), an instrument,
 commands on `tern` and their help. It may use the rest of the studio, which must not name it, and no other feature;
 `cargo xtask check` refuses both, and `cargo xtask studio --without <feature>` proves it. The reasons are in
 [PLAN-FEATURES.md](PLAN-FEATURES.md), part 2.

@@ -178,7 +178,7 @@ function connect() {
     } else if (message.type === "playheads") {
       playing.set(message.heads);
     } else if (message.type === "history") {
-      update({ history: { undo: message.undo, redo: message.redo } });
+      update({ history: { undo: message.undo > 0, redo: message.redo > 0 } });
     } else if (message.type === "presets") {
       const { names: presets, tags, built_in: builtIn } = message;
       update({ presets, tags: tags as Snapshot["tags"], builtIn });

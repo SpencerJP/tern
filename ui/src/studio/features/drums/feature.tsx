@@ -4,9 +4,10 @@ import type { ReactNode } from "react";
 import { Icon } from "../../../Icon";
 import { attempt } from "../../actions";
 import { barOf } from "../../clips";
-import { Field } from "../../controls";
+import { Field, Press } from "../../controls";
 import type { Feature, View } from "../../feature";
 import type { ClipInfo, Pad, TrackInfo } from "../../generated/song";
+import { Rest } from "../../Menu";
 import { wholeTrack } from "../../player";
 import { byNote, choose, notesOf, type SongState } from "../../song";
 import { Loop } from "../../tools";
@@ -76,15 +77,21 @@ function StepTools({ clip, bar, pads }: { clip: ClipInfo; bar: number; pads: rea
           onChange={(swing) => attempt({ type: "clip.swing", clip: clip.id, swing: Math.round(Math.min(75, Math.max(50, swing))) })}
         />
       </div>
-      <button type="button" className="quiet" title={`Take away all of ${chosen?.name ?? "the pad"}'s steps in this clip`} onClick={clear}>
-        Clear pad
-      </button>
-      <button type="button" className="quiet" title="Move the hits that are between steps onto the nearest" onClick={quantise}>
-        Quantise
-      </button>
-      <button type="button" className="quiet" title="Show these notes on the piano roll, to place them between the steps" onClick={() => prefs.set({ roll: true })}>
-        Piano roll
-      </button>
+      <Rest>
+        <Press shape="clear" word="Clear pad" says={`Clear every step of ${chosen?.name ?? "the pad"}`} onClick={clear} />
+        <Press
+          shape="quantise"
+          word="Quantise"
+          says="Quantise: move the hits between steps onto the nearest"
+          onClick={quantise}
+        />
+        <Press
+          shape="draw"
+          word="Piano roll"
+          says="Piano roll, to place hits between the steps"
+          onClick={() => prefs.set({ roll: true })}
+        />
+      </Rest>
     </div>
   );
 }
@@ -140,10 +147,13 @@ export const drums: Feature = {
   ],
   instrument: {
     shows: ({ pads }) => Boolean(pads),
+    name: "Drums",
+    // As the song gives a new track, and as many as its steps show.
+    repeats: 1,
     // The A of the computer's keys is the first pad.
     octave: 1,
     Picker: ({ track }) => <Kit track={track.id} pads={track.pads!} />,
-    Keys: ({ track }) => <Pads pads={track.pads!} />,
+    Keys: ({ track, open, onOpen }) => <Pads pads={track.pads!} open={open} onOpen={onOpen} />,
     Sound: ({ track }) => <DrumSound track={track.id} pads={track.pads!} />,
     Notes,
     Hint,

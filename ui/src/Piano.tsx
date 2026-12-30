@@ -125,9 +125,11 @@ function Keys({ octave, full }: { octave: number; full: boolean }) {
   );
 }
 
-/** A keyboard to play on screen. Open from the start where there is likely no other. */
-export function Piano() {
-  const [open, setOpen] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+/** A keyboard to play on screen. Open from the start where there is likely no other, unless the page
+ * around it says when it is. */
+export function Piano(props: { open?: boolean; onOpen?: (open: boolean) => void }) {
+  const [mine, setMine] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  const { open = mine, onOpen: setOpen = setMine } = props;
   const [full, setFull] = useState(false);
   const piano = useRef<HTMLDivElement>(null);
   const octave = useSyncExternalStore(keyboardOctave.subscribe, keyboardOctave.get);

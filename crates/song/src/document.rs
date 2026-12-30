@@ -75,6 +75,13 @@ pub struct Meter {
     pub unit: u32,
 }
 
+impl Meter {
+    /// How long a bar is, in ticks.
+    pub fn bar(&self) -> u32 {
+        self.beats * 4 * TICKS / self.unit.max(1)
+    }
+}
+
 /// The part that playback repeats, if it is on.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Cycle {

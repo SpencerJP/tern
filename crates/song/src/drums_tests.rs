@@ -546,6 +546,12 @@ fn a_changed_note_keeps_its_pitch_and_a_wrong_one_is_refused() {
 #[test]
 fn a_drum_track_comes_back_from_midi_as_one() {
     let (mut editor, track, clip) = drums();
+    let two_bars = Edit::LoopClip {
+        clip,
+        cycle: 2 * BAR,
+        fill: false,
+    };
+    editor.edit(two_bars).unwrap();
     add(
         &mut editor,
         clip,

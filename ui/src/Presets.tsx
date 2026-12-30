@@ -44,7 +44,6 @@ export function Presets({ presets, patch, connected }: Props) {
   /** The category on show, kept while the panel is shut. */
   const [only, setOnly] = useState("");
   const [saved, setSaved] = useState("");
-  const whole = useRef<HTMLDivElement>(null);
   const name = useRef<HTMLButtonElement>(null);
   const saver = useRef<HTMLButtonElement>(null);
 
@@ -72,23 +71,15 @@ export function Presets({ presets, patch, connected }: Props) {
     return () => clearTimeout(timer);
   }, [saved]);
 
-  // A click anywhere else, or Escape, puts the panel away.
   useEffect(() => {
     if (!open) return;
-    const outside = (e: PointerEvent) => {
-      if (!whole.current?.contains(e.target as Node)) setOpen("");
-    };
     const escape = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("pointerdown", outside, true);
     window.addEventListener("keydown", escape);
-    return () => {
-      window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("keydown", escape);
-    };
+    return () => window.removeEventListener("keydown", escape);
   });
 
   return (
-    <div className="presets" ref={whole}>
+    <div className="presets">
       <button
         type="button"
         className="quiet"
@@ -139,6 +130,8 @@ export function Presets({ presets, patch, connected }: Props) {
           Saved “{saved}”
         </span>
       )}
+      {/* Takes the click that puts the panel away, which would act on what is under it as well. */}
+      {open && <div className="shade" onClick={close} />}
       {open === "browse" && (
         <Browser presets={presets} patch={patch} only={only} setOnly={setOnly} close={close} />
       )}

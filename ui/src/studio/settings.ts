@@ -1,6 +1,7 @@
 // How someone likes to work, kept in this browser. None of it is part of a song.
 
 import { useSyncExternalStore } from "react";
+import type { View } from "./feature";
 
 /** What notes snap to, in ticks, and 0 for nothing. */
 export const SNAPS: readonly (readonly [string, number])[] = [
@@ -32,6 +33,8 @@ export type Settings = {
   metronome: boolean;
   /** Whether the velocities are on show under the notes. */
   velocity: boolean;
+  /** Whether the keys or pads are on show, by what is above them. */
+  keys: Partial<Record<View, boolean>>;
   /** Whether synths play with fewer voices, to spare a slow machine. Files are made in full. */
   light: boolean;
 };
@@ -45,6 +48,7 @@ const usual: Settings = {
   grid: BAR,
   metronome: false,
   velocity: roomy,
+  keys: {},
   light: false,
 };
 
