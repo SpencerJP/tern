@@ -309,9 +309,140 @@ function roundOff(c: Context, width: number, height: number, radius: number) {
   c.restore();
 }
 
+/** A lane above each key, up which its notes rise. */
+function drawLanes(c: Context, row: Row) {
+  for (const key of row.keys) {
+    if (key.black) fill(c, quad(row, key.x, key.x + key.w, row.top, row.y), "#00000055");
+    else {
+      const line = key.note % 12 === 0 ? "#ffffff1c" : "#ffffff08";
+      fill(c, quad(row, key.x, key.x + 1, row.top, row.y), line);
+    }
+  }
+}
+
+/** A strip of light where the keys meet the roll. It lies over the keys. */
+function drawStrip(c: Context, row: Row) {
+  c.save();
+  c.shadowColor = "#45d6dc";
+  c.shadowBlur = 12;
+  fill(c, quad(row, row.x, row.x + row.w, row.y - 3, row.y - 1), "#c9fbff");
+  c.restore();
+}
+
+function drawBackground(c: Context, width: number, height: number) {
+  c.fillStyle = down(c, 0, height, [
+    [0, "#0d0f13"],
+    [1, "#14161b"],
+  ]);
+  c.fillRect(0, 0, width, height);
+}
+
+/* ---- Most of the picture stays as it is while notes are played. Where the graphics card does not
+ * help, drawing all of it on every frame is slow, so those parts are drawn once, each on a canvas
+ * of its own, and copied from there. While the keys slide, everything moves and nothing is kept. */
+
+/** Keeps what follows inside the row, whose sides slant in like the keys'. */
+function clipToRow(c: Context, row: Row) {
+  shape(c, quad(row, row.x, row.x + row.w, row.top, row.y + row.h + 12));
+  c.clip();
+}
+
+type Layers = {
+  of: string;
+  back: HTMLCanvasElement;
+  keys: HTMLCanvasElement;
+  strip: HTMLCanvasElement;
+};
+/** How far the strip's light reaches from where the keys begin. */
+const GLOW = 20;
+/** How far a key's shadow reaches, and so how much around a pressed key changes. */
+const SPILL = 16;
+
+function makeLayers(of: string, width: number, height: number, ratio: number, rows: Row[]): Layers {
+  const layer = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    const c = canvas.getContext("2d")!;
+    c.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return [canvas, c] as const;
+  };
+  const [back, behind] = layer();
+  const [keys, resting] = layer();
+  const [strip, light] = layer();
+  drawBackground(behind, width, height);
+  for (const row of rows) {
+    drawLanes(behind, row);
+    drawKeys(resting, row, () => 0);
+    light.save();
+    clipToRow(light, row);
+    drawStrip(light, row);
+    light.restore();
+  }
+  return { of, back, keys, strip };
+}
+
+/** Copies a band of a layer to the same place, pixel for pixel. */
+function copy(c: Context, layer: HTMLCanvasElement, from: number, to: number) {
+  const ratio = c.getTransform().a;
+  const top = Math.max(0, Math.floor(from * ratio));
+  const tall = Math.min(layer.height, Math.ceil(to * ratio)) - top;
+  if (tall <= 0) return;
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.drawImage(layer, 0, top, layer.width, tall, 0, top, layer.width, tall);
+  c.restore();
+}
+
+/** The resting keys, with the ones that are not at rest drawn afresh over them. */
+function restingKeys(
+  c: Context,
+  row: Row,
+  pressed: (note: number) => number,
+  layer: HTMLCanvasElement,
+) {
+  const bottom = row.y + row.h + 12;
+  copy(c, layer, row.y - GLOW, bottom);
+  const span = (key: Key) => {
+    const across = outline(row, key).map((p) => p[0]);
+    return [Math.min(...across), Math.max(...across)] as const;
+  };
+  const changed = row.keys
+    .filter((key) => pressed(key.note) > 0.02)
+    .map((key) => {
+      const [left, right] = span(key);
+      const end = key.black ? row.y + key.h + SPILL : bottom;
+      return { left: Math.floor(left - SPILL), right: Math.ceil(right + SPILL), end };
+    });
+  if (!changed.length) return;
+  // On whole pixels of the screen: an edge through a pixel would show as a hairline.
+  const ratio = c.getTransform().a;
+  const whole = (v: number) => Math.round(v * ratio) / ratio;
+  const top = whole(row.y);
+  c.save();
+  c.beginPath();
+  for (const area of changed) {
+    const left = whole(area.left);
+    c.rect(left, top, whole(area.right) - left, whole(area.end) - top);
+  }
+  c.clip();
+  const near = row.keys.filter((key) => {
+    const [left, right] = span(key);
+    return changed.some((area) => right + SPILL > area.left && left - SPILL < area.right);
+  });
+  drawKeys(c, { ...row, keys: near }, pressed);
+  c.restore();
+}
+
 type Ring = { note: number; life: number };
 
-function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: number) {
+function drawRow(
+  c: Context,
+  row: Row,
+  pressed: (note: number) => number,
+  rose: number,
+  layers: Layers | null,
+) {
   const { x, y, w, top } = row;
   const room = y - top;
   const speed = speedOf(row);
@@ -319,16 +450,14 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
   const keys = new Map(row.keys.map((k) => [k.note, k]));
 
   c.save();
-  // Keys slide in and out at the sides.
-  shape(c, quad(row, x, x + w, top, y + row.h + 12));
-  c.clip();
-
-  // A lane for each key, and lines that rise with the notes.
-  for (const key of row.keys) {
-    if (key.black) fill(c, quad(row, key.x, key.x + key.w, top, y), "#00000055");
-    else
-      fill(c, quad(row, key.x, key.x + 1, top, y), key.note % 12 === 0 ? "#ffffff1c" : "#ffffff08");
+  // Keys slide in and out at the sides. At rest they all lie within, and clipping to a shape with
+  // slanted sides is slow.
+  if (!layers) {
+    clipToRow(c, row);
+    drawLanes(c, row);
   }
+
+  // Lines that rise with the notes.
   for (let s = (rose * speed) % (speed * 0.5); s < room; s += speed * 0.5)
     fill(c, quad(row, x, x + w, y - s, y - s + 1), "#ffffff10");
 
@@ -351,7 +480,10 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
 
   // The notes still in the air.
   c.save();
-  shape(c, quad(row, x, x + w, top, y));
+  if (layers) {
+    c.beginPath();
+    c.rect(x, top, w, room);
+  } else shape(c, quad(row, x, x + w, top, y));
   c.clip();
   for (const sounding of history) {
     const key = keys.get(sounding.note);
@@ -385,24 +517,31 @@ function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: 
   ]);
   c.fillRect(x, top, w, room * 0.45);
 
-  drawKeys(c, row, pressed);
+  if (layers) {
+    restingKeys(c, row, pressed, layers.keys);
+    copy(c, layers.strip, y - GLOW, y + GLOW);
+  } else {
+    drawKeys(c, row, pressed);
+    drawStrip(c, row);
+  }
 
-  // A strip of light where the keys meet the roll, in each sounding note's colour.
-  c.save();
-  c.shadowColor = "#45d6dc";
-  c.shadowBlur = 12;
-  fill(c, quad(row, x, x + w, y - 3, y - 1), "#c9fbff");
-  c.restore();
+  // The strip takes each sounding note's colour.
   for (const key of row.keys) {
     const p = pressed(key.note);
     if (p <= 0.02) continue;
+    const at = seen(row, key.x + key.w / 2, y)[0];
+    const reach = key.w * 1.2;
+    c.save();
+    // Only an end key's light reaches past the side.
+    if (layers && (at - reach < x || at + reach > x + w)) clipToRow(c, row);
     c.save();
     c.globalAlpha = p;
     c.shadowColor = colour(key.note);
     c.shadowBlur = 14;
     fill(c, quad(row, key.x + 2, key.x + key.w - 2, y - 5, y), colour(key.note));
     c.restore();
-    glow(c, seen(row, key.x + key.w / 2, y)[0], y, key.w * 1.2, colour(key.note), p * 0.5);
+    glow(c, at, y, reach, colour(key.note), p * 0.5);
+    c.restore();
   }
   c.restore();
 }
@@ -420,6 +559,7 @@ export function rollOn(canvas: HTMLCanvasElement, octave: number) {
   /** Seconds the lines behind the notes have risen for. */
   let rose = 0;
   const pressed = new Map<number, number>();
+  let layers: Layers | null = null;
   let rings: Ring[] = [];
 
   const wake = () => {
@@ -456,13 +596,15 @@ export function rollOn(canvas: HTMLCanvasElement, octave: number) {
 
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     c.setTransform(ratio, 0, 0, ratio, 0, 0);
-    c.fillStyle = down(c, 0, height, [
-      [0, "#0d0f13"],
-      [1, "#14161b"],
-    ]);
-    c.fillRect(0, 0, width, height);
+    let kept: Layers | null = null;
+    if (view === Math.round(view)) {
+      const of = `${width} ${height} ${full} ${view} ${ratio}`;
+      if (layers?.of !== of) layers = makeLayers(of, width, height, ratio, rows);
+      kept = layers;
+      copy(c, kept.back, 0, height);
+    } else drawBackground(c, width, height);
     for (const row of rows) {
-      drawRow(c, row, (note) => pressed.get(note) ?? 0, rose);
+      drawRow(c, row, (note) => pressed.get(note) ?? 0, rose, kept);
       c.save();
       c.globalCompositeOperation = "lighter";
       c.lineWidth = 2;
