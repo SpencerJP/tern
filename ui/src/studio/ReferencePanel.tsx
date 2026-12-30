@@ -5,7 +5,9 @@ import { Icon } from "../Icon";
 import { compare } from "./analysis";
 import { Field, Press } from "./controls";
 import { begin, readColours } from "./draw";
-import { flush, speakers, wholeTrack } from "./player";
+import { followReference, hearing, playReference, stopReference } from "./hearing";
+import { matching, referenceTrim } from "./matching";
+import { flush, wholeTrack } from "./player";
 import {
   addReference,
   BLOCK,
@@ -130,7 +132,10 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
   const [busy, setBusy] = useState(false);
   const last = useRef<{ of: string; score: number }>(undefined);
   const part = dragged ?? reference;
-  const { playing, toggle } = usePlaying(heard, part, loop);
+  const playing = useSyncExternalStore(hearing.subscribe, hearing.get);
+  const plays = playing?.id === id && !playing.instead;
+  useSyncExternalStore(matching.subscribe, matching.get);
+  const db = referenceTrim(track?.id);
   const fail = (error: unknown) => setSays({ wrong: true, text: saying(error) });
 
   useEffect(() => {
@@ -139,8 +144,23 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
       (heard) => !gone && setHeard(heard),
       (error: unknown) => !gone && fail(error),
     );
-    return () => void (gone = true);
+    return () => {
+      gone = true;
+      if (!hearing.get()?.instead) stopReference();
+    };
   }, [id]);
+
+  const toggle = () => {
+    if (plays) stopReference();
+    else playReference({ ...reference, ...part }, { loop, instead: false, db }).catch(fail);
+  };
+  // One that loops follows as the part is dragged.
+  const { start, length } = part;
+  useEffect(() => {
+    if (!plays) return;
+    if (playing.loop !== loop) stopReference();
+    else followReference({ start, length }, db);
+  }, [plays, start, length, loop, db]);
 
   const keep = async (to: Part) => {
     await setPart(id, to).catch(fail);
@@ -199,8 +219,8 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
           <Icon name="remove" />
         </button>
         <Press
-          shape={playing ? "stop" : "play"}
-          says={playing ? "Stop the reference" : "Play the reference"}
+          shape={plays ? "stop" : "play"}
+          says={plays ? "Stop the reference" : "Play the reference"}
           disabled={!heard}
           onClick={toggle}
         />
@@ -235,41 +255,6 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
       )}
     </>
   );
-}
-
-/** Plays the part past the mixer, straight to the speakers. */
-function usePlaying(heard: Heard | undefined, { start, length }: Part, loop: boolean) {
-  const [playing, setPlaying] = useState(false);
-  const source = useRef<AudioBufferSourceNode>(undefined);
-  const stop = () => {
-    source.current?.stop();
-    source.current = undefined;
-    setPlaying(false);
-  };
-  const toggle = () => {
-    const context = speakers();
-    if (playing || !context || !heard) return stop();
-    const node = new AudioBufferSourceNode(context, {
-      buffer: heard.audio,
-      loop,
-      loopStart: start,
-      loopEnd: start + length,
-    });
-    node.connect(context.destination);
-    node.onended = () => source.current === node && stop();
-    if (loop) node.start(0, start);
-    else node.start(0, start, length);
-    source.current = node;
-    setPlaying(true);
-  };
-  // One that loops follows as the part is dragged.
-  useEffect(() => {
-    if (!source.current) return;
-    if (source.current.loop !== loop) return stop();
-    [source.current.loopStart, source.current.loopEnd] = [start, start + length];
-  }, [start, length, loop]);
-  useEffect(() => () => source.current?.stop(), []);
-  return { playing, toggle };
 }
 
 function Wave(props: {

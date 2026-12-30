@@ -405,10 +405,12 @@
 }
 
 .studio > header {
+  flex-wrap: wrap;
   padding: var(--space-2) 0;
 }
 
 .studio > header .presets {
+  flex: 0 1 200px;
   margin-left: auto;
 }
 
@@ -601,6 +603,54 @@
   pointer-events: none;
 }
 
+/* ---- Variations of a sound */
+
+.variants {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--radius);
+  background: var(--card);
+  font: var(--type-group);
+}
+
+/* Last, so that they go under the presets where there is no room beside them. */
+.studio > header .variants {
+  order: 1;
+  margin-left: auto;
+}
+
+.variants button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  color: var(--quiet);
+  white-space: nowrap;
+}
+
+.variants .tab {
+  display: block;
+  min-width: 36px;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.variants [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.variants .match[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
 /* ---- A recording to compare with */
 
 .reference {
@@ -752,6 +802,17 @@
     flex: 1 1 55%;
     order: 1;
     margin: 0;
+  }
+
+  /* A row of its own, under those. Eight of them scroll. */
+  .studio > header .variants {
+    flex: 1 0 100%;
+    order: 2;
+    margin: 0;
+  }
+
+  .variants .tab {
+    flex: 1 0 36px;
   }
 }
 

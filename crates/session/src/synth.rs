@@ -220,6 +220,12 @@ impl Audio {
         self.engine.reset();
     }
 
+    /// Whether something of a patch that was loaded is still being unpacked elsewhere. Until then it
+    /// sounds as it did. Real-time safe.
+    pub fn held(&self) -> bool {
+        self.extras.held()
+    }
+
     /// Call once, before the first `fill`.
     pub fn prepare(&mut self, sample_rate: f32) {
         self.send_params();

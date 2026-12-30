@@ -41,6 +41,56 @@ function say(measured: Measured) {
   };
 }
 
+/** Higher than any ID that a song has got to: tracks, clips and notes share them. */
+const UNUSED = 2 ** 31;
+
+/** Notes from a song's start, in ticks. */
+export type Played = { at: number; length: number; note: number; velocity: number };
+
+/** A song file of one track, with these notes in place of its own. */
+export function withNotes(file: string, played: readonly Played[]): Uint8Array {
+  const notes = played.map((n, i) => ({ id: UNUSED + i + 1, ...n }));
+  const length = Math.max(1, ...notes.map((n) => n.at + n.length));
+  const all = JSON.parse(file) as { song: { tracks: { clips: unknown }[] } };
+  all.song.tracks[0]!.clips = [
+    { id: UNUSED, at: 0, length, content: { kind: "notes", loop: length, notes } },
+  ];
+  return new TextEncoder().encode(JSON.stringify(all));
+}
+
+/** As a song file of one track, with no more than so many ticks from where its first clip starts. */
+function beginning(file: string, most: number): Uint8Array {
+  type Clip = { at: number; length: number };
+  const all = JSON.parse(file) as { song: { tracks: { clips?: Clip[] }[] } };
+  const [track] = all.song.tracks;
+  const clips = track!.clips ?? [];
+  const end = Math.min(...clips.map((c) => c.at)) + most;
+  const kept = clips.filter((c) => c.at < end);
+  track!.clips = kept.map((c) => ({ ...c, length: Math.min(c.length, end - c.at) }));
+  return new TextEncoder().encode(JSON.stringify(all));
+}
+
+/** Enough to tell how loud a sound is beside another with the same notes: 64 beats. */
+const ENOUGH = 61_440;
+
+/** Two beats of C3, for a track with nothing to play. */
+const NOTE: Played = { at: 0, length: 1920, note: 48, velocity: 0.8 };
+
+/** How loud a track is by itself in its first 64 beats, in LUFS, or null if it is silent. `file` is a
+ * song file of one track. */
+export async function loudnessOf(file: string): Promise<number | null> {
+  const made = async (song: Uint8Array) => {
+    const { report } = await bounce("measure", song, { alone: true });
+    return report.loudness;
+  };
+  return (await made(beginning(file, ENOUGH))) ?? made(withNotes(file, [NOTE]));
+}
+
+export async function loudnessOfReference(reference: Reference): Promise<number | null> {
+  const { mix } = await bounce("hear", undefined, { reference: await partOf(reference) });
+  return mix.loudness;
+}
+
 /** `song` is a song file. With `alone`, its one track is heard even if it is muted. */
 export async function analyze(song: Uint8Array, alone = false) {
   const { report, warnings: said } = await bounce("measure", song, { alone });

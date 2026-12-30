@@ -4,13 +4,14 @@
 //! Notes go out as plain numbers and not JSON, because a song can have thousands of them and they
 //! are read after every edit.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeMap};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Content, Done, Edit, Editor, File, Id, Instrument, Point, Song, Target, Tempo, compile,
+    Content, Done, Edit, Editor, File, Id, Instrument, Point, Song, Target, Tempo, Variant,
+    compile,
     document::{Cycle, Note},
     from_midi, lanes_to_bytes, tempos_to_bytes, to_midi,
 };
@@ -21,6 +22,8 @@ const LONGEST: usize = 1 << 26;
 #[derive(Default)]
 struct Page {
     editor: Option<Editor>,
+    /// The variations for the song that is opened next.
+    beside: BTreeMap<Id, Vec<Variant>>,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -42,6 +45,8 @@ pub struct SongReply {
     lanes: Vec<Id>,
     /// What will not be as it was in a file just opened.
     warnings: Vec<String>,
+    /// The tracks that have turned to another variation of their sound.
+    sounds: Vec<Id>,
     song: Option<SongInfo>,
 }
 
@@ -58,6 +63,9 @@ pub struct SongInfo {
     tracks: Vec<TrackInfo>,
     undo: bool,
     redo: bool,
+    /// Whether what `undo` and `redo` would do is to change a track's variations.
+    undo_turns: bool,
+    redo_turns: bool,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -78,6 +86,8 @@ pub struct TrackInfo {
     patch: Option<String>,
     /// What that patch is called, as far as the song knows.
     preset: String,
+    /// The variations of its sound, if it has any. The one with its `patch` is in use.
+    variants: Vec<Variant>,
     gain_db: f32,
     pan: f32,
     mute: bool,
@@ -120,6 +130,7 @@ pub fn typescript() -> String {
         Tempo::decl(&config),
         Target::decl(&config),
         Point::decl(&config),
+        Variant::decl(&config),
         Edit::decl(&config),
         LaneInfo::decl(&config),
         LoopInfo::decl(&config),
@@ -151,6 +162,7 @@ fn info(editor: &Editor) -> SongInfo {
             Instrument::Tern { preset, .. } => preset.clone(),
             Instrument::Unknown(_) => String::new(),
         },
+        variants: editor.variants(track.id),
         gain_db: track.gain_db,
         pan: track.pan,
         mute: track.mute,
@@ -194,6 +206,8 @@ fn info(editor: &Editor) -> SongInfo {
         tracks: tracks.collect(),
         undo: editor.can_undo(),
         redo: editor.can_redo(),
+        undo_turns: editor.turns().0,
+        redo_turns: editor.turns().1,
     }
 }
 
@@ -209,9 +223,12 @@ impl Page {
 
     /// Opens a song, or says why not and leaves the one there was.
     fn open(&mut self, read: Result<(Song, Vec<String>), String>) -> usize {
+        let beside = std::mem::take(&mut self.beside);
         match read {
             Ok((song, warnings)) => {
-                self.editor = Some(Editor::new(song));
+                let mut editor = Editor::new(song);
+                editor.recall(beside);
+                self.editor = Some(editor);
                 self.reply_with(Ok(Done::default()), warnings)
             }
             Err(error) => self.reply(Err(error)),
@@ -229,6 +246,7 @@ impl Page {
             tracks: done.tracks,
             lanes: done.lanes,
             warnings,
+            sounds: done.sounds,
             song: self.editor.as_ref().map(info),
         };
         self.say(serde_json::to_vec(&reply).unwrap_or_default())
@@ -278,6 +296,24 @@ pub extern "C" fn song_open() -> usize {
     with(|page| {
         let read = File::parse(&String::from_utf8_lossy(&page.input));
         page.open(read.map(|(file, warnings)| (file.song, warnings)))
+    })
+}
+
+/// Takes the variations in the input, as `song_variants` says them, for the song that is opened next.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_beside() {
+    with(|page| page.beside = serde_json::from_slice(&page.input).unwrap_or_default());
+}
+
+/// Says what is to be kept beside the song, as its file does not have that: the variations of each
+/// track's sound. Nothing if there are none.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_variants() -> usize {
+    with(|page| {
+        let all = page.editor.as_ref().map(Editor::all_variants);
+        let some = all.filter(|all| !all.is_empty());
+        let said = some.and_then(|all| serde_json::to_vec(&all).ok());
+        page.say(said.unwrap_or_default())
     })
 }
 

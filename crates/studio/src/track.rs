@@ -35,6 +35,10 @@ pub trait Source: Send {
     fn reset(&mut self) {}
     /// Has it do less work for a thinner sound.
     fn set_lean(&mut self, _lean: bool) {}
+    /// Whether it has been given another sound that it cannot make yet.
+    fn held(&self) -> bool {
+        false
+    }
     /// Whether it is silent and will stay so until a note starts.
     fn asleep(&self) -> bool;
 }
@@ -70,6 +74,10 @@ impl Source for Audio {
 
     fn set_lean(&mut self, lean: bool) {
         Audio::set_lean(self, lean);
+    }
+
+    fn held(&self) -> bool {
+        Audio::held(self)
     }
 
     fn asleep(&self) -> bool {
@@ -196,6 +204,12 @@ pub struct Track {
     /// Its notes play again from here, and those that should be sounding have to be started.
     late: bool,
     join: Join,
+    /// Its instrument has been given another sound, and starts afresh with it once it can.
+    turning: bool,
+    /// How much its sound is turned down to be as loud as another. That is no part of the song.
+    trim: LinearSmoother,
+    /// What that is to be, from when it has turned.
+    trim_to: f32,
 }
 
 /// Hides the jump where one sound is cut and another begins. The new one is moved to start where the
@@ -230,6 +244,18 @@ impl Join {
     }
 }
 
+/// Turns both sides by the same.
+fn trim(by: &mut LinearSmoother, [left, right]: [&mut [f32]; 2]) {
+    if by.current() == 1.0 && by.target() == 1.0 {
+        return;
+    }
+    for (left, right) in left.iter_mut().zip(right) {
+        let gain = by.advance(1);
+        *left *= gain;
+        *right *= gain;
+    }
+}
+
 /// The largest of these samples and what came before.
 pub fn loudest(before: f32, side: &[f32]) -> f32 {
     side.iter().fold(before, |most, s| most.max(s.abs()))
@@ -254,6 +280,8 @@ impl Track {
         gains.iter_mut().for_each(|g| g.prepare(rate, FADE_MS));
         let mut heard = LinearSmoother::new(0.0);
         heard.prepare(rate, FADE_MS);
+        let mut trim = LinearSmoother::new(1.0);
+        trim.prepare(rate, FADE_MS);
         Self {
             id,
             strip,
@@ -283,7 +311,35 @@ impl Track {
                 length: ((JOIN_SECONDS * f64::from(rate)) as u32).max(1),
                 ..Join::default()
             },
+            turning: false,
+            trim,
+            trim_to: 1.0,
         }
+    }
+
+    /// Call once its instrument has been given another sound altogether. When that is ready, whatever
+    /// sounds is cut, and the notes that should be sounding start again with the new one.
+    pub fn turn(&mut self) {
+        self.thaw();
+        self.turning = true;
+    }
+
+    /// Turns what it plays up or down past its volume, for comparing sounds. If it is turning to
+    /// another sound, from then on.
+    pub fn set_trim(&mut self, db: f32) {
+        self.trim_to = db_to_gain(db);
+        if !self.turning {
+            self.trim.set_target(self.trim_to);
+        }
+    }
+
+    /// Starts afresh, now that the instrument has its new sound.
+    fn turned(&mut self) {
+        self.turning = false;
+        self.instrument.reset();
+        self.count = 0;
+        (self.late, self.jump, self.join.wanted) = (true, true, true);
+        self.trim.snap(self.trim_to);
     }
 
     /// See `Engine::set_lean`.
@@ -617,7 +673,11 @@ impl Track {
     /// Fills the start of `left` and `right`, `frames` samples of them, at most `FRAMES`.
     pub fn render(&mut self, mut clock: Clock, frames: usize) {
         let frames = frames.min(FRAMES);
+        let turns = self.turning && !self.instrument.held();
         self.instrument.begin();
+        if turns {
+            self.turned();
+        }
         self.attend(&clock, frames);
         let idle = self.resting || self.recording.is_some();
         let mut done = 0;
@@ -665,6 +725,7 @@ impl Track {
             if let Some(recording) = self.recording.as_ref().filter(|_| playing && !self.resting) {
                 recording.add(at, left, right);
             }
+            trim(&mut self.trim, [&mut *left, &mut *right]);
             self.join.mend([left, right]);
             self.fade(part);
             self.since = (self.since + moved as u32) % STEP;

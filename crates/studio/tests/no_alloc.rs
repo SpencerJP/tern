@@ -59,7 +59,8 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
             "instrument":{"kind":"tern""#,
         );
     let (file, _) = File::parse(&song).unwrap();
-    let mut player = load(&file, 48_000.0).player;
+    let loaded = load(&file, 48_000.0);
+    let (mut player, synths) = (loaded.player, loaded.synths);
     let notes = compile(&file.song.tracks[0]);
     let mut fewer = notes.clone();
     fewer.remove(0);
@@ -107,6 +108,14 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     player.set_lean(true);
     let old_recording = player.take_spent();
     player.set_strip(1, strip);
+    play(&mut player);
+    // What it would be given another sound with is not for the audio thread.
+    FORBIDDEN.with(|f| f.set(false));
+    let (_, other) = tern_session::FACTORY[0];
+    assert!(synths[0].1.load(other).is_ok());
+    FORBIDDEN.with(|f| f.set(true));
+    player.turn(1);
+    player.set_trim(1, -3.0);
     play(&mut player);
     let mut heard = 0.0f32;
     player.take_peaks(|_, [left, _]| heard = heard.max(left));

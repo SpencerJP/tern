@@ -29,7 +29,7 @@ Match:   reference(bytes, { name, start, length }) reference(name) references()
 Results: analyze() exportWav(name) exportMidi(name) exportSong(name) link()
 Raw:     edit(change) help(topic)
 A track: info() notes(text, { at, length, loop }) read() clear() mix({ gainDb, pan, mute, solo, name })
-         preset(name) sound() params(filter) get(id) set(id, value) set({ id: value })
+         preset(name) variant(name) variants() use(name) keep(name) matchLoudness(on) sound() params(filter) get(id) set(id, value) set({ id: value })
          modulate(source, id, amount) automate(id, points) savePreset(name) analyze({ notes }) compare(reference, { notes })
          remove() ask(command)
 A reference: info() analyze() remove()
@@ -71,6 +71,19 @@ note cuts off the same note if that still sounds.`,
   await lead.set("filter1.cutoff", 800)
   await lead.set({ "filter1.on": true, "filter1.type": "Low 24", "env1.attack": 0.05 })
   await lead.modulate("lfo1", "filter1.cutoff", 0.4, { bipolar: true })
+
+To try another way without losing this one, make a variation. A track has up to eight:
+
+  await lead.variant("darker")                                    // a copy, which the track plays from now on
+  await lead.set("filter1.cutoff", 300)
+  await lead.use("A")                                             // back to the first, which is called A
+  await lead.variants()                                           // [{ name, preset, inUse }]
+  await lead.keep("darker")                                       // drops the others; tern.undo() brings them back
+
+Everything that is done to the track is done to the one in use, and analyze() and compare() measure that
+one. Notes, automation, volume and pan are the track's. This browser keeps the variations with the song:
+an export or a link has only the one in use. matchLoudness() has people hear them as loud as each other,
+and says how loud each is; it changes nothing that is exported or measured.
 
 - Values are in the parameter's own unit, or the name of a choice.
 - Groups: osc1 to osc3, sub, noise, filter1, filter2, env1 to env4, lfo1 to lfo8, macro1 to macro4,

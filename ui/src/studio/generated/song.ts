@@ -51,7 +51,17 @@ export type Point = { at: number,
  */
 value: number, };
 
-export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "clips.add", clips: Array<NewClip>, } | { "type": "clips.copy", clips: Array<Place>, } | { "type": "clips.move", clips: Array<Place>, } | { "type": "clips.trim", clips: Array<Span>, } | { "type": "clips.split", clips: Array<number>, at: number, } | { "type": "clips.remove", clips: Array<number>, } | { "type": "clip.loop", clip: number, loop: number, fill: boolean, } | { "type": "tempo.set", at: number, bpm: number, } | { "type": "tempo.move", from: number, to: number, } | { "type": "tempo.remove", at: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "lane.add", track: number, target: Target, points: Array<Point>, } | { "type": "lane.remove", lane: number, } | { "type": "lane.draw", lane: number, start: number, end: number, points: Array<Point>, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, } | { "type": "track.preset", track: number, name: string, };
+export type Variant = { name: string, 
+/**
+ * The key of its patch.
+ */
+patch: string, 
+/**
+ * What that is called.
+ */
+preset: string, };
+
+export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "clips.add", clips: Array<NewClip>, } | { "type": "clips.copy", clips: Array<Place>, } | { "type": "clips.move", clips: Array<Place>, } | { "type": "clips.trim", clips: Array<Span>, } | { "type": "clips.split", clips: Array<number>, at: number, } | { "type": "clips.remove", clips: Array<number>, } | { "type": "clip.loop", clip: number, loop: number, fill: boolean, } | { "type": "tempo.set", at: number, bpm: number, } | { "type": "tempo.move", from: number, to: number, } | { "type": "tempo.remove", at: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "lane.add", track: number, target: Target, points: Array<Point>, } | { "type": "lane.remove", lane: number, } | { "type": "lane.draw", lane: number, start: number, end: number, points: Array<Point>, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, } | { "type": "track.preset", track: number, name: string, } | { "type": "track.variants", track: number, patch: string, variants: Array<Variant>, };
 
 export type LaneInfo = { id: number, target: Target, points: Array<Point>, };
 
@@ -83,7 +93,11 @@ patch: string | null,
 /**
  * What that patch is called, as far as the song knows.
  */
-preset: string, gain_db: number, pan: number, mute: boolean, solo: boolean, frozen: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, };
+preset: string, 
+/**
+ * The variations of its sound, if it has any. The one with its `patch` is in use.
+ */
+variants: Array<Variant>, gain_db: number, pan: number, mute: boolean, solo: boolean, frozen: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, };
 
 export type SongInfo = { 
 /**
@@ -93,7 +107,11 @@ tempo: Array<Tempo>,
 /**
  * Beats in a bar, and which note is one.
  */
-beats: number, unit: number, loop: LoopInfo | null, tracks: Array<TrackInfo>, undo: boolean, redo: boolean, };
+beats: number, unit: number, loop: LoopInfo | null, tracks: Array<TrackInfo>, undo: boolean, redo: boolean, 
+/**
+ * Whether what `undo` and `redo` would do is to change a track's variations.
+ */
+undo_turns: boolean, redo_turns: boolean, };
 
 export type SongReply = { 
 /**
@@ -115,4 +133,8 @@ lanes: Array<number>,
 /**
  * What will not be as it was in a file just opened.
  */
-warnings: Array<string>, song: SongInfo | null, };
+warnings: Array<string>, 
+/**
+ * The tracks that have turned to another variation of their sound.
+ */
+sounds: Array<number>, song: SongInfo | null, };

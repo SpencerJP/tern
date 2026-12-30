@@ -1,5 +1,5 @@
 // What the studio keeps between visits, in IndexedDB. A song has its document, and beside it each
-// patch, so that moving a note does not write every wavetable again. What the list shows of it is
+// patch, so that moving a note does not write every wavetable again, and which of those are variations. What the list shows of it is
 // apart too, so that songs need not be read for that. Presets are the synth's (../storage).
 
 const STORE = "files";
@@ -10,6 +10,7 @@ const OPEN = "open";
 const ABOUT = "about:";
 const SONG = "song:";
 const PATCH = "patch:";
+const VARIANTS = "variants:";
 
 export type About = {
   id: string;
@@ -98,24 +99,37 @@ export async function listSongs() {
   return { last, songs: found.map(([, about]) => about as About) };
 }
 
+/** The variations whose patches are there. A page from before there were any deletes them as unused. */
+function there(variants: Uint8Array, patches: Patches): Uint8Array {
+  const all = JSON.parse(new TextDecoder().decode(variants)) as Record<string, { patch: string }[]>;
+  const kept = Object.entries(all).map(([track, some]) => [track, some.filter((v) => patches.has(v.patch))]);
+  return new TextEncoder().encode(JSON.stringify(Object.fromEntries(kept)));
+}
+
 export async function readSong(id: string) {
   const store = (await open()).transaction(STORE).objectStore(STORE);
-  const [song, found] = await Promise.all([
+  const [song, variants, found] = await Promise.all([
     done(store.get(SONG + id) as IDBRequest<unknown>),
+    done(store.get(VARIANTS + id) as IDBRequest<unknown>),
     entries(store, patchesOf(id)),
   ]);
   const patches: Patches = new Map();
   for (const [key, patch] of found) if (typeof patch === "string") patches.set(key, patch);
-  if (song instanceof Uint8Array) return { song: new Uint8Array(song), patches };
-  if (typeof song === "string") return { song: new TextEncoder().encode(song), patches };
+  const beside = variants instanceof Uint8Array ? there(variants, patches) : undefined;
+  if (song instanceof Uint8Array) return { song: new Uint8Array(song), beside, patches };
+  if (typeof song === "string") {
+    return { song: new TextEncoder().encode(song), beside, patches };
+  }
   throw new Error("it is missing");
 }
 
-/** Keeps a song, and with it any patches that are new. The document is bytes, which are quicker to
- * store than text. */
-export const keepSong = async (about: About, song: Uint8Array, patches?: Patches) =>
+/** Keeps a song and the variations beside it, and with it any patches that are new. The document is
+ * bytes, which are quicker to store than text. */
+export const keepSong = async (about: About, song: Uint8Array, beside?: Uint8Array, patches?: Patches) =>
   write(await open(), (store) => {
     store.put(song, SONG + about.id);
+    if (beside) store.put(beside, VARIANTS + about.id);
+    else store.delete(VARIANTS + about.id);
     store.put(about, ABOUT + about.id);
     store.put(about.id, OPEN);
     for (const [key, patch] of patches ?? []) store.put(patch, patchesOf(about.id) + key);
@@ -132,6 +146,8 @@ export const copySong = async (from: string, about: About) =>
   write(await open(), async (store) => {
     store.put(await done(store.get(SONG + from) as IDBRequest<unknown>), SONG + about.id);
     store.put(about, ABOUT + about.id);
+    const variants = await done(store.get(VARIANTS + from) as IDBRequest<unknown>);
+    if (variants) store.put(variants, VARIANTS + about.id);
     for (const [key, patch] of await entries(store, patchesOf(from))) {
       store.put(patch, patchesOf(about.id) + key);
     }
@@ -141,6 +157,7 @@ export const dropSong = async (id: string) =>
   write(await open(), (store) => {
     store.delete(SONG + id);
     store.delete(ABOUT + id);
+    store.delete(VARIANTS + id);
     store.delete(all(patchesOf(id)));
   });
 

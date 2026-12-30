@@ -8,8 +8,9 @@ import { guide } from "./guide";
 import { keyOf, LOUDEST, panAt, QUIETEST, realAt, targetOf, travelOf, volumeAt } from "./lanes";
 import { nameOf } from "./draw";
 import { parseNotes, pitch, type TypedNote, VELOCITY } from "./notation";
-import { analyze, analyzeReference, compare, together } from "./analysis";
+import { analyze, analyzeReference, compare, together, withNotes } from "./analysis";
 import { ask, flush, listAllPresets, play, seek, sounding, stop, wholeSong, wholeTrack } from "./player";
+import { match } from "./matching";
 import {
   addReference,
   findReference,
@@ -21,6 +22,7 @@ import {
 } from "./references";
 import { library } from "./saving";
 import { edit, notesOf, redo, song, TICKS, undo } from "./song";
+import { addVariant, inUse, keepVariant, useVariant, variantsOf } from "./variants";
 import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename, shareSong } from "./songs";
 
 type Described = Extract<ServerMessage, { type: "described" }>;
@@ -28,8 +30,6 @@ type Described = Extract<ServerMessage, { type: "described" }>;
 type Setting = number | string | boolean;
 type Mix = Partial<{ name: string; gainDb: number; pan: number; mute: boolean; solo: boolean }>;
 
-/** Higher than any ID that a song has got to: tracks, clips and notes share them. */
-const UNUSED = 2 ** 31;
 /** As `crates/song`: the last moment of a song. */
 const LONGEST = 1 << 28;
 
@@ -152,13 +152,17 @@ async function alone(track: TrackInfo, notes?: Notes): Promise<Uint8Array> {
   await flush();
   const file = wholeTrack(track);
   if (notes === undefined) return file;
-  const typed = inTicks(notes).map((n, i) => ({ id: UNUSED + i + 1, ...n }));
-  const length = Math.max(1, ...typed.map((n) => n.at + n.length));
-  const all = JSON.parse(new TextDecoder().decode(file)) as { song: { tracks: { clips: unknown }[] } };
-  all.song.tracks[0]!.clips = [
-    { id: UNUSED, at: 0, length, content: { kind: "notes", loop: length, notes: typed } },
-  ];
-  return new TextEncoder().encode(JSON.stringify(all));
+  return withNotes(new TextDecoder().decode(file), inTicks(notes));
+}
+
+/** The variations of a track's sound. */
+function variantsSaid(track: TrackInfo) {
+  const used = inUse(track);
+  return variantsOf(track).map((v) => ({
+    name: v.name,
+    preset: v.preset || null,
+    inUse: v.patch === used?.patch,
+  }));
 }
 
 const referenceSaid = ({ name, seconds, start, length }: Kept) => ({
@@ -332,6 +336,52 @@ class Track {
   /** Keeps its sound in this browser as a preset, in place of any that has the name. */
   savePreset(name: string, tags: string[] = []) {
     return this.#act(({ id }) => insist(id, { type: "preset.save", name, tags }));
+  }
+
+  /** Copies its sound, and has it play the copy from now on. */
+  variant(name?: string) {
+    return this.#act(async ({ id }) => {
+      await addVariant(id, name);
+      return variantsSaid(this.#info());
+    });
+  }
+
+  variants() {
+    return this.#act(variantsSaid);
+  }
+
+  /** Has it play another of its variations. */
+  use(name: string) {
+    return this.#act(async ({ id }) => {
+      await useVariant(id, name);
+      return variantsSaid(this.#info());
+    });
+  }
+
+  /** Has it play one of its variations, and drops the others. */
+  keep(name: string) {
+    return this.#act(async ({ id }) => {
+      await keepVariant(id, name);
+      return variantsSaid(this.#info());
+    });
+  }
+
+  /** Has its variations and the reference heard as loud as the quietest of them, or no longer. Returns
+   * how loud each is, and how far it is turned down. */
+  matchLoudness(on = true) {
+    return this.#act(async ({ id }) => {
+      const matched = await match(id, Boolean(on));
+      if (!matched) return null;
+      const { loudness, reference, level } = matched;
+      const said = (l: number | null) => ({
+        loudness: l === null ? null : short(l),
+        turnedDb: l === null || level === null ? 0 : short(level - l),
+      });
+      return {
+        variants: Object.fromEntries([...loudness].map(([name, l]) => [name, said(l)])),
+        reference: reference === null ? null : said(reference),
+      };
+    });
   }
 
   /** Has a source move a parameter, or with an amount of 0 no longer do so. */

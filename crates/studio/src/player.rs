@@ -88,6 +88,21 @@ impl Player {
         }
     }
 
+    /// Call once a track's instrument has been given another sound altogether. The notes that should be
+    /// sounding start again with it, as soon as it is ready.
+    pub fn turn(&mut self, id: Id) {
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) {
+            track.turn();
+        }
+    }
+
+    /// Turns a track up or down past its volume, for comparing sounds.
+    pub fn set_trim(&mut self, id: Id, db: f32) {
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) {
+            track.set_trim(db);
+        }
+    }
+
     pub fn frozen(&self, id: Id) -> bool {
         self.tracks.iter().any(|t| t.id == id && t.frozen())
     }

@@ -431,6 +431,19 @@ Known: the measured pitch of a thick sound moves by up to half a semitone when i
 
 **Done when:** turning between variations as they play makes no click that `analyze` finds and no gap over 20 ms, matched sounds are within 0.5 LU, and each turn is one step to undo.
 
+**Status:** built 2026-12-30 in `feat/studio`. Decisions made on the way:
+
+- **A turn is a change to the song,** `track.variants`, so undo and redo work as for any other. Each variation is a patch under a key of its own, and the song's file says only which one the track plays, as it always has. The list of the others is kept in the song's editor and saved beside the song. An edit to a sound stays with the sound it was made to, also when the turn is undone.
+- **The same synth takes the new sound.** Making another synth would take 3 to 5 ms and 4 MB on the audio thread for each turn; this takes about 0.3 ms. It plays the old sound until the builder is done, then starts afresh, and the notes that should be sounding start again.
+- **The synth's own undo begins again at a turn.** What it had was about the other sound. With nothing left of its own to undo, Ctrl Z in the Sound view takes back the turn.
+- **`keep` can be undone too,** for as long as the song is open.
+- **Match goes by the first 64 beats of the track,** or by one C3 if it has no notes, and measures again when something changes. `track.matchLoudness()` does it from the console, and says what it found.
+- **The reference's tab silences the whole song** while it plays, which goes on unheard, so that turning back is as quick.
+
+Measured: no click in 31 turns through every built-in sound, nor in 24 in the page, where the same turns as plain cuts have some. The longest quiet in the page was 5 ms. Four sounds that were 9 dB apart were heard within 0.3 LU of each other, and the reference within 0.5.
+
+Known: a held note starts again at a turn, so a sound with a slow attack swells in again. A sound that beats, such as Reese Wall, is up to 4 dB louder in one pass of two bars than in the next, and is matched only on the whole.
+
 ### M3. Let it search
 - `track.match(reference, { notes, params, seconds })` tries small changes to the parameters named, keeps what scores better, and returns the best with its score and what it changed, as a new variation. Nothing is overwritten. An agent or a person chooses the kind of sound, and this does the fine work.
 - Workers that stay, one for each spare core up to four, each with a synth that is set again for every try. Aim: 40 tries a second on this PC for a one-second note. If it is under 10, it is not worth having as it is, and that is to be said.

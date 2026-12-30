@@ -41,20 +41,23 @@ class Studio extends AudioWorkletProcessor {
       this.give(both);
       this.wasm.studio_keep(name.length);
     }
+    /** By track, the key that the song knows its patch by. */
+    this.keys = new Map();
     this.open(first);
     this.port.onmessage = ({ data }) => this.act(data);
   }
 
   /** Plays another song from now on, and shows the editor of one of its tracks. */
-  open({ bytes, tracks, track }) {
+  open({ bytes, tracks, keys, track }) {
     this.tracks = tracks;
+    this.keys = new Map(tracks.map((id, i) => [id, keys[i]]));
     this.chosen = track;
     this.give(bytes);
     this.tell(this.wasm.studio_open(), "warnings");
   }
 
   act(message) {
-    const { to, track, tracks, bytes, start, end, tick, bars, on, gain, pan, mute, solo } = message;
+    const { to, track, tracks, key, bytes, start, end, tick, bars, on, gain, pan, mute, solo } = message;
     const { wasm } = this;
     if (to === "builder") {
       this.builder = message.port;
@@ -74,7 +77,7 @@ class Studio extends AudioWorkletProcessor {
       // Whatever it says after this is of the new one.
       this.port.postMessage({ kind: "opened" });
       this.recordings = [];
-      this.open({ bytes, tracks, track });
+      this.open({ bytes, tracks, keys: message.keys, track });
     } else if (to === "notes") {
       this.give(bytes);
       wasm.studio_notes(track);
@@ -93,9 +96,24 @@ class Studio extends AudioWorkletProcessor {
       this.give(bytes);
       this.tell(wasm.studio_add(), "warnings");
       this.tracks.push(track);
+      this.keys.set(track, key);
+    } else if (to === "key") this.keys.set(track, key);
+    else if (to === "turn") {
+      // What was last done to the sound that it had.
+      this.keep(wasm.studio_flush(track), track);
+      this.keys.set(track, key);
+      if (bytes) {
+        this.give(bytes);
+        this.forgetRecording(track);
+        this.tell(wasm.studio_turn(track), "warnings");
+      }
+      wasm.studio_trim(track, message.trim);
+    } else if (to === "trim") wasm.studio_trim(track, message.trim);
+    else if (to === "touch") {
+      wasm.studio_touch(track);
     } else if (to === "remove") {
       // What was last done to its sound, in case it is brought back.
-      this.tell(wasm.studio_flush(track), "sound", track);
+      this.keep(wasm.studio_flush(track), track);
       wasm.studio_remove(track);
       this.tracks = this.tracks.filter((t) => t !== track);
       this.forgetRecording(track);
@@ -177,7 +195,11 @@ class Studio extends AudioWorkletProcessor {
   }
 
   save(sound) {
-    for (const track of this.tracks) this.tell(sound(track), "sound", track);
+    for (const track of this.tracks) this.keep(sound(track), track);
+  }
+
+  keep(length, track) {
+    this.tell(length, "sound", track, this.keys.get(track));
   }
 
   /** Says how loud things are, until all is quiet. */
@@ -197,12 +219,12 @@ class Studio extends AudioWorkletProcessor {
     new Uint8Array(this.wasm.memory.buffer, at, bytes.length).set(bytes);
   }
 
-  tell(length, kind, track) {
+  tell(length, kind, track, key) {
     if (!length) return;
     // A copy, made afresh each time: the memory can move.
     const from = this.wasm.studio_output();
     const out = new Uint8Array(this.wasm.memory.buffer, from, length).slice();
-    this.port.postMessage({ kind, track, bytes: out }, [out.buffer]);
+    this.port.postMessage({ kind, track, key, bytes: out }, [out.buffer]);
   }
 
   process(_, [output]) {

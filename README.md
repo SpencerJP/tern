@@ -405,6 +405,10 @@ The wave button beside the views opens a panel that holds a track against a reco
 it, mark the part with the sound by itself, and Compare gives a score out of 100 and says how the track differs.
 The recording stays in the browser and is never part of a song or an export.
 
+Variation, beside the preset's name, copies the track's sound so that you can change one and turn between up to eight
+of them as the song plays. Match plays them, and the recording, equally loud. Keep drops all but the one in use, which
+is also the only one in an exported song or a link.
+
 Everything in the studio can also be done from the browser's console, or by a program that drives a browser:
 type `tern.help()`. For example, with [playwright-cli](https://github.com/microsoft/playwright-cli):
 

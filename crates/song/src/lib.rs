@@ -14,6 +14,6 @@ pub use compile::{
     tempos_to_bytes,
 };
 pub use document::*;
-pub use edit::{Done, Edit, Editor, NewClip, NewNote, Place, Settings, Span};
+pub use edit::{Done, Edit, Editor, NewClip, NewNote, Place, Settings, Span, Variant};
 pub use midi::{from_midi, to_midi};
 pub use tempo::{Moment, TempoMap};

@@ -23,6 +23,7 @@ import { Songs } from "./SongPanel";
 import { type Dot, Timeline } from "./Timeline";
 import { Tracks } from "./Tracks";
 import { useAt } from "./useAt";
+import { VariantTabs } from "./VariantTabs";
 
 /** Shown over the page until the sound has started, which takes a tap. */
 function Start({ onStart }: { onStart: () => Promise<void> }) {
@@ -101,11 +102,27 @@ function useShortcuts(view: View) {
     const release = (e: KeyboardEvent) => {
       if (e.key === " " && !tabbed && e.target instanceof HTMLButtonElement) e.preventDefault();
     };
+    // Before the first of the changes that the synth's editor undoes comes the turn to this variation,
+    // which is the song's. The editor is not to hear of that.
+    const turns = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (view !== "sound" || !(e.ctrlKey || e.metaKey) || (key !== "z" && key !== "y")) return;
+      if (e.target instanceof HTMLInputElement && e.target.type !== "range") return;
+      const again = key === "y" || e.shiftKey;
+      const { history } = store.get();
+      const info = song.get()?.info;
+      if (again ? history.redo || !info?.redo_turns : history.undo || !info?.undo_turns) return;
+      e.preventDefault();
+      e.stopPropagation();
+      (again ? redo : undo)();
+    };
     window.addEventListener("pointerdown", pointer, true);
+    window.addEventListener("keydown", turns, true);
     window.addEventListener("keydown", keys);
     window.addEventListener("keyup", release);
     return () => {
       window.removeEventListener("pointerdown", pointer, true);
+      window.removeEventListener("keydown", turns, true);
       window.removeEventListener("keydown", keys);
       window.removeEventListener("keyup", release);
     };
@@ -621,6 +638,9 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
         </div>
         {(roomy ? view !== "sound" : view === "tracks") && (
           <Presets key={`${opened} ${shown}`} presets={presets} patch={patch} connected={connected} />
+        )}
+        {(roomy || view === "tracks" || view === "sound") && track && track.patch !== null && (
+          <VariantTabs key={`variants ${opened} ${shown}`} track={track} />
         )}
         <Press
           shape="wave"

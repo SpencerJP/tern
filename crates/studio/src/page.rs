@@ -235,6 +235,21 @@ impl Page {
         desk.synth.extras()?.finish(job.id, data).err()
     }
 
+    /// Has a track's synth make the sound of another patch. Its editor cannot undo that, or anything
+    /// from before: the song can.
+    fn turn(&mut self, track: Id, patch: &str) -> Result<Vec<String>, String> {
+        let desk = self.desks.iter_mut().find(|d| d.track == track);
+        let desk = desk.ok_or("there is no such track")?;
+        let warnings = desk.synth.load(patch)?;
+        let presets = Box::new(self.kept.clone());
+        desk.session = Session::new(info(track), Arc::clone(&desk.synth) as _, Some(presets));
+        desk.edited = None;
+        self.recording.take_if(|(id, _)| *id == track);
+        self.player.turn(track);
+        self.sweep();
+        Ok(warnings)
+    }
+
     /// Gives each synth a session for its editor.
     fn seat(&mut self, synths: Vec<(Id, Arc<Synth>)>) {
         let desks = synths.into_iter().map(|(track, synth)| {
@@ -457,6 +472,38 @@ pub extern "C" fn studio_add() -> usize {
         let warnings = page.add(&text).unwrap_or_else(|error| vec![error]);
         page.say(&warnings.join("\n"))
     })
+}
+
+/// Has a track turn to the sound of the patch in the input. Ask for its unsaved sound first, with
+/// `studio_flush`. Returns as `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_turn(track: Id) -> usize {
+    with(|page| {
+        let text = String::from_utf8_lossy(&page.input).into_owned();
+        let warnings = page.turn(track, &text).unwrap_or_else(|error| vec![error]);
+        page.say(&warnings.join("\n"))
+    })
+}
+
+/// Turns a track down by so many dB, past its volume, so that sounds can be compared as loud as each
+/// other.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_trim(track: Id, db: f32) {
+    with(|page| {
+        if db.is_finite() {
+            page.player.set_trim(track, db.min(0.0));
+        }
+    });
+}
+
+/// Has the next `studio_flush` say a track's sound even if nobody has edited it.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_touch(track: Id) {
+    with(|page| {
+        if let Some(desk) = page.desks.iter_mut().find(|d| d.track == track) {
+            desk.edited.get_or_insert(Duration::ZERO);
+        }
+    });
 }
 
 /// Fades a track out and removes it. Ask for its unsaved sound first, with `studio_flush`.
@@ -896,6 +943,27 @@ mod tests {
         assert!(said(studio_changes(2)).contains("\"seq\":8"));
         assert!(loudest(20) > 0.01);
 
+        // Nor does it turn to another patch before that has its table, and then its key has ended.
+        studio_touch(2);
+        let mine = said(studio_flush(2));
+        assert!(mine.contains(&good) && studio_flush(2) == 0);
+        let key = r#"{"seq":3,"type":"note.on","note":60,"velocity":1}"#;
+        give(br#"{"format":1,"name":"Plain"}"#);
+        assert_eq!(said(studio_turn(2)), "");
+        assert!(job().is_none());
+        loudest(20);
+        ask(2, key, 0.0);
+        assert!(loudest(20) > 0.01);
+        give(mine.as_bytes());
+        assert_eq!(said(studio_turn(2)), "");
+        let (number, table) = job().unwrap();
+        assert!(loudest(20) > 0.01);
+        assert_eq!(give_table(&table, number, table.0.len()), "");
+        loudest(5);
+        assert_eq!(loudest(20), 0.0);
+        ask(2, key, 0.0);
+        assert!(loudest(20) > 0.01);
+
         // One that is damaged says so, and leaves nothing waiting.
         load("AAAA");
         let (number, table) = job().unwrap();
@@ -944,6 +1012,28 @@ mod tests {
         assert_eq!(studio_beat(), 1.0);
         give(b"nonsense");
         assert!(said(studio_open()).contains("not a song file"));
+    }
+
+    #[test]
+    fn what_the_editor_did_before_a_turn_is_not_for_it_to_undo() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        studio_open();
+        studio_choose(2);
+        let set = r#"{"seq":1,"type":"set","id":"filter1.cutoff","value":500}"#;
+        let undo = r#"{"seq":2,"type":"undo"}"#;
+        ask(2, set, 0.0);
+        assert!(said(studio_changes(2)).contains(r#""undo":true"#));
+        assert!(said(studio_flush(2)).contains("500"));
+        give(br#"{"format":1,"name":"Other"}"#);
+        assert_eq!(said(studio_turn(2)), "");
+        let news = said(studio_changes(2));
+        assert!(news.contains(r#""undo":false"#) && news.contains("Other"));
+        assert!(ask(2, undo, 0.0).contains("nothing to undo"));
+        give(b"nonsense");
+        assert_ne!(said(studio_turn(2)), "");
+        assert!(ask(2, r#"{"type":"describe"}"#, 0.0).contains("Other"));
+        assert_ne!(said(studio_turn(9)), "");
     }
 
     #[test]

@@ -47,7 +47,7 @@ async function opened(id: string, patches: Patches): Promise<string> {
   const tracks = song.get()?.info.tracks ?? [];
   // A track that this version cannot read may have a sound too.
   if (library.get().now.id === id && tracks.every((t) => t.patch !== null)) {
-    tidy(patches, new Set(tracks.map((t) => t.patch!)));
+    tidy(patches, new Set(tracks.flatMap((t) => [t.patch!, ...t.variants.map((v) => v.patch)])));
   }
   return "";
 }
@@ -73,8 +73,8 @@ export async function openLast(): Promise<string> {
   let wrong = "";
   if (last) {
     try {
-      const { song, patches } = await readSong(last.id);
-      replace(last, { song }, patches);
+      const { patches, ...file } = await readSong(last.id);
+      replace(last, file, patches);
       return await opened(last.id, patches);
     } catch (error) {
       wrong = `“${last.name}” could not be opened, so this is a new song: ${saying(error)}`;
@@ -87,12 +87,12 @@ export async function openLast(): Promise<string> {
 /** With `discard`, what the open song has unsaved is lost. */
 export async function openKept(about: About, discard = false) {
   if (about.id === library.get().now.id) return;
-  const { song, patches } = await readSong(about.id);
+  const { patches, ...file } = await readSong(about.id);
   stop();
   await flush();
   if (discard) forgetChanges();
   else await settle();
-  replace(about, { song }, patches);
+  replace(about, file, patches);
   const [careful] = await Promise.all([opened(about.id, patches), keepOpen(about.id)]);
   if (careful) complain(careful);
 }
