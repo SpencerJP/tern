@@ -3,8 +3,11 @@
 
 mod compile;
 mod document;
+#[cfg(test)]
+mod drums_tests;
 mod edit;
 mod midi;
+mod pads;
 #[cfg(any(feature = "page", test))]
 pub mod page;
 mod tempo;
@@ -16,4 +19,8 @@ pub use compile::{
 pub use document::*;
 pub use edit::{Done, Edit, Editor, NewClip, NewNote, Place, Settings, Span, Variant};
 pub use midi::{from_midi, to_midi};
+pub use pads::{
+    BRIGHTEST, DARKEST, HIGHEST_PAD, LONGEST_DECAY, LOWEST_PAD, MOST_CHOKES, MOST_TUNE, Pad,
+    PadSource, SHORTEST_DECAY,
+};
 pub use tempo::{Moment, TempoMap};

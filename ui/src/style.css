@@ -4,7 +4,36 @@
  * Things are told apart by space first, then by a lighter surface, then by a card. There are no
  * lines or outlines around content: an outline only ever means focus or "drop it here".
  */
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/ibm-plex-sans-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/ibm-plex-sans-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/ibm-plex-sans-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/ibm-plex-sans-700.woff2") format("woff2");
+}
+
 :root {
+  --font: "IBM Plex Sans", system-ui, sans-serif;
   color-scheme: dark;
 
   /* Surfaces, from the deepest up. Graphs are wells, and controls sit one step above their card. */
@@ -41,12 +70,12 @@
   --radius-large: 14px;
   --round: 999px;
 
-  --type-brand: 700 17px/1 system-ui, sans-serif;
-  --type-title: 650 15px/1.3 system-ui, sans-serif;
-  --type-group: 600 13px/1.3 system-ui, sans-serif;
-  --type-body: 13px/1.4 system-ui, sans-serif;
-  --type-label: 12px/1.35 system-ui, sans-serif;
-  --type-hint: 11px/1.2 system-ui, sans-serif;
+  --type-brand: 700 17px/1 var(--font);
+  --type-title: 650 15px/1.3 var(--font);
+  --type-group: 600 13px/1.3 var(--font);
+  --type-body: 13px/1.4 var(--font);
+  --type-label: 12px/1.35 var(--font);
+  --type-hint: 11px/1.2 var(--font);
 
   /* How big things to press are, and how wide a knob is. */
   --target: 28px;
@@ -828,55 +857,37 @@ section.open,
 }
 
 .dial {
+  position: relative;
+  display: block;
   width: var(--dial);
   height: var(--dial);
   touch-action: none;
 }
 
-.dial .hit {
-  fill: transparent;
+/* Wider than the dial, so that its shadow is not cut off. */
+.dial canvas {
+  position: absolute;
+  left: -20%;
+  top: -20%;
+  width: 140%;
+  height: 140%;
+  pointer-events: none;
+}
+
+.dial svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .dial path {
   fill: none;
-  stroke-width: 6;
   stroke-linecap: round;
-}
-
-.dial .track {
-  stroke: var(--lifted);
-}
-
-.dial .fill {
-  stroke: var(--accent);
-}
-
-.dial .cap {
-  fill: var(--raised);
-  transition: fill var(--quick);
-}
-
-.dial .pointer {
-  stroke: var(--text);
-  stroke-width: 4;
 }
 
 .dial .ring {
   stroke-width: 2.5;
-}
-
-@media (hover: hover) {
-  .knob:hover .cap {
-    fill: var(--lifted);
-  }
-}
-
-.knob:active .cap {
-  fill: var(--lifted);
-}
-
-.knob:active .fill {
-  filter: drop-shadow(0 0 4px var(--accent));
 }
 
 .knob output,
@@ -2083,13 +2094,12 @@ footer button {
   pointer-events: none;
 }
 
-section[data-stage="delay"] [data-param$=".delay"] .cap,
-section[data-stage="attack"] [data-param$=".attack"] .cap,
-section[data-stage="hold"] [data-param$=".hold"] .cap,
-section[data-stage="decay"] [data-param$=".decay"] .cap,
-section[data-stage="sustain"] [data-param$=".sustain"] .cap,
-section[data-stage="release"] [data-param$=".release"] .cap {
-  fill: color-mix(in srgb, var(--accent) 45%, var(--raised));
+section[data-stage="delay"] [data-param$=".delay"] canvas,
+section[data-stage="attack"] [data-param$=".attack"] canvas,
+section[data-stage="hold"] [data-param$=".hold"] canvas,
+section[data-stage="decay"] [data-param$=".decay"] canvas,
+section[data-stage="sustain"] [data-param$=".sustain"] canvas,
+section[data-stage="release"] [data-param$=".release"] canvas {
   filter: drop-shadow(0 0 8px var(--accent));
 }
 
@@ -2187,4 +2197,361 @@ section[data-stage="release"] [data-param$=".release"] .cap {
   margin-top: var(--space-1);
   color: var(--quiet);
   font: var(--type-hint);
+}
+
+/*
+ * ---- The finish, to match the knobs and the keys: metal plates, dark glass screens, and things to
+ * press that have a side to them and go down when pressed. Last, so that it lays over the flat
+ * styles above, which still say what goes where.
+ */
+
+:root {
+  --plate: linear-gradient(#232731, #1a1d25);
+  --plate-edge: inset 0 1px 0 #ffffff12, inset 0 -1px 0 #0008, 0 2px 0 #0a0b0f, 0 6px 14px #0006;
+  --glass: linear-gradient(#08090d, #141720);
+  /* A dark gap, a rim of metal, and the shade the rim throws onto the glass. */
+  --bezel: inset 0 3px 10px #000c, 0 0 0 1px #000, 0 0 0 2px #555b68, 0 3px 0 1px #15171d;
+  --cap: linear-gradient(#3b404d, #282c36);
+  --cap-over: linear-gradient(#464c5b, #30343f);
+  --cap-edge: inset 0 1px 0 #ffffff1f, 0 0 0 1px #0009, 0 3px 0 #0b0c10, 0 4px 7px #0007;
+  --cap-down: inset 0 1px 3px #000a, 0 0 0 1px #000a, 0 1px 0 #0b0c10;
+  --slot: #0b0c10;
+  --slot-edge: inset 0 2px 5px #000d, 0 1px 0 #ffffff12;
+  /* A brushed metal button, such as a thumb. */
+  --metal: radial-gradient(circle at 50% 30%, #eef0f5, #9da3b0 55%, #5d626e);
+}
+
+/* ---- Plates. */
+
+.module,
+.open .group,
+.rack li,
+.panel,
+.waveedit,
+.tip,
+.route {
+  background: var(--plate);
+  box-shadow: var(--plate-edge);
+}
+
+.panel {
+  box-shadow:
+    var(--plate-edge),
+    var(--shadow),
+    0 0 0 100vmax #0008;
+}
+
+.waveedit,
+.tip {
+  box-shadow:
+    var(--plate-edge),
+    var(--shadow);
+}
+
+.tip {
+  border-color: #454b59;
+}
+
+/* ---- Screens. */
+
+.editor,
+.wave,
+.response,
+.waveedit .draw,
+.bed {
+  background: var(--glass);
+  box-shadow: var(--bezel);
+}
+
+.full .bed {
+  box-shadow: none;
+}
+
+.editor .dot {
+  stroke: #dfe2e9;
+  filter: drop-shadow(0 2px 2px #000c);
+}
+
+.editor .dot.curve {
+  stroke: var(--accent);
+}
+
+/* ---- Caps, which are pressed. */
+
+:is(
+  nav button,
+  .slots button,
+  .pills button,
+  .route .pick,
+  .route .both,
+  .chips button,
+  .categories button,
+  .actions button,
+  .history button,
+  .midi,
+  .piano-bar button,
+  .head button.quiet,
+  .waveview .edit,
+  .waveedit footer button,
+  .kind button,
+  .solid
+) {
+  /* Set --face on a cap of another colour: these selectors outrank a plain background. */
+  background: var(--face, var(--cap));
+  box-shadow:
+    var(--mark, 0 0 #0000),
+    var(--cap-edge);
+  text-shadow: 0 1px 1px #000a;
+  transition:
+    transform 60ms ease-out,
+    box-shadow 60ms ease-out,
+    color var(--quick);
+}
+
+:is(
+    nav button,
+    .slots button,
+    .pills button,
+    .route .pick,
+    .route .both,
+    .chips button,
+    .categories button,
+    .actions button,
+    .history button,
+    .midi,
+    .piano-bar button,
+    .head button.quiet,
+    .waveview .edit,
+    .waveedit footer button,
+    .kind button,
+    .solid
+  ):not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow:
+    var(--mark, 0 0 #0000),
+    var(--cap-down);
+}
+
+@media (hover: hover) {
+  :is(
+      nav button,
+      .slots button,
+      .pills button,
+      .route .pick,
+      .route .both,
+      .chips button,
+      .categories button,
+      .actions button,
+      .history button,
+      .midi,
+      .piano-bar button,
+      .head button.quiet,
+      .waveview .edit,
+      .waveedit footer button
+    ):not(:disabled, [aria-pressed="true"], [aria-checked="true"]):hover {
+    background: var(--cap-over);
+    color: var(--text);
+  }
+}
+
+/* The chosen one stays down, lit from within like a knob's screen. */
+:is(
+  nav button[aria-pressed="true"],
+  .slots button[aria-pressed="true"],
+  .pills button[aria-checked="true"],
+  .pills button[aria-pressed="true"],
+  .route .both[aria-pressed="true"],
+  .route .pick[aria-expanded="true"],
+  .chips button[aria-pressed="true"],
+  .categories button[aria-pressed="true"],
+  .piano-bar button[aria-expanded="true"],
+  .midi.on
+) {
+  background:
+    radial-gradient(
+      120% 100% at 50% 110%,
+      color-mix(in srgb, var(--accent) 42%, transparent),
+      transparent 75%
+    ),
+    var(--glass);
+  box-shadow:
+    inset 0 -2px 0 var(--accent),
+    /* The same footprint as its neighbours, so that a row stays level. */
+    inset 0 2px 4px #000a,
+    0 0 0 1px #000a,
+    0 3px 0 #0b0c10,
+    0 0 8px color-mix(in srgb, var(--accent) 25%, transparent);
+  color: color-mix(in srgb, var(--accent) 75%, white);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.solid {
+  --face: linear-gradient(
+    color-mix(in srgb, var(--accent) 80%, white),
+    color-mix(in srgb, var(--accent) 88%, black)
+  );
+  text-shadow: 0 1px 0 #ffffff55;
+}
+
+@media (hover: hover) {
+  .solid:not(:disabled):hover {
+    --face: color-mix(in srgb, var(--accent) 85%, white);
+  }
+}
+
+/* Modulation sources are caps of their own colour. */
+.kind button {
+  --face: linear-gradient(
+    color-mix(in srgb, var(--accent) 30%, #30343f),
+    color-mix(in srgb, var(--accent) 16%, #1b1e26)
+  );
+  color: color-mix(in srgb, var(--accent) 80%, white);
+}
+
+@media (hover: hover) {
+  .kind button:hover {
+    --face: linear-gradient(
+      color-mix(in srgb, var(--accent) 45%, #30343f),
+      color-mix(in srgb, var(--accent) 25%, #1b1e26)
+    );
+  }
+}
+
+/* A line under each one the patch changes or uses, on top of whatever else it wears. */
+.changed {
+  --mark: inset 0 -2px 0 var(--accent);
+}
+
+/* Room for the sides of the caps where a row scrolls, which would cut them off. */
+.sources,
+.categories,
+.results {
+  padding-top: 2px;
+  padding-bottom: 6px;
+}
+
+/* ---- Rails that caps sit in. */
+
+.slots {
+  gap: 3px;
+  padding: 3px 3px 6px;
+  background: var(--slot);
+  box-shadow: var(--slot-edge);
+}
+
+.pills {
+  row-gap: 7px;
+  padding-bottom: 3px;
+}
+
+/* ---- The preset's name, on a screen of its own. */
+
+.presets {
+  background: var(--glass);
+  box-shadow: var(--bezel);
+}
+
+.presets > .current {
+  color: color-mix(in srgb, var(--accent) 70%, white);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.presets > .current[aria-expanded="true"] {
+  background: #ffffff0f;
+}
+
+/* ---- Switches: a metal button in a slot, which lights when it is on. */
+
+.switch::before {
+  width: 32px;
+  height: 18px;
+  background:
+    radial-gradient(circle at 50% 35%, #eef0f5, #8f95a2 4px, #565b66 6.5px, #0000 7px) -7px 0 /
+      32px 18px no-repeat,
+    var(--slot);
+  box-shadow: var(--slot-edge);
+}
+
+.switch[aria-checked="true"]::before {
+  background:
+    radial-gradient(circle at 50% 35%, #fff, #b9bec9 4px, #737986 6.5px, #0000 7px) 7px 0 / 32px
+      18px no-repeat,
+    var(--accent);
+  box-shadow:
+    inset 0 2px 4px #0007,
+    0 0 9px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+/* ---- Sliders, text fields, lights and lists. */
+
+.route input::-webkit-slider-runnable-track {
+  box-shadow: var(--slot-edge);
+}
+
+.route input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  background: var(--metal);
+  box-shadow: 0 3px 5px #000c;
+}
+
+.panel input,
+.knob .entry {
+  background: var(--glass);
+  box-shadow: var(--slot-edge);
+}
+
+.status::before {
+  box-shadow: 0 0 7px currentColor;
+}
+
+.slots .lit::before {
+  box-shadow: 0 0 7px var(--accent);
+}
+
+.rack li:has([aria-expanded="true"]),
+.rack .sorting li.moving {
+  background: var(--cap);
+}
+
+.rack li:has([aria-expanded="true"]) {
+  box-shadow:
+    inset 3px 0 0 var(--accent),
+    var(--plate-edge);
+}
+
+.results li {
+  background: var(--cap);
+  box-shadow:
+    inset 0 1px 0 #ffffff17,
+    0 2px 0 #0b0c10;
+}
+
+.results li.on {
+  background: var(--accent);
+}
+
+.toast {
+  background: var(--cap);
+  box-shadow:
+    var(--cap-edge),
+    var(--shadow);
+}
+
+/* Closed, the keys' button floats over the page. */
+.piano:not(.open) .piano-bar button {
+  background: var(--cap);
+  box-shadow:
+    var(--cap-edge),
+    var(--shadow);
+}
+
+/* The pages along the bottom of a phone sit on a plate. */
+@media (max-width: 719px) {
+  nav {
+    gap: 4px;
+    background: var(--plate);
+    box-shadow: var(--plate-edge);
+  }
 }

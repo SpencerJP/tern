@@ -365,7 +365,7 @@
   padding-bottom: var(--space-1);
 }
 
-.acts > :first-child {
+.acts > :nth-child(2) {
   margin-right: auto;
 }
 
@@ -599,7 +599,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  font: 700 96px/1 system-ui, sans-serif;
+  font: 700 96px/1 var(--font);
   pointer-events: none;
 }
 
@@ -846,4 +846,669 @@
   bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
   left: 50%;
   translate: -50%;
+}
+
+/*
+ * ---- The same finish as the synth: caps, rails, screens and plates, from the tokens at the end of
+ * ../style.css. Nothing here changes a size, as the track list has to line up with the timeline.
+ */
+
+:is(
+  .transport button,
+  .views button,
+  .tools button,
+  .acts button,
+  .studio > footer button:not(.piano button),
+  .output .light,
+  .track .mute,
+  .track .solo,
+  .songs .files button,
+  .songs .making button
+) {
+  /* Set --face on a cap of another colour: these selectors outrank a plain background. */
+  background: var(--face, var(--cap));
+  box-shadow: var(--cap-edge);
+  text-shadow: 0 1px 1px #000a;
+  transition:
+    transform 60ms ease-out,
+    box-shadow 60ms ease-out;
+}
+
+:is(
+    .transport button,
+    .views button,
+    .tools button,
+    .acts button,
+    .output .light,
+    .track .mute,
+    .track .solo,
+    .songs .files button,
+    .songs .making button
+  ):not(:disabled):active {
+  transform: translateY(2px);
+  box-shadow: var(--cap-down);
+}
+
+@media (hover: hover) {
+  :is(.transport button, .views button, .tools button, .acts button):not(
+      :disabled,
+      [aria-pressed="true"]
+    ):hover {
+    --face: var(--cap-over);
+  }
+}
+
+/* What is chosen or running stays down, lit from within. */
+:is(.views button, .tools button, .transport .press:not(.record))[aria-pressed="true"] {
+  background:
+    radial-gradient(
+      120% 100% at 50% 110%,
+      color-mix(in srgb, var(--accent) 42%, transparent),
+      transparent 75%
+    ),
+    var(--glass);
+  box-shadow:
+    inset 0 -2px 0 var(--accent),
+    /* The same footprint as its neighbours, so that a row stays level. */
+    inset 0 2px 4px #000a,
+    0 0 0 1px #000a,
+    0 3px 0 #0b0c10,
+    0 0 8px color-mix(in srgb, var(--accent) 25%, transparent);
+  color: color-mix(in srgb, var(--accent) 75%, white);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* Lit solid, for what has to be seen at a glance. */
+.transport .play,
+.transport .back,
+.track .mute[aria-pressed="true"],
+.output .light[aria-pressed="true"],
+.acts button[aria-pressed="true"] {
+  --face: linear-gradient(
+    color-mix(in srgb, var(--accent) 80%, white),
+    color-mix(in srgb, var(--accent) 88%, black)
+  );
+  color: var(--on-accent);
+  text-shadow: none;
+}
+
+.track .solo[aria-pressed="true"] {
+  --face: var(--lfo);
+  text-shadow: none;
+}
+
+.transport .record[aria-pressed="true"] {
+  --face: var(--danger);
+  box-shadow:
+    var(--cap-down),
+    0 0 10px color-mix(in srgb, var(--danger) 60%, transparent);
+  text-shadow: none;
+}
+
+/* Rails, screens and slots. */
+.views {
+  gap: 3px;
+  padding: 2px 3px 4px;
+  margin: -2px 0 -4px;
+  background: var(--slot);
+  box-shadow: var(--slot-edge);
+}
+
+.songs > .current {
+  background: var(--glass);
+  box-shadow: var(--bezel);
+  color: color-mix(in srgb, var(--accent) 70%, white);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.tempo input,
+.tools select,
+.tools .bars input,
+.track input.name {
+  background: var(--glass);
+  box-shadow: var(--slot-edge);
+}
+
+.roll {
+  box-shadow: var(--bezel);
+}
+
+/* Room for the sides of the caps, which a row that scrolls would cut off. */
+.tools {
+  margin-top: -2px;
+  padding-top: 2px;
+}
+
+/* ---- The tracks: plates, with the slots and thumbs of a mixer. */
+
+.track {
+  background: var(--plate);
+  box-shadow:
+    inset 0 1px 0 #ffffff12,
+    inset 0 -1px 0 #0008;
+}
+
+.track.chosen {
+  background: var(--cap);
+}
+
+.meter,
+.pan::-moz-range-track {
+  background: var(--slot);
+  box-shadow: var(--slot-edge);
+}
+
+.pan::-webkit-slider-runnable-track {
+  background: linear-gradient(var(--slot), var(--slot)) center / 100% 4px no-repeat;
+}
+
+.strip input::-webkit-slider-thumb {
+  background: linear-gradient(#eef0f5, #9da3b0 45%, #333844 50%, #9da3b0 55%, #5d626e);
+  box-shadow: 0 2px 4px #000c;
+}
+
+.strip input::-moz-range-thumb {
+  background: linear-gradient(#eef0f5, #9da3b0 45%, #333844 50%, #9da3b0 55%, #5d626e);
+  box-shadow: 0 2px 4px #000c;
+}
+
+.songs li {
+  background: var(--cap);
+  box-shadow:
+    inset 0 1px 0 #ffffff17,
+    0 2px 0 #0b0c10;
+}
+
+.songs li.on {
+  background: var(--accent);
+}
+
+.desk > .hint {
+  background: var(--plate);
+  box-shadow:
+    var(--plate-edge),
+    var(--shadow);
+}
+
+/* ---- Drum tracks */
+
+.kit {
+  display: flex;
+  min-width: 0;
+}
+
+.kit select {
+  min-width: 10em;
+}
+
+.studio > header .kit {
+  margin-left: auto;
+}
+
+.kit select,
+.padsound select,
+.padsound .setting input:not([type="range"]),
+.values select {
+  min-height: var(--target);
+  min-width: 0;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--text);
+  font: var(--type-group);
+}
+
+.steps {
+  --names: 200px;
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.pages {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  flex: none;
+}
+
+.pages button {
+  min-width: var(--target);
+  min-height: var(--chip);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--quiet);
+}
+
+.pages button[aria-pressed="true"],
+.chooser button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.steps .grid {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  scrollbar-width: none;
+}
+
+.steps .row,
+.values {
+  display: grid;
+  grid-template-columns: var(--names) repeat(var(--steps), minmax(0, 1fr));
+  gap: 2px;
+}
+
+.steps .row .head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--hue);
+  border-radius: 4px;
+}
+
+.steps .row.chosen .head {
+  background: var(--card);
+}
+
+.padname {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  justify-content: start;
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.padname span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.padname[aria-current="true"] {
+  color: var(--text);
+}
+
+.steps .cell {
+  min-width: 0;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 4px;
+  background: var(--card);
+  touch-action: pan-y;
+  overflow: hidden;
+  font: var(--type-hint);
+}
+
+.steps .cell.other {
+  background: var(--raised);
+}
+
+.steps .cell.on {
+  background: color-mix(in srgb, var(--hue) calc(35% + 65% * var(--v)), var(--card));
+  color: var(--on-accent);
+}
+
+.steps .cell.maybe {
+  background-image: repeating-linear-gradient(45deg, transparent 0 4px, #0006 4px 7px);
+}
+
+.steps .cell.off {
+  box-shadow: inset 4px 0 0 var(--text);
+}
+
+.steps .cell.now {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+.values {
+  flex: 1 1 96px;
+  min-height: 64px;
+  max-height: 160px;
+}
+
+.values .head {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-left: var(--space-2);
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.stick {
+  position: relative;
+  border-radius: 4px;
+  background: var(--card);
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.stick.other {
+  background: var(--raised);
+}
+
+.stick.middle {
+  background-image: linear-gradient(var(--lifted), var(--lifted));
+  background-size: 100% 1px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.stick i {
+  position: absolute;
+  left: 25%;
+  right: 25%;
+  border-radius: 2px;
+  background: var(--hue);
+}
+
+.stick.now {
+  outline: 1px solid var(--text);
+}
+
+.chooser {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.chooser button {
+  min-width: 72px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  border-bottom: 3px solid var(--hue, var(--lifted));
+  background: var(--card);
+  color: var(--quiet);
+  font: var(--type-group);
+}
+
+.steps .chooser {
+  display: none;
+}
+
+/* The pads to play, where the keyboard is for a synth. */
+.padroom.open {
+  padding-bottom: var(--space-1);
+}
+
+.pads {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.pads button {
+  min-height: 72px;
+  min-width: 0;
+  border-radius: var(--radius);
+  border-bottom: 4px solid var(--hue);
+  background: var(--raised);
+  font: var(--type-group);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pads button[aria-current="true"] {
+  background: var(--lifted);
+}
+
+.pads button.lit {
+  background: color-mix(in srgb, var(--hue) 55%, var(--raised));
+}
+
+.padroom.full {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2);
+  background: var(--ground);
+}
+
+.padroom.full .pads {
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+}
+
+.padsound {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.settings fieldset {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--card);
+  display: grid;
+  gap: var(--space-1);
+}
+
+.settings legend {
+  float: left;
+  width: 100%;
+  font: var(--type-group);
+}
+
+.setting {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 60px;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.setting input:not([type="range"]),
+.setting select {
+  grid-column: 2 / -1;
+  background: var(--raised);
+}
+
+.setting input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+  touch-action: pan-y;
+}
+
+.setting output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.padsound button:not(.chooser button) {
+  background: var(--raised);
+}
+
+@media (pointer: coarse) {
+  .setting input:not([type="range"]) {
+    font-size: 16px;
+  }
+}
+
+/* A phone held upright: the chosen pad's steps alone, four to a row, under a button for each pad. */
+@media (max-width: 719px) {
+  .steps {
+    overflow-y: auto;
+  }
+
+  .steps .chooser {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .chooser button {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .steps .grid {
+    flex: none;
+    overflow: visible;
+  }
+
+  .steps .row:not(.chosen),
+  .steps .row .head {
+    display: none;
+  }
+
+  .steps .row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+
+  .steps .cell {
+    min-height: 52px;
+  }
+
+  .values {
+    flex: none;
+    height: 120px;
+    grid-template-columns: repeat(var(--steps), minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    gap: 1px;
+  }
+
+  .values .head {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0;
+  }
+
+  .pads {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .pads button {
+    min-height: 56px;
+  }
+
+  .studio > header .kit {
+    flex: 1 1 55%;
+    order: 1;
+    margin: 0;
+  }
+
+  .kit select {
+    width: 100%;
+  }
+}
+
+/* A phone on its side: less room up and down. */
+@media (max-height: 479px) {
+  .steps {
+    --names: 150px;
+    overflow-y: auto;
+  }
+
+  .steps .grid {
+    flex: none;
+    overflow: visible;
+  }
+
+  .steps .cell {
+    min-height: 30px;
+  }
+
+  .values {
+    flex: none;
+    height: 72px;
+  }
+
+  /* One row of pads, however many, so that the steps stay in sight. */
+  .padroom:not(.full) .pads {
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    grid-auto-columns: minmax(64px, 1fr);
+    overflow-x: auto;
+  }
+
+  .padroom:not(.full) .pads button {
+    min-height: 56px;
+  }
+
+  .studio > header .kit {
+    flex: none;
+  }
+
+  .kit select {
+    min-width: 0;
+    width: 6.5em;
+  }
+}
+
+/* What is being dragged to another place in its list, and where it would go. */
+[data-dragged] {
+  opacity: 0.5;
+  cursor: grabbing;
+}
+
+.tracks [data-drop="before"],
+.steps .grid [data-drop="before"] {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+
+.tracks [data-drop="after"],
+.steps .grid [data-drop="after"] {
+  box-shadow: 0 2px 0 var(--accent);
+}
+
+.chooser [data-drop="before"] {
+  box-shadow: -3px 0 0 var(--accent);
+}
+
+.chooser [data-drop="after"] {
+  box-shadow: 3px 0 0 var(--accent);
+}
+
+/* A long press moves it, and is not to select its words or open a menu. */
+.tracks .name,
+.padname,
+.chooser button {
+  user-select: none;
+  -webkit-touch-callout: none;
 }

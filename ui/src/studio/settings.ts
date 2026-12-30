@@ -34,6 +34,10 @@ export type Settings = {
   automation: boolean;
   /** Whether the velocities are on show under the notes. */
   velocity: boolean;
+  /** Whether a drum track's notes are shown on the piano roll, to place them off the steps. */
+  roll: boolean;
+  /** Which value of a drum step the bars under the grid show. */
+  value: "velocity" | "pitch" | "chance";
   /** Whether synths play with fewer voices, to spare a slow machine. Files are made in full. */
   light: boolean;
   /** Whether the panel to compare with a recording is open. */
@@ -50,6 +54,8 @@ const usual: Settings = {
   metronome: false,
   automation: false,
   velocity: roomy,
+  roll: false,
+  value: "velocity",
   light: false,
   reference: false,
 };

@@ -56,13 +56,13 @@ export function clipActions(
     if (!known.length) return;
     const top = Math.min(...known.map((p) => p.row));
     const first = Math.min(...known.map((p) => p.clip.at));
-    const clips = known.map(({ clip: { id, at, length, loop, offset }, row }) => {
+    const clips = known.map(({ clip: { id, at, length, loop, offset, swing }, row }) => {
       const notes = notesOf(id);
       const list = Array.from({ length: notes.count }, (_, i) => {
         const { id: _id, ...note } = notes.whole(i);
         return note;
       });
-      return { track: row - top, at: at - first, length, loop, offset, notes: list };
+      return { track: row - top, at: at - first, length, loop, offset, swing, notes: list };
     });
     copied = { clips, rows: Math.max(...clips.map((c) => c.track)) + 1 };
   };

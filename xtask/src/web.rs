@@ -72,6 +72,7 @@ pub(crate) fn notices(package: &str, out: &std::path::Path) -> Result {
             }
         }
     }
+    folders.insert("IBM Plex Sans".to_owned(), root().join("ui/src/fonts"));
     for name in ["react", "react-dom", "scheduler"] {
         let ui = root().join("ui/node_modules");
         // pnpm links only direct dependencies here; the others sit beside them in its store.

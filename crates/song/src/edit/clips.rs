@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Change, Editor, NewNote, check};
+use crate::document::{MOST_SWING, STRAIGHT, is_straight, straight};
 use crate::{
     compile::MOST_NOTES,
     document::{Clip, Content, Id, LONGEST, Note, Pattern, SHORTEST_LOOP, Track},
@@ -27,6 +28,9 @@ pub struct NewClip {
     pub cycle: u32,
     /// Where in that it begins.
     pub offset: u32,
+    /// As a clip's.
+    #[serde(default = "straight", skip_serializing_if = "is_straight")]
+    pub swing: u8,
     pub notes: Vec<NewNote>,
 }
 
@@ -287,6 +291,9 @@ impl Editor {
         let mut new = Vec::new();
         for clip in clips {
             check_loop(clip.cycle)?;
+            if !(STRAIGHT..=MOST_SWING).contains(&clip.swing) {
+                return Err("that is not a swing".into());
+            }
             if clip.offset >= clip.cycle {
                 return Err("the clip begins outside its loop".into());
             }
@@ -294,6 +301,7 @@ impl Editor {
             let mut pattern = Pattern {
                 cycle: clip.cycle,
                 offset: clip.offset,
+                swing: clip.swing,
                 notes: Vec::with_capacity(clip.notes.len()),
             };
             for note in clip.notes {
@@ -303,6 +311,8 @@ impl Editor {
                     length: note.length,
                     note: note.note,
                     velocity: note.velocity,
+                    pitch: note.pitch,
+                    chance: note.chance,
                 };
                 check(&note, &pattern)?;
                 pattern.notes.push(note);
@@ -472,6 +482,8 @@ mod tests {
             length: 480,
             note: 60 + i as u8,
             velocity: 0.5,
+            pitch: 0,
+            chance: 1.0,
         });
         NewClip {
             track,
@@ -479,6 +491,7 @@ mod tests {
             length,
             cycle: BAR,
             offset: 0,
+            swing: STRAIGHT,
             notes: notes.collect(),
         }
     }
@@ -491,7 +504,13 @@ mod tests {
     /// ID and the second track's.
     fn editor() -> (Editor, Id, Id) {
         let mut editor = Editor::new(Song::start());
-        let other = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
+        let other = editor
+            .edit(Edit::AddTrack {
+                after: None,
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
         let clips = vec![2, other + 1];
         editor.edit(Edit::RemoveClips { clips }).unwrap();
         let clip = add(&mut editor, vec![new(TRACK, BAR, 2 * BAR)])[0];

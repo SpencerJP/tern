@@ -97,6 +97,9 @@ class Studio extends AudioWorkletProcessor {
       this.tell(wasm.studio_add(), "warnings");
       this.tracks.push(track);
       this.keys.set(track, key);
+    } else if (to === "pads") {
+      this.give(bytes);
+      this.tell(wasm.studio_pads(track), "warnings");
     } else if (to === "key") this.keys.set(track, key);
     else if (to === "turn") {
       // What was last done to the sound that it had.
@@ -253,6 +256,8 @@ class Studio extends AudioWorkletProcessor {
     output[0].set(this.left);
     output[1]?.set(this.right);
     if (look) {
+      // A drum pad's synth that is still to be made, one at a look so that none is heard as a gap.
+      this.tell(wasm.studio_build(), "warnings");
       this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
       this.tell(wasm.studio_taken(), "taken");
       this.meter();

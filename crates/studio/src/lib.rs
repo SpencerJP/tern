@@ -4,6 +4,7 @@
 pub mod bounce;
 pub mod builder;
 mod click;
+mod drums;
 mod lane;
 mod load;
 pub mod page;
@@ -12,6 +13,7 @@ pub mod recording;
 mod track;
 pub mod trial;
 
+pub use drums::Sounds;
 pub use lane::{Lane, Target};
 pub use load::{Loaded, add, lanes, load, open, render};
 pub use player::Player;

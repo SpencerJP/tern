@@ -6,7 +6,7 @@
 use tern_dsp::{LinearSmoother, db_to_gain};
 use tern_engine::{Event, Position, Transport};
 use tern_session::synth::Audio;
-use tern_song::{Id, Played, Point, TICKS, TempoMap};
+use tern_song::{File, Id, Pad, Played, Point, TICKS, TempoMap};
 
 use crate::{
     lane::{Lane, Move, Now, STEP, Target, pan_at, real, volume_at},
@@ -24,6 +24,11 @@ pub trait Source: Send {
     fn begin(&mut self) {}
     /// Acts at the point rendered up to. Also called between blocks.
     fn play(&mut self, event: Event);
+    /// As a `NoteOn`, this many semitones from the sound's own pitch. An instrument that cannot
+    /// bend one note alone plays it as it is.
+    fn start(&mut self, note: u8, velocity: f32, _pitch: i32) {
+        self.play(Event::NoteOn { note, velocity });
+    }
     fn render(&mut self, out: [&mut [f32]; 2], transport: &Transport);
     fn end(&mut self) {}
     /// Moves a parameter, by its place in the synth's `layout`, to a value in exactly this many
@@ -41,6 +46,20 @@ pub trait Source: Send {
     }
     /// Whether it is silent and will stay so until a note starts.
     fn asleep(&self) -> bool;
+    /// Changes the pads of a drum kit under whatever is sounding, and says what will not sound as
+    /// it should. `file` has their patches. This allocates, so not while rendering.
+    fn set_pads(&mut self, _file: &File, _pads: &[Pad]) -> Vec<String> {
+        Vec::new()
+    }
+    /// How many synths are still to be made.
+    fn pending(&self) -> usize {
+        0
+    }
+    /// Makes one of them, which takes a few milliseconds, and says what will not sound as it
+    /// should. `None` when there are none left. This allocates, so not while rendering.
+    fn build_next(&mut self) -> Option<Vec<String>> {
+        None
+    }
 }
 
 impl Source for Audio {
@@ -152,7 +171,7 @@ pub struct Strip {
 
 impl Strip {
     /// The gain on the left and on the right.
-    fn levels(self) -> [f32; 2] {
+    pub(crate) fn levels(self) -> [f32; 2] {
         let gain = db_to_gain(self.gain_db);
         // Turning one side down and never the other up, so a centred track is as it was made.
         [(1.0 - self.pan).min(1.0), (1.0 + self.pan).min(1.0)].map(|side| gain * side)
@@ -385,6 +404,25 @@ impl Track {
 
     pub fn asleep(&self) -> bool {
         self.instrument.asleep()
+    }
+
+    /// The instrument itself, for what is not a part of playing the song.
+    pub fn instrument(&mut self) -> &mut dyn Source {
+        &mut *self.instrument
+    }
+
+    /// How many synths its instrument has still to make.
+    pub fn pending(&self) -> usize {
+        self.instrument.pending()
+    }
+
+    /// A key that someone strikes, or with no velocity lets go of. Not one of the song's notes.
+    pub fn key(&mut self, note: u8, velocity: f32) {
+        if velocity > 0.0 {
+            self.instrument.start(note, velocity, 0);
+        } else {
+            self.instrument.play(Event::NoteOff { note });
+        }
     }
 
     /// How loud it has been on each side since the last call.
@@ -644,6 +682,7 @@ impl Track {
             end,
             velocity,
             note,
+            pitch,
         } = played;
         let ringing = &self.sounding[..self.count];
         if let Some(same) = ringing.iter().position(|s| s.note == note) {
@@ -660,7 +699,7 @@ impl Track {
         };
         self.count += 1;
         let note = note as u8;
-        self.instrument.play(Event::NoteOn { note, velocity });
+        self.instrument.start(note, velocity, pitch);
     }
 
     /// The sample of the next thing to act on.

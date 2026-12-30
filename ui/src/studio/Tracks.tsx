@@ -5,11 +5,13 @@ import { Icon, type IconName } from "../Icon";
 import { attempt } from "./actions";
 import type { Settings, TrackInfo } from "./generated/song";
 import { hueOf } from "./drawSong";
+import { KITS } from "./kits";
 import { panAt, showLane, side, valueAt, volumeAt } from "./lanes";
 import { type Freezing, freezing } from "./freeze";
 import { audioLoad, takenOver, takePeaks } from "./player";
 import { set as prefer, useSettings } from "./settings";
 import { choose } from "./song";
+import { startReorder } from "./reorder";
 import { useAt } from "./useAt";
 
 /** The ends of a volume slider in dB. The low one stands for silence. */
@@ -294,16 +296,21 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
     const settings = track && { ...settingsOf(track), frozen: !track.frozen };
     if (settings) attempt({ type: "track.set", track: chosen, settings });
   };
-  const add = () => {
-    const [made] = attempt({ type: "track.add", after: at < 0 ? null : chosen });
+  const add = (drums = false) => {
+    const after = at < 0 ? null : chosen;
+    const [made] = attempt({ type: "track.add", after, pads: drums ? [...KITS[0]!.pads] : null });
     if (made !== undefined) choose(made);
   };
   return (
     <section className="tracks" aria-label="Tracks" ref={list}>
       <div className="acts">
-        <button type="button" className="quiet" title="Add a track under this one" onClick={add}>
+        <button type="button" className="quiet" title="Add a synth track under this one" onClick={() => add()}>
           <Icon name="add" />
           Track
+        </button>
+        <button type="button" className="quiet" title="Add a drum track under this one" onClick={() => add(true)}>
+          <Icon name="add" />
+          Drums
         </button>
         <button
           type="button"
@@ -331,7 +338,12 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
         <Meter track={0} />
         <Load />
       </div>
-      <ul ref={rows}>
+      <ul
+        ref={rows}
+        onPointerDown={(e) =>
+          startReorder(e, ".track", "down", (from, to) => attempt({ type: "track.move", track: tracks[from]!.id, to }))
+        }
+      >
         {tracks.map((track, i) => (
           <Row key={track.id} track={track} chosen={track.id === chosen} hue={hueOf(i)} />
         ))}
