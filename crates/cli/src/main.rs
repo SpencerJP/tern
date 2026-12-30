@@ -1,6 +1,5 @@
 //! `tern`: control running synths from the command line. Output is short on purpose.
 
-mod compare;
 mod describe;
 mod import;
 mod modulate;
@@ -353,7 +352,7 @@ fn analyze_file(path: &str, json: bool) -> Result<(), Failure> {
 }
 
 fn compare_files(first: &str, second: &str, json: bool) -> Result<(), Failure> {
-    let found = compare::compare(&read_wav(first)?, &read_wav(second)?);
+    let found = tern_measure::compare(&read_wav(first)?, &read_wav(second)?);
     if json {
         println!("{}", to_json(&found)?);
     } else {

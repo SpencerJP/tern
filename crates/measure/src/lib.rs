@@ -1,10 +1,56 @@
-//! Measurements that stand in for listening: `analyze` for one short sound, and `Meter` for a mix.
+//! Measurements that stand in for listening: `analyze` for one short sound, `compare` for two, and
+//! `Meter` for a mix.
 
+mod compare;
 mod meter;
+mod mixed;
 
+pub use compare::{Comparison, aligned, compare};
 pub use meter::{Bands, Meter, MixReport};
+pub use mixed::mixed;
 
 use serde::Serialize;
+
+/// A sound on two channels.
+pub struct Audio {
+    pub rate: u32,
+    pub left: Vec<f32>,
+    /// The same as `left` for a mono sound.
+    pub right: Vec<f32>,
+}
+
+impl Audio {
+    pub fn measure(&self) -> Report {
+        analyze(&self.left, &self.right, self.rate)
+    }
+
+    fn mono(&self) -> Vec<f64> {
+        let pairs = self.left.iter().zip(&self.right);
+        pairs
+            .map(|(l, r)| (f64::from(*l) + f64::from(*r)) / 2.0)
+            .collect()
+    }
+}
+
+/// As many samples as `window`, which fade in and out, and then silence up to `size`.
+fn faded(samples: &[f64], window: usize, size: usize) -> Vec<f64> {
+    let mut real = vec![0.0; size];
+    for (i, (to, from)) in real[..window].iter_mut().zip(samples).enumerate() {
+        let hann = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / window as f64).cos();
+        *to = from * hann;
+    }
+    real
+}
+
+/// The power in each bin below half the rate, of as many samples as a power of two.
+fn power(mut real: Vec<f64>) -> Vec<f64> {
+    let size = real.len();
+    let mut imaginary = vec![0.0; size];
+    tern_dsp::fft(&mut real, &mut imaginary);
+    (0..size / 2)
+        .map(|bin| real[bin] * real[bin] + imaginary[bin] * imaginary[bin])
+        .collect()
+}
 
 #[derive(Debug, Serialize)]
 pub struct Report {

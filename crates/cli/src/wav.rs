@@ -1,17 +1,6 @@
 //! Just enough of the WAV format: writes stereo 32-bit float, reads PCM and float.
 
-pub struct Audio {
-    pub rate: u32,
-    pub left: Vec<f32>,
-    /// The same as `left` for a mono file.
-    pub right: Vec<f32>,
-}
-
-impl Audio {
-    pub fn measure(&self) -> tern_measure::Report {
-        tern_measure::analyze(&self.left, &self.right, self.rate)
-    }
-}
+pub use tern_measure::Audio;
 
 pub fn encode(audio: &Audio) -> Vec<u8> {
     let data = audio.left.len() * 8;
