@@ -3,7 +3,7 @@
 //! `render`, `play`, `stop`, `seek` and the setters are safe on the audio thread. What a setter
 //! replaces, it returns, to be freed somewhere else. Adding and removing tracks allocates.
 
-use tern_song::{File, Id, Moment, Pad, Played, TICKS, TempoMap};
+use tern_song::{File, Id, Moment, Played, TICKS, TempoMap};
 
 use crate::{
     click::Click,
@@ -142,25 +142,23 @@ impl Player {
         }
     }
 
-    /// Changes a drum track's pads, as `Source::set_pads`.
-    pub fn set_pads(&mut self, id: Id, file: &File, pads: &[Pad]) -> Vec<String> {
-        self.track(id).map_or_else(Vec::new, |t| {
-            // A recording of it is of the pads it had.
-            t.thaw();
-            t.instrument().set_pads(file, pads)
-        })
+    /// Gives a track's instrument the settings that `file` has for it, as `Source::change`.
+    pub fn change(&mut self, id: Id, file: &File) -> Vec<String> {
+        let to = file.song.tracks.iter().find(|t| t.id == id);
+        match (self.track(id), to) {
+            (Some(track), Some(to)) => track.change(file, &to.instrument),
+            _ => Vec::new(),
+        }
     }
 
-    /// How many synths are still to be made.
+    /// How many pieces of instruments are still to be made.
     pub fn pending(&self) -> usize {
         self.tracks.iter().map(Track::pending).sum()
     }
 
     /// Makes one of them, as `Source::build_next`.
     pub fn build_next(&mut self) -> Option<Vec<String>> {
-        self.tracks
-            .iter_mut()
-            .find_map(|t| t.instrument().build_next())
+        self.tracks.iter_mut().find_map(Track::build_next)
     }
 
     /// False if there is no such track.
@@ -367,6 +365,9 @@ impl Player {
             right.fill(0.0);
             for track in &mut self.tracks {
                 track.render(clock, frames);
+            }
+            for track in &mut self.tracks {
+                track.finish(frames);
                 for (out, side) in [(&mut *left, &track.left), (&mut *right, &track.right)] {
                     out.iter_mut().zip(side).for_each(|(o, s)| *o += s);
                 }

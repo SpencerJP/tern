@@ -9,12 +9,12 @@ import type { Patches } from "./files";
 import { changed, keepSound, library, save } from "./saving";
 import { settings } from "./settings";
 import type { SongInfo, TrackInfo } from "./generated/song";
+import { features } from "./feature";
 import { openSilent, type Silent } from "./silent";
 import { keyOf } from "./lanes";
 import {
   automation,
   beatsIn,
-  byNote,
   edit,
   follow,
   played,
@@ -177,6 +177,11 @@ function aim(text: string, track: number): number {
 
 export const post = (message: Record<string, unknown>, transfer: Transferable[] = []) =>
   node?.port.postMessage(message, transfer);
+
+/** Gives the sound the bytes that `studio_<what>` in crates/studio/src/page.rs reads, for one track if it
+ * is of one. They are gone from here after. */
+const change = (what: string, bytes: Uint8Array, track?: number) =>
+  post({ to: "change", what, track, bytes }, [bytes.buffer]);
 
 /** Samples a second, once there is sound. */
 export const rate = () => context?.sampleRate;
@@ -823,12 +828,10 @@ export function followSong() {
         sendTrim(track);
         continue;
       }
-      // The same pads in another order sound the same.
-      const kit = ({ pads }: TrackInfo) => JSON.stringify(pads && byNote(pads));
-      if (kit(track) !== kit(was)) {
-        post({ to: "pads", track: id, bytes: wholeTrack(track) });
-        // A recording of it is of the pads it had.
-        tracksHeard?.sound(id);
+      for (const news of features().flatMap((f) => f.changed?.(track, was) ?? [])) {
+        change(news.what, news.bytes, id);
+        // A recording of it is of what it was.
+        if (news.sound) tracksHeard?.sound(id);
       }
       if (was.patch !== track.patch) {
         if (turns.includes(id)) turn(id, was.patch!);
@@ -845,16 +848,15 @@ export function followSong() {
     for (const track of before.keys()) post({ to: "remove", track });
     for (const track of tracks) {
       if (fresh.has(track)) continue;
-      const bytes = played(track);
-      node?.port.postMessage({ to: "notes", track, bytes }, [bytes.buffer]);
+      change("notes", played(track), track);
     }
     for (const track of lanes) {
       if (!fresh.has(track) && info.tracks.some((t) => t.id === track)) {
-        post({ to: "lanes", track, bytes: automation(track) });
+        change("lanes", automation(track), track);
       }
     }
     const changes = (song?: SongInfo) => JSON.stringify(song?.tempo);
-    if (changes(info) !== changes(sent)) post({ to: "tempo", bytes: tempos() });
+    if (changes(info) !== changes(sent)) change("tempo", tempos());
     const { start, end, on } = info.loop ?? { start: 0, end: 0, on: false };
     const loop = sent?.loop;
     if (start !== loop?.start || end !== loop.end || on !== loop.on) {

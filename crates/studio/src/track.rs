@@ -6,7 +6,7 @@
 use tern_dsp::{LinearSmoother, db_to_gain};
 use tern_engine::{Event, Position, Transport};
 use tern_session::synth::Audio;
-use tern_song::{File, Id, Pad, Played, Point, TICKS, TempoMap};
+use tern_song::{File, Id, Instrument, Played, Point, TICKS, TempoMap};
 
 use crate::{
     lane::{Lane, Move, Now, STEP, Target, pan_at, real, volume_at},
@@ -46,12 +46,13 @@ pub trait Source: Send {
     }
     /// Whether it is silent and will stay so until a note starts.
     fn asleep(&self) -> bool;
-    /// Changes the pads of a drum kit under whatever is sounding, and says what will not sound as
-    /// it should. `file` has their patches. This allocates, so not while rendering.
-    fn set_pads(&mut self, _file: &File, _pads: &[Pad]) -> Vec<String> {
+    /// Takes new settings under whatever is sounding, if they are of its own kind, and says what will
+    /// not sound as it should. `file` has the patches they name. What takes long to make is left for
+    /// `build_next`. This allocates, so not while rendering.
+    fn change(&mut self, _file: &File, _to: &Instrument) -> Vec<String> {
         Vec::new()
     }
-    /// How many synths are still to be made.
+    /// How many pieces are still to be made.
     fn pending(&self) -> usize {
         0
     }
@@ -201,6 +202,8 @@ pub struct Track {
     count: usize,
     /// The volume on each side, by the strip or by lanes.
     gains: [LinearSmoother; 2],
+    /// What that came to for each sample of this block, with `heard`. `finish` turns the sound by it.
+    turns: [Box<[f32]>; 2],
     /// 1, or 0 where a switch silences it.
     heard: LinearSmoother,
     lanes: Vec<Lane>,
@@ -316,6 +319,7 @@ impl Track {
             }; 128],
             count: 0,
             gains,
+            turns: [vec![0.0; FRAMES].into(), vec![0.0; FRAMES].into()],
             heard,
             lanes: Vec::new(),
             since: 0,
@@ -406,14 +410,21 @@ impl Track {
         self.instrument.asleep()
     }
 
-    /// The instrument itself, for what is not a part of playing the song.
-    pub fn instrument(&mut self) -> &mut dyn Source {
-        &mut *self.instrument
+    /// Gives its instrument new settings, as `Source::change`.
+    pub fn change(&mut self, file: &File, to: &Instrument) -> Vec<String> {
+        // A recording of it is of those it had.
+        self.thaw();
+        self.instrument.change(file, to)
     }
 
-    /// How many synths its instrument has still to make.
+    /// How many pieces its instrument has still to make.
     pub fn pending(&self) -> usize {
         self.instrument.pending()
+    }
+
+    /// Makes one of them, as `Source::build_next`.
+    pub fn build_next(&mut self) -> Option<Vec<String>> {
+        self.instrument.build_next()
     }
 
     /// A key that someone strikes, or with no velocity lets go of. Not one of the song's notes.
@@ -709,7 +720,9 @@ impl Track {
         Some(clock.map.sample(tick, clock.rate))
     }
 
-    /// Fills the start of `left` and `right`, `frames` samples of them, at most `FRAMES`.
+    /// Fills the start of `left` and `right`, `frames` samples of them, at most `FRAMES`, with its sound
+    /// before its volume. Another track can listen to that, once all of them have come this far.
+    /// `finish` does the rest.
     pub fn render(&mut self, mut clock: Clock, frames: usize) {
         let frames = frames.min(FRAMES);
         let turns = self.turning && !self.instrument.held();
@@ -766,7 +779,7 @@ impl Track {
             }
             trim(&mut self.trim, [&mut *left, &mut *right]);
             self.join.mend([left, right]);
-            self.fade(part);
+            self.turn_by(part);
             self.since = (self.since + moved as u32) % STEP;
             done += moved;
             if back {
@@ -774,29 +787,96 @@ impl Track {
             }
         }
         self.instrument.end();
-
-        let sides = [&self.left[..frames], &self.right[..frames]];
-        for (side, peak) in sides.into_iter().zip(&mut self.peaks) {
-            *peak = loudest(*peak, side);
-        }
     }
 
-    /// Turns part of what was just made up or down.
-    fn fade(&mut self, part: std::ops::Range<usize>) {
+    /// Works out how loud a part of this block is to be. Lanes move that at the same moments as the
+    /// instrument, so it is done along with it.
+    fn turn_by(&mut self, part: std::ops::Range<usize>) {
         let mut after = self.heard;
-        let sides = [&mut self.left[part.clone()], &mut self.right[part]];
-        for (side, gain) in sides.into_iter().zip(&mut self.gains) {
+        for (turns, gain) in self.turns.iter_mut().zip(&mut self.gains) {
+            let turns = &mut turns[part.clone()];
             let mut heard = self.heard;
             let still = |s: &LinearSmoother| s.current() == s.target();
             if still(gain) && still(&heard) {
-                let gain = gain.target() * heard.target();
-                side.iter_mut().for_each(|s| *s *= gain);
+                turns.fill(gain.target() * heard.target());
             } else {
-                let both = |s: &mut f32| *s *= gain.advance(1) * heard.advance(1);
-                side.iter_mut().for_each(both);
+                turns.fill_with(|| gain.advance(1) * heard.advance(1));
             }
             after = heard;
         }
         self.heard = after;
+    }
+
+    /// Turns what `render` made to its volume, and notes how loud that is. `frames` must be the same.
+    pub fn finish(&mut self, frames: usize) {
+        let frames = frames.min(FRAMES);
+        let sides = [&mut self.left, &mut self.right];
+        for ((side, turns), peak) in sides.into_iter().zip(&self.turns).zip(&mut self.peaks) {
+            let side = &mut side[..frames];
+            side.iter_mut().zip(turns).for_each(|(s, turn)| *s *= turn);
+            *peak = loudest(*peak, side);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A steady level on both sides.
+    struct Steady;
+
+    impl Source for Steady {
+        fn play(&mut self, _: Event) {}
+
+        fn render(&mut self, sides: [&mut [f32]; 2], _: &Transport) {
+            sides.into_iter().for_each(|side| side.fill(0.5));
+        }
+
+        fn asleep(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn before_its_volume_a_track_sounds_the_same_however_loud_it_is() {
+        let map = TempoMap::new(&[]);
+        let clock = Clock {
+            map: &map,
+            rate: 48_000.0,
+            playing: true,
+            at: 0,
+            cycle: None,
+        };
+        let strip = Strip {
+            gain_db: 0.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+        };
+        let quiet = Strip {
+            gain_db: -20.0,
+            pan: 1.0,
+            ..strip
+        };
+        for (strip, heard, after) in [
+            (strip, true, [0.5, 0.5]),
+            (quiet, true, [0.0, 0.05]),
+            (strip, false, [0.0, 0.0]),
+        ] {
+            let mut track = Track::new(1, Box::new(Steady), strip, 48_000.0);
+            track.mix(heard);
+            track.mix_at_once();
+            track.render(clock, 128);
+            assert!(track.left[..128].iter().all(|s| *s == 0.5));
+            assert_eq!(track.take_peaks(), [0.0; 2], "not known until it is done");
+            track.finish(128);
+            for (side, after) in [&track.left, &track.right].into_iter().zip(after) {
+                assert!(side[..128].iter().all(|s| (s - after).abs() < 1e-6));
+            }
+            for (peak, after) in track.take_peaks().into_iter().zip(after) {
+                assert!((peak - after).abs() < 1e-6);
+            }
+        }
     }
 }

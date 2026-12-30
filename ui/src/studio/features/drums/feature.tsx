@@ -6,7 +6,8 @@ import { attempt } from "../../actions";
 import { barOf } from "../../clips";
 import { Field } from "../../controls";
 import type { Feature, View } from "../../feature";
-import type { ClipInfo, Pad } from "../../generated/song";
+import type { ClipInfo, Pad, TrackInfo } from "../../generated/song";
+import { wholeTrack } from "../../player";
 import { byNote, choose, notesOf, type SongState } from "../../song";
 import { Loop } from "../../tools";
 import { prefs, usePad } from "./drums";
@@ -119,8 +120,13 @@ function add(after: number | null) {
   if (made !== undefined) choose(made);
 }
 
+/** The same pads in another order sound the same. */
+const kitOf = ({ pads }: TrackInfo) => JSON.stringify(pads && byNote(pads));
+
 export const drums: Feature = {
   id: "drums",
+  changed: (now, was) =>
+    kitOf(now) === kitOf(was) ? undefined : { what: "instrument", bytes: wholeTrack(now), sound: true },
   parts: [
     {
       place: "tracks",

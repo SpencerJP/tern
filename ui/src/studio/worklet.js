@@ -78,15 +78,10 @@ class Studio extends AudioWorkletProcessor {
       this.port.postMessage({ kind: "opened" });
       this.recordings = [];
       this.open({ bytes, tracks, keys: message.keys, track });
-    } else if (to === "notes") {
+    } else if (to === "change") {
+      // `what` names the part of the studio that reads the bytes: its notes, say. This passes them on.
       this.give(bytes);
-      wasm.studio_notes(track);
-    } else if (to === "lanes") {
-      this.give(bytes);
-      this.tell(wasm.studio_lanes(track), "warnings");
-    } else if (to === "tempo") {
-      this.give(bytes);
-      wasm.studio_tempo();
+      this.tell(wasm[`studio_${message.what}`](track), "warnings");
     } else if (to === "give back") wasm.studio_give_back();
     else if (to === "strip") wasm.studio_strip(track, gain, pan, mute, solo);
     else if (to === "choose") {
@@ -97,9 +92,6 @@ class Studio extends AudioWorkletProcessor {
       this.tell(wasm.studio_add(), "warnings");
       this.tracks.push(track);
       this.keys.set(track, key);
-    } else if (to === "pads") {
-      this.give(bytes);
-      this.tell(wasm.studio_pads(track), "warnings");
     } else if (to === "key") this.keys.set(track, key);
     else if (to === "turn") {
       // What was last done to the sound that it had.
@@ -222,6 +214,7 @@ class Studio extends AudioWorkletProcessor {
     new Uint8Array(this.wasm.memory.buffer, at, bytes.length).set(bytes);
   }
 
+  /** Passes on what a call left to be read, if it says that there is any. */
   tell(length, kind, track, key) {
     if (!length) return;
     // A copy, made afresh each time: the memory can move.
@@ -256,7 +249,7 @@ class Studio extends AudioWorkletProcessor {
     output[0].set(this.left);
     output[1]?.set(this.right);
     if (look) {
-      // A drum pad's synth that is still to be made, one at a look so that none is heard as a gap.
+      // A piece of an instrument that is still to be made, one at a look so that none is heard as a gap.
       this.tell(wasm.studio_build(), "warnings");
       this.tell(wasm.studio_changes(this.chosen), "messages", this.chosen);
       this.tell(wasm.studio_taken(), "taken");

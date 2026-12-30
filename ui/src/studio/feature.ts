@@ -57,12 +57,23 @@ export type Rival = {
   loudness: () => Promise<number | null>;
 };
 
+/** Something of a track that its feature knows the sound has to hear of. */
+export type News = {
+  /** Which function in crates/studio/src/page.rs reads the bytes: `studio_<what>`. */
+  what: string;
+  bytes: Uint8Array;
+  /** Whether the instrument sounds different now, so that a frozen track has to be recorded again. */
+  sound: boolean;
+};
+
 export type Feature = {
   id: string;
   /** Runs once, when the song code is there and before a song is open. */
   start?: () => void;
   parts?: readonly Part[];
   instrument?: InstrumentView;
+  /** Compares a track with what it was before an edit. A track that is new is sent whole without this. */
+  changed?: (now: TrackInfo, was: TrackInfo) => News | undefined;
   /** Something to draw on the timeline in place of clips. */
   layer?: LayerView;
   rival?: Rival;

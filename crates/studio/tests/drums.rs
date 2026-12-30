@@ -322,13 +322,6 @@ fn a_general_midi_part_has_a_sound_for_every_note() {
     }
 }
 
-fn pads_of(file: &File) -> Vec<tern_song::Pad> {
-    match &file.song.tracks[0].instrument {
-        tern_song::Instrument::Drums { pads } => pads.clone(),
-        other => panic!("{other:?}"),
-    }
-}
-
 /// So many blocks of the left side.
 fn hear(player: &mut tern_studio::Player, blocks: usize) -> Vec<f32> {
     let (mut l, mut r) = (vec![0.0f32; 480], vec![0.0f32; 480]);
@@ -376,7 +369,7 @@ fn giving_a_kit_its_own_pads_again_changes_no_sample() {
         player.play();
         let mut heard = hear(&mut player, 20);
         if again {
-            let warnings = player.set_pads(1, &file, &pads_of(&file));
+            let warnings = player.change(1, &file);
             assert_eq!(warnings, Vec::<String>::new());
             assert_eq!(player.pending(), 0, "no synth is made again");
         }
@@ -393,7 +386,7 @@ fn pads_can_be_changed_while_they_sound() {
     let mut player = load(&before, 48_000.0).player;
     player.key(1, 36, 1.0);
     let first = hear(&mut player, 10);
-    player.set_pads(1, &quieter, &pads_of(&quieter));
+    player.change(1, &quieter);
     let turned = hear(&mut player, 10);
     let step = |s: &[f32]| s.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
     assert!(loudest(&turned[960..]) < loudest(&first) * 0.5);
@@ -402,7 +395,7 @@ fn pads_can_be_changed_while_they_sound() {
 
     // A pad taken away while it sounds fades out.
     let none = song(&[], &[]);
-    player.set_pads(1, &none, &pads_of(&none));
+    player.change(1, &none);
     let gone = hear(&mut player, 10);
     assert!(loudest(&gone[..24]) > 0.0);
     assert_eq!(loudest(&gone[960..]), 0.0);
@@ -416,7 +409,7 @@ fn a_new_tern_pad_is_silent_until_its_synth_is_made() {
         &[],
     );
     let mut player = load(&before, 48_000.0).player;
-    let warnings = player.set_pads(1, &after, &pads_of(&after));
+    let warnings = player.change(1, &after);
     assert_eq!(warnings, Vec::<String>::new());
     assert_eq!(player.pending(), 1);
     player.key(1, 37, 1.0);
@@ -498,7 +491,7 @@ fn changing_the_pads_of_a_frozen_track_thaws_it() {
     let file = kit_to_freeze();
     let mut player = load(&file, 48_000.0).player;
     assert!(player.freeze(1, recorded(&file)));
-    let _ = player.set_pads(1, &file, &pads_of(&file));
+    let _ = player.change(1, &file);
     assert!(!player.frozen(1));
 }
 

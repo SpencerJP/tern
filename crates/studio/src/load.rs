@@ -73,8 +73,8 @@ pub fn add(
     add_with(player, file, rate, elsewhere, sounds, false)
 }
 
-/// As `add`. With `later`, the synths of drum pads are left to be made one at a time, with
-/// `Player::build_next`: a kit of them takes long enough to be heard as a gap.
+/// As `add`. With `later`, what an instrument makes in pieces is left to be made one at a time, with
+/// `Player::build_next`: the synths of a whole kit take long enough to be heard as a gap.
 pub(crate) fn add_with(
     player: &mut Player,
     file: &File,

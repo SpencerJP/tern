@@ -76,7 +76,7 @@ ui/src/studio/      the core: song, player, settings, transport, shell
     reference/  variations/  automation/  effects/
 ```
 
-`Feature` in [feature.ts](ui/src/studio/feature.ts) is an ID and, each optional: `parts` in named places, an `instrument`, a `layer` on the timeline, a `rival` to match loudness with, `commands`, a `guide`, and a `start`. A feature's settings are its own, by `kept(id, defaults)`.
+`Feature` in [feature.ts](ui/src/studio/feature.ts) is an ID and, each optional: `parts` in named places, an `instrument`, a `layer` on the timeline, a `rival` to match loudness with, `changed`, `commands`, a `guide`, and a `start`. A feature's settings are its own, by `kept(id, defaults)`.
 
 | Seam | Used today by | Replaces |
 |---|---|---|
@@ -189,7 +189,7 @@ Move drums, reference, variations and automation into features. **Nothing looks 
 **Status, 2026-12-30:** done. What differs from the plan above:
 
 - **There is no `core/` folder.** All that is outside `features/` is core, which moves 30 files fewer. `check` enforces it either way.
-- **The `changed` seam waits for P2.** It says what the audio thread is told, which P2 gives named messages. `followSong` stays as it was.
+- **The `changed` seam came with P2.** It says what the audio thread is told, which P2 gave named messages.
 - **There is no `keys` seam,** as no feature has a shortcut that needs one.
 - **What the song and the player know stays core:** variations of a sound (`variants.ts`), matching loudness (`matching.ts`) and what a lane means (`lanes.ts`). The features are how they are shown and used.
 - **Two seams have one user:** the `layer` (automation) and the `rival` (reference). Without them the core would have to name those two. Effects may change their shape.
@@ -198,6 +198,14 @@ Move drums, reference, variations and automation into features. **Nothing looks 
 ### P2. Seams in the sound
 The general pair in `Source`, named messages, and `Track::render` in two halves.
 **Done when** the demo's checksums are the same natively and on the web, and the 16-track load has not risen measurably.
+
+**Status, 2026-12-31:** done. The sound is the same bit for bit: the demo and the three drum songs natively at 44.1, 48 and 96 kHz, and on the web a song of 16 tracks through 34 steps at each rate (muting, solo, lanes, pads, freezing, turning to another sound, tempo, loop, count-in). 16 tracks take 19.3% of real time before and after, in Node on this PC. The second pass over the tracks costs about 0.03 points of that.
+
+- **`Source::change(file, instrument)`** takes the place of `set_pads`, and `build_next` makes what is outstanding. Only `drums/` and the place that makes instruments (`load.rs`) name drums now.
+- **`Track::render` stops before the volume, and `Track::finish` applies it,** from a gain kept for each sample. The player runs the first for every track, then the second. Effects go between the two.
+- **Messages name what they change, not their feature:** `{ to: "change", what, track, bytes }` calls `studio_<what>`. Notes, lanes, tempo and an instrument's settings go this way, so four branches of the worklet became one, and effects need none.
+- **`changed(now, was)` on a feature** says what the sound has to hear. Only drums have one. Lanes stay with the player, as a song with automation plays it whether or not the page can show it.
+- **For F1:** matching turns a sound down (`trim`) before the effects would hear it, which would change what a compressor does. It has to move after them.
 
 ### U2. The new layout
 What you chose in U1, now a matter of moving places around. Includes the empty place for effects.
