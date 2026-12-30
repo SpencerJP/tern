@@ -237,7 +237,7 @@ fn open_browser(url: &str) {
 
 pub fn dev(options: Options) -> Result {
     if !root().join("ui").join("node_modules").exists() {
-        install_packages()?;
+        install_packages(&root().join("ui"))?;
     }
     let engine_port = port("engine_port", 7400)?;
 

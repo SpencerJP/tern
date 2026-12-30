@@ -1,7 +1,7 @@
 // Plays the part of a reference that counts, past the mixer. In place of the song, too, to turn between
 // the two as between variations.
 
-import { hush, speakers } from "./player";
+import { hush, speakers } from "../../player";
 import { hear, type Reference } from "./references";
 
 /** How long it takes to fade out, in seconds. */
@@ -25,7 +25,7 @@ export const hearing = {
 
 function tell(now: Hearing) {
   hearingNow = now;
-  hush(now?.instead ?? false);
+  hush(now?.instead ? stopReference : undefined);
   for (const listener of listeners) listener();
 }
 

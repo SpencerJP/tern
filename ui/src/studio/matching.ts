@@ -1,11 +1,11 @@
-// Has the variations of a track, and the reference, heard as loud as the quietest of them, because the
+// Has the variations of a track, and what a feature plays beside it, heard as loud as the quietest of them, because the
 // louder of two sounds seems the better one. A worker measures each. Only what is heard is turned down:
 // not the track's volume, nor anything that is exported.
 
-import { loudnessOf, loudnessOfReference, together } from "./analysis";
+import { loudnessOf, together } from "./analysis";
+import { features } from "./feature";
 import type { TrackInfo } from "./generated/song";
 import { flush, hearSounds, setTrims, wholeTrack } from "./player";
-import { references } from "./references";
 import { follow, song } from "./song";
 import { variantsOf } from "./variants";
 
@@ -15,7 +15,8 @@ const SETTLE = 600;
 export type Matched = {
   /** In LUFS by the names of the variations, and null for one that is silent. */
   loudness: ReadonlyMap<string, number | null>;
-  reference: number | null;
+  /** The same of what features play, by their names. */
+  others: ReadonlyMap<string, number | null>;
   /** The quietest of all. */
   level: number | null;
 };
@@ -49,16 +50,25 @@ function put(track: number, one: One | undefined) {
 
 const find = (id: number) => song.get()?.info.tracks.find((t) => t.id === id);
 
-/** The reference that is chosen, if there is one. */
-const chosen = () => {
-  const { all, chosen } = references.get();
-  return all.find((r) => r.id === chosen);
+/** What features play, whether there is something to hear or not. */
+const rivals = () => features().flatMap(({ id, rival }) => (rival ? [{ id, ...rival }] : []));
+
+/** Whether something else can be heard beside a track. */
+export const beside = {
+  subscribe(listener: () => void) {
+    const all = rivals().map((r) => r.subscribe(listener));
+    return () => {
+      for (const stop of all) stop();
+    };
+  },
+  get: () => rivals().some((r) => r.get()),
 };
 
-/** By how much the reference is turned down while a track is on show, in dB. */
-export function referenceTrim(track: number | undefined): number {
+/** By how much what a feature plays is turned down while a track is on show, in dB. */
+export function trimOf(feature: string, track: number | undefined): number {
   const matched = ones.get(track ?? -1)?.matched;
-  return matched && matched.reference !== null ? matched.level! - matched.reference : 0;
+  const its = matched?.others.get(feature) ?? null;
+  return matched && its !== null ? matched.level! - its : 0;
 }
 
 async function loudness(track: TrackInfo, key: string) {
@@ -84,20 +94,19 @@ async function measure(id: number) {
     timers.delete(id);
     put(id, { ...ones.get(id)!, busy: true });
     const all = variantsOf(track);
-    const reference = chosen();
-    const [loud, other] = await Promise.all([
+    const [loud, others] = await Promise.all([
       together(all, (v) => loudness(track, v.patch)),
-      reference ? loudnessOfReference(reference) : null,
+      Promise.all(rivals().map(async (r) => [r.id, r.get() ? await r.loudness() : null] as const)),
     ]);
     if (gone()) return;
     // Something has changed meanwhile.
     if (timers.has(id)) continue;
-    const heard = [...loud, other].filter((l) => l !== null);
+    const heard = [...loud, ...others.map(([, l]) => l)].filter((l) => l !== null);
     const level = heard.length ? Math.min(...heard) : null;
     const trims = all.map((v, i) => [v.patch, loud[i] === null ? 0 : level! - loud[i]!] as const);
     const matched = {
       loudness: new Map(all.map((v, i) => [v.name, loud[i]!])),
-      reference: other,
+      others: new Map(others),
       level,
     };
     return put(id, { busy: false, matched, trims: new Map(trims) });
@@ -164,10 +173,12 @@ export function followMatched(fail: (error: unknown) => void) {
     sent = now;
   });
   hearSounds((id) => changed(id, fail));
-  let reference = chosen();
-  references.subscribe(() => {
-    if (chosen() === reference) return;
-    reference = chosen();
-    for (const id of ones.keys()) changed(id, fail);
-  });
+  for (const { subscribe, get } of rivals()) {
+    let last = get();
+    subscribe(() => {
+      if (get() === last) return;
+      last = get();
+      for (const id of ones.keys()) changed(id, fail);
+    });
+  }
 }

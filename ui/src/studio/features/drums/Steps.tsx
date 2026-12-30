@@ -11,13 +11,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { attempt, clamp } from "./actions";
-import { choosePad, hearPad, movePad, padHue, setPad, usePad } from "./drums";
-import { startReorder } from "./reorder";
-import type { ClipInfo, Note, Pad } from "./generated/song";
-import { playhead, transport, waiting } from "./player";
-import { set, type Settings } from "./settings";
-import { inClip, type Notes, notesOf, type SongState, TICKS } from "./song";
+import { attempt, clamp } from "../../actions";
+import { choosePad, hearPad, movePad, padHue, prefs, setPad, usePad } from "./drums";
+import { startReorder } from "../../reorder";
+import type { ClipInfo, Note, Pad } from "../../generated/song";
+import { playhead, transport, waiting } from "../../player";
+import { inClip, type Notes, notesOf, type SongState, TICKS } from "../../song";
 
 /** Ticks in a step, a sixteenth. */
 export const STEP = TICKS / 4;
@@ -55,7 +54,7 @@ function put(clip: ClipInfo, note: number, step: number, on: boolean, join: bool
   return true;
 }
 
-export type What = Settings["value"];
+export type What = ReturnType<typeof prefs.get>["value"];
 /** How each value is shown as a bar from 0 to 1, and read back from one. */
 const VALUES: Record<What, { name: string; of: (n: Note) => number; to: (at: number) => Partial<Note>; say: (n: Note) => string }> = {
   velocity: {
@@ -88,13 +87,13 @@ type Props = {
   state: SongState;
   clip: ClipInfo;
   pads: readonly Pad[];
-  settings: Settings;
 };
 
 /** A finger or the mouse going along a row, making its steps all on or all off. */
 type Paint = { pointer: number; note: number; on: boolean; x: number; y: number; step: number; begun: boolean };
 
-export function Steps({ state, clip, pads, settings }: Props) {
+export function Steps({ state, clip, pads }: Props) {
+  const settings = prefs.use();
   const { info, track } = state;
   const chosen = usePad(pads);
   const all = stepsOf(clip.loop);
@@ -400,7 +399,7 @@ export function Steps({ state, clip, pads, settings }: Props) {
             title="Drag across the bars to draw this value for the steps that are on."
             value={settings.value}
             onChange={(e) => {
-              set({ value: e.target.value as What });
+              prefs.set({ value: e.target.value as What });
               e.target.blur();
             }}
           >

@@ -39,12 +39,12 @@ pub fn pnpm() -> Command {
 
 /// Installs the UI's packages. pnpm's own installer bundles an old Node and, judging by that,
 /// silently leaves out native packages that Vite needs, so tell it which Node will run them.
-pub fn install_packages() -> Result {
+pub fn install_packages(ui: &Path) -> Result {
     let node = Command::new("node").arg("--version").output();
     let node = node.map_err(|e| format!("could not run node: {e}"))?;
     let version = String::from_utf8_lossy(&node.stdout);
     let mut command = pnpm();
-    command.env(
+    command.current_dir(ui).env(
         "npm_config_node_version",
         version.trim().trim_start_matches('v'),
     );

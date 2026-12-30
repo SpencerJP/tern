@@ -11,7 +11,7 @@ use std::{cell::RefCell, sync::Arc, time::Duration};
 use tern_engine::{TableData, layout};
 use tern_protocol::{Command, InstanceInfo, LiveValue, Request, ServerMessage};
 use tern_session::{Connection, Extras, Kept, Session, Target, edits, synth::Synth};
-use tern_song::{File, Id, Instrument, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
+use tern_song::{File, Id, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
 
 use crate::{
     Lane, Player, Sounds, Strip, Target as Moved, builder, lanes, load::add_with, open,
@@ -274,18 +274,15 @@ impl Page {
         self.desks.extend(desks);
     }
 
-    /// Gives a drum track the pads that a file of that track alone has.
-    fn pads(&mut self, track: Id, text: &str) -> Result<Vec<String>, String> {
+    /// Gives a track's instrument the settings that a file of that track alone has.
+    fn change(&mut self, track: Id, text: &str) -> Result<Vec<String>, String> {
         let (file, mut warnings) = File::parse(text)?;
-        let found = file.song.tracks.iter().find(|t| t.id == track);
-        if let Some(found) = found
-            && let Instrument::Drums { pads } = &found.instrument
-        {
+        if let Some(found) = file.song.tracks.iter().find(|t| t.id == track) {
             self.thaw(track);
-            let more = self.player.set_pads(track, &file, pads);
+            let more = self.player.change(track, &file);
             warnings.extend(more.iter().map(|w| format!("{}: {w}", found.title())));
         }
-        // With no sound to interrupt, every synth it needs can be made now.
+        // With no sound to interrupt, all that it needs can be made now.
         while !self.player.playing()
             && let Some(more) = self.player.build_next()
         {
@@ -500,13 +497,15 @@ pub extern "C" fn studio_add() -> usize {
     })
 }
 
-/// Changes the pads of a drum track to those in the input, which `song_track` makes. Returns as
-/// `studio_open`.
+/// Gives a track's instrument new settings, without cutting what sounds. The input holds what
+/// `song_track` makes. Returns as `studio_open`.
 #[unsafe(no_mangle)]
-pub extern "C" fn studio_pads(track: Id) -> usize {
+pub extern "C" fn studio_instrument(track: Id) -> usize {
     with(|page| {
         let text = String::from_utf8_lossy(&page.input).into_owned();
-        let warnings = page.pads(track, &text).unwrap_or_else(|error| vec![error]);
+        let warnings = page
+            .change(track, &text)
+            .unwrap_or_else(|error| vec![error]);
         page.say(&warnings.join("\n"))
     })
 }
@@ -522,8 +521,8 @@ pub extern "C" fn studio_turn(track: Id) -> usize {
     })
 }
 
-/// Makes one of the synths that drum pads are waiting for, if any are. Call now and then while it
-/// plays. Returns as `studio_open`.
+/// Makes one of the pieces that instruments are waiting for, such as a drum pad's synth, if there are
+/// any. Call now and then while it plays. Returns as `studio_open`.
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_build() -> usize {
     with(|page| {
@@ -1290,7 +1289,7 @@ mod tests {
         loudest(400);
         let muted = DRUMS.replace(r#""note":36,"#, r#""note":36,"mute":true,"#);
         give(muted.as_bytes());
-        assert_eq!(said(studio_pads(5)), "");
+        assert_eq!(said(studio_instrument(5)), "");
         ask(5, on, 0.0);
         assert_eq!(loudest(20), 0.0);
     }

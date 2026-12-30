@@ -2,7 +2,6 @@
 // playhead is. It also stands in for the socket that the synth's own parts talk through, a new one
 // for each track they are shown, so those need not know that they are in the studio. See worklet.js.
 
-import { byNote } from "./drums";
 import { listPresets, type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
 import type { Command, ServerMessage } from "../generated/protocol";
@@ -10,8 +9,9 @@ import type { Patches } from "./files";
 import { changed, keepSound, library, save } from "./saving";
 import { settings } from "./settings";
 import type { SongInfo, TrackInfo } from "./generated/song";
+import { features } from "./feature";
 import { openSilent, type Silent } from "./silent";
-import { forgetLanes, keyOf, showLane } from "./lanes";
+import { keyOf } from "./lanes";
 import {
   automation,
   beatsIn,
@@ -112,7 +112,7 @@ function open(track: number) {
         if (type !== "preset.load") presetList = undefined;
       } else if (text.includes('"type":"note.')) to = aim(text, track);
       else if (text.includes('"type":"gesture.begin"')) {
-        showLane(track, (JSON.parse(text) as { id: string }).id);
+        touch(track, (JSON.parse(text) as { id: string }).id);
       }
       post({ to: "synth", track: to, bytes: encoder.encode(text) });
     },
@@ -137,6 +137,16 @@ function show(track: number) {
   link.onopen?.();
   // Forgets where modulation had the other track's knobs.
   old.onclose?.();
+}
+
+const touching = new Set<(track: number, key: string) => void>();
+
+/** Hears of each control that someone takes hold of: "volume", "pan" or a parameter's ID. */
+export const hearTouches = (listener: (track: number, key: string) => void) =>
+  void touching.add(listener);
+
+export function touch(track: number, key: string) {
+  for (const listener of touching) listener(track, key);
 }
 
 let key: ((key: Key) => void) | undefined;
@@ -167,6 +177,11 @@ function aim(text: string, track: number): number {
 
 export const post = (message: Record<string, unknown>, transfer: Transferable[] = []) =>
   node?.port.postMessage(message, transfer);
+
+/** Gives the sound the bytes that `studio_<what>` in crates/studio/src/page.rs reads, for one track if it
+ * is of one. They are gone from here after. */
+const change = (what: string, bytes: Uint8Array, track?: number) =>
+  post({ to: "change", what, track, bytes }, [bytes.buffer]);
 
 /** Samples a second, once there is sound. */
 export const rate = () => context?.sampleRate;
@@ -687,14 +702,28 @@ async function keptPresets() {
 /** For what is to be heard past the mixer, once there is sound. */
 export const speakers = () => context;
 
+let stopOther: (() => void) | undefined;
+const hushing = new Set<() => void>();
+
+/** What ends the thing that is heard in place of the song, if there is one. */
+export const inPlace = {
+  subscribe(listener: () => void) {
+    hushing.add(listener);
+    return () => void hushing.delete(listener);
+  },
+  get: () => stopOther,
+};
+
 /** Has the song play on unheard while something else is heard in its place, or not. */
-export function hush(on: boolean) {
+export function hush(stop: (() => void) | undefined) {
+  stopOther = stop;
+  for (const listener of hushing) listener();
   if (!output || !context) return;
   const { gain } = output;
   const { currentTime: now } = context;
   gain.cancelScheduledValues(now);
   gain.setValueAtTime(gain.value, now);
-  gain.linearRampToValueAtTime(on ? 0 : 1, now + HUSH_SECONDS);
+  gain.linearRampToValueAtTime(stop ? 0 : 1, now + HUSH_SECONDS);
 }
 
 /** Whether there is sound yet. */
@@ -761,7 +790,6 @@ function sendWhole(tracks: readonly TrackInfo[]) {
   from = 0;
   places = [];
   setTaken([]);
-  forgetLanes();
   peaks.clear();
   holding.clear();
   leaving.clear();
@@ -800,12 +828,10 @@ export function followSong() {
         sendTrim(track);
         continue;
       }
-      // The same pads in another order sound the same.
-      const kit = ({ pads }: TrackInfo) => JSON.stringify(pads && byNote(pads));
-      if (kit(track) !== kit(was)) {
-        post({ to: "pads", track: id, bytes: wholeTrack(track) });
-        // A recording of it is of the pads it had.
-        tracksHeard?.sound(id);
+      for (const news of features().flatMap((f) => f.changed?.(track, was) ?? [])) {
+        change(news.what, news.bytes, id);
+        // A recording of it is of what it was.
+        if (news.sound) tracksHeard?.sound(id);
       }
       if (was.patch !== track.patch) {
         if (turns.includes(id)) turn(id, was.patch!);
@@ -822,16 +848,15 @@ export function followSong() {
     for (const track of before.keys()) post({ to: "remove", track });
     for (const track of tracks) {
       if (fresh.has(track)) continue;
-      const bytes = played(track);
-      node?.port.postMessage({ to: "notes", track, bytes }, [bytes.buffer]);
+      change("notes", played(track), track);
     }
     for (const track of lanes) {
       if (!fresh.has(track) && info.tracks.some((t) => t.id === track)) {
-        post({ to: "lanes", track, bytes: automation(track) });
+        change("lanes", automation(track), track);
       }
     }
     const changes = (song?: SongInfo) => JSON.stringify(song?.tempo);
-    if (changes(info) !== changes(sent)) post({ to: "tempo", bytes: tempos() });
+    if (changes(info) !== changes(sent)) change("tempo", tempos());
     const { start, end, on } = info.loop ?? { start: 0, end: 0, on: false };
     const loop = sent?.loop;
     if (start !== loop?.start || end !== loop.end || on !== loop.on) {

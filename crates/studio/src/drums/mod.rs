@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tern_engine::{Event, Transport};
 use tern_session::synth::{self, Audio};
-use tern_song::{File, Id, Pad, PadSource};
+use tern_song::{File, Id, Instrument, Pad, PadSource};
 
 pub use self::sounds::Sounds;
 use self::voice::{Shape, Voice};
@@ -453,8 +453,11 @@ impl Source for Drums {
             })
     }
 
-    fn set_pads(&mut self, file: &File, pads: &[Pad]) -> Vec<String> {
-        self.set(file, pads)
+    fn change(&mut self, file: &File, to: &Instrument) -> Vec<String> {
+        match to {
+            Instrument::Drums { pads } => self.set(file, pads),
+            _ => Vec::new(),
+        }
     }
 
     fn pending(&self) -> usize {

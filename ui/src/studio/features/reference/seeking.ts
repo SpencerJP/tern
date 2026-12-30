@@ -1,14 +1,14 @@
 // Looks for the settings that bring a track's sound nearer to a reference. searching.ts says what to try,
 // and workers, one for each core that can be spared, try it (seeker.js).
 
-import type { ParamInfo, RouteInfo } from "../generated/protocol";
-import { compare, type Comparison } from "./analysis";
-import { keyOf, realAt, travelOf } from "./lanes";
-import { ask, flush, soundOf, wholeTrack } from "./player";
+import type { ParamInfo, RouteInfo } from "../../../generated/protocol";
+import { compare, type Comparison } from "./comparing";
+import { keyOf, realAt, travelOf } from "../../lanes";
+import { ask, flush, soundOf, wholeTrack } from "../../player";
 import { partOf, type Reference } from "./references";
 import { Search } from "./searching";
-import { song } from "./song";
-import { addVariant, checkRoom } from "./variants";
+import { song } from "../../song";
+import { addVariant, checkRoom } from "../../variants";
 
 /** What a sound is made of, as far as a search needs to know. */
 type Described = { params: readonly ParamInfo[]; routes: readonly RouteInfo[] };

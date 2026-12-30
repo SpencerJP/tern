@@ -2,6 +2,8 @@
 // can be in nothing that is exported: this browser keeps them, in a database of their own. A whole file
 // is kept as it came, and which part of it counts.
 
+import { kept } from "../../settings";
+
 /** Samples a second: what `bounce_reference` takes. */
 const RATE = 48_000;
 /** In seconds. The most of a file that counts, the least, and the longest file there can be. */
@@ -31,6 +33,11 @@ export type Part = { start?: number; length?: number };
 export type Heard = { audio: AudioBuffer; peaks: Float32Array };
 export const BLOCK = 64;
 
+export const prefs = kept("reference", {
+  /** Whether the panel to compare with a recording is open. */
+  reference: false,
+});
+
 type State = { all: readonly Reference[]; chosen: string | undefined };
 let state: State = { all: [], chosen: undefined };
 const listeners = new Set<() => void>();
@@ -41,6 +48,9 @@ export const references = {
   },
   get: () => state,
 };
+
+/** The one that is compared with, if there is one. */
+export const chosenReference = () => state.all.find((r) => r.id === state.chosen);
 
 function tell(change: Partial<State>) {
   state = { ...state, ...change };

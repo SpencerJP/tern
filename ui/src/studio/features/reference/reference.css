@@ -1,0 +1,83 @@
+/* ---- A recording to compare with */
+
+.reference {
+  --accent: var(--fx);
+  flex: none;
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.reference.over {
+  outline: 2px solid var(--accent);
+}
+
+.reference .tools {
+  padding: 0;
+}
+
+.reference p {
+  color: var(--quiet);
+  font: var(--type-label);
+}
+
+.reference .says {
+  color: var(--text);
+}
+
+.reference .wrong {
+  color: var(--danger);
+}
+
+.reference select {
+  max-width: 180px;
+}
+
+.reference .tempo {
+  white-space: nowrap;
+}
+
+.reference .tempo input {
+  background: var(--raised);
+}
+
+/* Its word comes first. */
+.reference .from {
+  flex-direction: row-reverse;
+}
+
+.reference .compare {
+  margin-left: auto;
+  padding: 0 var(--space-3);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: var(--type-group);
+}
+
+.reference .improve {
+  padding: 0 var(--space-3);
+  background: var(--raised);
+  font: var(--type-group);
+}
+
+.wave {
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  background: var(--well);
+}
+
+.wave canvas {
+  display: block;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+@media (max-width: 719px) {
+  .reference .tools {
+    flex-wrap: wrap;
+  }
+}

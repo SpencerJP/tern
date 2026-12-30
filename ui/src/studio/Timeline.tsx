@@ -9,7 +9,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { store } from "../connection";
 import { useSize } from "../size";
 import { attempt, clamp, nearest, SHORTEST } from "./actions";
 import { barOf, type ClipActions, endOf, type Picked } from "./clips";
@@ -19,19 +18,18 @@ import {
   drawLine,
   drawSong,
   FLAG,
-  heightOf,
   type Lanes,
   roofOf,
   rowAt,
   TOP,
   tickAt,
-  travelIn,
   xOf,
   yOf,
 } from "./drawSong";
-import type { ClipInfo, LoopInfo, Point as LanePoint } from "./generated/song";
-import { firstFrom, put, type Row, redrawn, rowOf, shownLanes, valueAt } from "./lanes";
-import { here, mark, playhead, seek, takenOver, transport, waiting } from "./player";
+import type { ClipInfo, LoopInfo } from "./generated/song";
+import { layerView } from "./feature";
+import { mark, playhead, seek, transport, waiting } from "./player";
+import type { LayerProps } from "./layer";
 import { choose, type SongState } from "./song";
 
 /** Pixels to a bar: the least to begin with, and how far it zooms. */
@@ -43,8 +41,6 @@ const SPARE = 16;
 /** The names and the rows, where there is no list of tracks beside them. */
 const HEAD = 72;
 const ROW = 52;
-/** With automation on show, which needs room to be drawn with a finger. */
-const TALL_ROW = 96;
 /** Between the rows of that list. */
 const GAP = 2;
 const STRAY = 8;
@@ -70,34 +66,16 @@ type Drag =
       /** Whether the press was what picked it. */
       fresh: boolean;
     }
-  /** A point of a lane, among the others as they were. One just made is not in there. */
-  | {
-      kind: "point";
-      row: number;
-      points: readonly LanePoint[];
-      index: number | undefined;
-      from: LanePoint;
-      tick: number;
-      x: number;
-      y: number;
-    }
-  /** The line between two points, or before the first or after the last. */
-  | { kind: "line"; row: number; points: readonly LanePoint[]; next: number; tick: number; x: number; y: number }
+  /** What a layer has hold of. It is `slid` without scrolling at the sides. */
+  | { kind: "layer"; slid: boolean; tick: number; x: number; y: number }
   | { kind: "tempo"; from: number; tick: number; x: number; y: number }
   | { kind: "box"; tick: number; row: number; x: number; y: number; also: ReadonlySet<number> };
 
 type Point = { x: number; y: number };
 type Box = { left: number; top: number; width: number; height: number };
 
-/** A point of a lane that is chosen, by its place in the list. */
-export type Dot = { track: number; key: string; index: number };
-
 type Props = {
   state: SongState;
-  /** Whether lanes are drawn on, in place of the clips. */
-  automation: boolean;
-  dot: Dot | null;
-  setDot: (dot: Dot | null) => void;
   picked: ReadonlySet<number>;
   setPicked: (ids: ReadonlySet<number>) => void;
   does: ClipActions;
@@ -111,12 +89,13 @@ type Props = {
   onOpen: () => void;
 };
 
+const useLayer = (props: LayerProps) => layerView()?.useLayer(props);
+
 /** The zoom that was last chosen, in pixels to a bar. */
 let kept: number | undefined;
 
 export function Timeline(props: Props) {
   const { state, picked, setPicked, does, grid, several, list, onOpen } = props;
-  const { automation, dot, setDot } = props;
   const { info } = state;
   const { tracks } = info;
   const scroller = useRef<HTMLDivElement>(null);
@@ -135,14 +114,9 @@ export function Timeline(props: Props) {
   const [hand, setHand] = useState<readonly Picked[]>([]);
   const [brace, setBrace] = useState<LoopInfo | null>(null);
   const [box, setBox] = useState<Box | null>(null);
-  /** A lane in the hand, and which of its points is held. */
-  const [curve, setCurve] = useState<{ row: number; points: readonly LanePoint[]; index?: number } | null>(null);
   const [flag, setFlag] = useState<{ from: number; to: number } | null>(null);
   /** Whether Shift is down, for finer changes. */
   const fine = useRef(false);
-  const { params } = useSyncExternalStore(store.subscribe, store.get);
-  const taken = useSyncExternalStore(takenOver.subscribe, takenOver.get);
-  useSyncExternalStore(shownLanes.subscribe, shownLanes.get);
   const drag = useRef<{ pointer: number; does: Drag } | null>(null);
   /** Where the pointer was last, for when the page moves under it. */
   const last = useRef({ x: 0, y: 0 });
@@ -175,11 +149,7 @@ export function Timeline(props: Props) {
     roof,
   };
   const step = grid || SHORTEST;
-  const lanes = automation ? tracks.map((t, row) => rowOf(t, row === does.mine, params)) : [];
-  const chosenDot = (row: Row) =>
-    dot && dot.track === row.track.id && dot.key === row.key && dot.index < row.points.length
-      ? dot.index
-      : undefined;
+  const layer = useLayer({ state, view, mine: does.mine, grid, step });
 
   const readScroll = () => {
     const { scrollLeft: left, scrollTop: top } = scroller.current!;
@@ -192,7 +162,7 @@ export function Timeline(props: Props) {
     const beside = list?.current;
     const inside = room.current!;
     if (!beside) {
-      const tall = automation ? TALL_ROW : ROW;
+      const tall = layer?.row ?? ROW;
       inside.style.height = `${roof + tracks.length * tall}px`;
       setRow(tall);
       return;
@@ -234,14 +204,7 @@ export function Timeline(props: Props) {
       hand,
       copies: from?.kind === "move" && from.copy,
       loop: brace ?? info.loop,
-      lanes: lanes.map((lane, row) => ({
-        ...lane,
-        ...(curve?.row === row
-          ? { points: curve.points, dot: curve.index }
-          : { dot: chosenDot(lane) }),
-        off: lane.lane !== undefined && taken.has(lane.lane.id),
-      })),
-      held: curve?.index !== undefined ? { row: curve.row, point: curve.points[curve.index]! } : null,
+      layer: layer && ((pen) => layer.draw(pen, colours.current!)),
       flag,
     });
   });
@@ -264,7 +227,7 @@ export function Timeline(props: Props) {
 
   /** The clip at a place, and which part of it. A finger takes the ends only of one that is picked. */
   const hit = (x: number, y: number, finger: boolean) => {
-    if (x < head || y < roof || automation) return undefined;
+    if (x < head || y < roof || layer) return undefined;
     const row = rowAt(view, y);
     const slack = finger ? 10 : 2;
     const tick = tickAt(view, x);
@@ -282,47 +245,12 @@ export function Timeline(props: Props) {
     else if (ends && x > xOf(view, endOf(clip)) - edge) part = "end";
     return { clip, row, part };
   };
-  /** The lane at a place, and the point of it there, or else whether its line is there. */
-  const hitLane = (x: number, y: number, finger: boolean) => {
-    const row = rowAt(view, y);
-    const lane = lanes[row];
-    if (!lane || x < head || y < roof) return undefined;
-    const { points, scale } = lane;
-    const reach = finger ? 20 : 8;
-    const tick = tickAt(view, x);
-    let index: number | undefined;
-    let least = reach;
-    for (let i = firstFrom(points, tick - reach / view.perTick); i < points.length; i++) {
-      const point = points[i]!;
-      const across = xOf(view, point.at) - x;
-      if (across > reach) break;
-      const far = Math.hypot(across, heightOf(view, row, point.value) - y);
-      if (far <= least) [index, least] = [i, far];
-    }
-    const value = valueAt(points, tick, scale.stepped) ?? lane.rest;
-    const line = Math.abs(heightOf(view, row, value) - y) <= 6;
-    return { row, lane, index, line, tick, value };
-  };
   /** The tempo change at a place. */
   const hitFlag = (x: number, finger: boolean) =>
     info.tempo.findLast((t) => {
       const by = x - xOf(view, t.at);
       return by >= (finger ? -10 : -3) && by <= FLAG;
     });
-
-  const setLane = (row: Row, points: readonly LanePoint[], index?: number) => {
-    const change = redrawn(row, points);
-    if (change) attempt(change);
-    setDot(index === undefined ? null : { track: row.track.id, key: row.key, index });
-  };
-  /** Takes a point out of its lane. */
-  const drop = (row: Row, index: number) => setLane(row, row.points.filter((_, i) => i !== index));
-  const valueOf = (row: number, y: number) => 1 - (y - heightOf(view, row, 1)) / travelIn(view);
-  /** Where a new point goes: on the grid, and as high as the pointer. */
-  const newAt = (row: number, x: number, y: number): LanePoint => ({
-    at: Math.max(0, nearest(tickAt(view, x), grid)),
-    value: lanes[row]!.scale.round(valueOf(row, y)),
-  });
 
   /** The part of the loop's brace at a place. */
   const grip = (x: number, finger: boolean) => {
@@ -348,13 +276,7 @@ export function Timeline(props: Props) {
   const click = (x: number, y: number, finger: boolean, add: boolean, fresh: boolean, time: number) => {
     const over = hit(x, y, finger);
     const row = rowAt(view, y);
-    const lane = hitLane(x, y, finger);
-    if (lane) {
-      // Only a finger gets here: a mouse has hold of what it presses.
-      if (row !== does.mine) return choose(lane.lane.track.id);
-      const { points, index } = put(lane.lane.points, undefined, newAt(row, x, y));
-      return setLane(lane.lane, points, index);
-    }
+    if (layer?.tap(x, y, finger)) return;
     const on = over ? `clip ${over.clip.id}` : `row ${row}`;
     const twice = again(on, time);
     const track = tracks[row];
@@ -384,7 +306,7 @@ export function Timeline(props: Props) {
     pinch.current = { wide: Math.abs(a.x - b.x), perBar, tick: tickAt(view, (a.x + b.x) / 2) };
   };
   const letGo = () => {
-    setCurve(null);
+    layer?.cancel();
     setFlag(null);
     setHand([]);
     setBrace(null);
@@ -420,28 +342,10 @@ export function Timeline(props: Props) {
       seek(at);
       return begin({ kind: "tempo", from: at, tick, x, y });
     }
-    const lane = hitLane(x, y, finger);
-    if (lane) {
-      const { row, index } = lane;
-      const { points } = lane.lane;
-      const mine = row === does.mine;
-      // A finger that is not on a point may be about to scroll.
-      if (finger && (!mine || index === undefined)) return begin({ kind: "tap", x, y });
-      if (!mine) choose(lane.lane.track.id);
-      const place = { row, points, tick, x, y };
-      if (index !== undefined) {
-        return begin({ kind: "point", ...place, index, from: points[index]! });
-      }
-      if (lane.line && points.length) {
-        const next = firstFrom(points, tick);
-        return begin({ kind: "line", ...place, next });
-      }
-      // The first press on another track only chooses it.
-      if (!mine) return;
-      const from = newAt(row, x, y);
-      begin({ kind: "point", ...place, index: undefined, from });
-      return setCurve({ row, ...put(points, undefined, from) });
-    }
+    const took = layer?.press(x, y, finger);
+    if (took === "done") return;
+    if (took === "tap") return begin({ kind: "tap", x, y });
+    if (took) return begin({ kind: "layer", slid: took === "slid", tick, x, y });
     if (y < TOP && x >= head) {
       const part = grip(x, finger);
       if (y > BRACE || (finger && !part)) {
@@ -488,30 +392,12 @@ export function Timeline(props: Props) {
       return setBrace({ start: low, end: Math.max(high, low + step), on: true });
     }
     const far = Math.hypot(x - from.x, y - from.y) >= (finger ? STRAY : 3);
-    // Along with what has scrolled by meanwhile.
-    const across = Math.abs(tick - from.tick) * view.perTick;
     if (from.kind === "tempo") {
       if (from.from === 0 || (!flag && !far)) return;
       const to = Math.max(1, nearest(from.from + tick - from.tick, grid));
       return setFlag({ from: from.from, to });
     }
-    if (from.kind === "point" || from.kind === "line") {
-      if (!curve && !far) return;
-      const { scale } = lanes[from.row]!;
-      const up = ((from.y - y) / travelIn(view)) * (fine.current ? 0.1 : 1);
-      if (from.kind === "line") {
-        const points = from.points.map((p, i) =>
-          i === from.next || i === from.next - 1 ? { ...p, value: scale.round(p.value + up) } : p,
-        );
-        return setCurve({ row: from.row, points });
-      }
-      // Goes up or down alone until it is clear that it is to move along too.
-      const at = across < STRAY && curve?.points[curve.index ?? 0]?.at === from.from.at
-        ? from.from.at
-        : nearest(from.from.at + tick - from.tick, grid);
-      const value = up ? scale.round(from.from.value + up) : from.from.value;
-      return setCurve({ row: from.row, ...put(from.points, from.index, { at, value }) });
-    }
+    if (from.kind === "layer") return layer?.move(x, y, far, fine.current);
     if (from.kind === "box") {
       if (!box && !far) return;
       const [left, right] = [from.tick, tick].sort((a, b) => a - b) as [number, number];
@@ -563,8 +449,8 @@ export function Timeline(props: Props) {
         }
         if (y < TOP) return "pointer";
         if (y < roof) return hitFlag(x, false)?.at ? "ew-resize" : "pointer";
-        const lane = hitLane(x, y, false);
-        if (lane) return lane.index !== undefined ? "move" : lane.line && lane.lane.points.length ? "ns-resize" : "crosshair";
+        const its = layer?.cursor(x, y);
+        if (its) return its;
         const over = hit(x, y, false);
         return over ? (over.part === "move" ? "grab" : "ew-resize") : "default";
       };
@@ -598,21 +484,8 @@ export function Timeline(props: Props) {
       else if (again(`tempo ${from.from}`, e.timeStamp) && from.from > 0) {
         attempt({ type: "tempo.remove", at: from.from });
       }
-    } else if (from.kind === "point") {
-      const row = lanes[from.row]!;
-      if (curve) setLane(row, curve.points, curve.index);
-      else if (from.index !== undefined) {
-        const twice = again(`point ${row.key} ${from.from.at} ${from.from.value}`, e.timeStamp);
-        if (twice) drop(row, from.index);
-        else setDot({ track: row.track.id, key: row.key, index: from.index });
-      }
-    } else if (from.kind === "line") {
-      const row = lanes[from.row]!;
-      if (curve) setLane(row, curve.points);
-      else if (from.row === does.mine) {
-        const { points, index } = put(from.points, undefined, newAt(from.row, from.x, from.y));
-        setLane(row, points, index);
-      }
+    } else if (from.kind === "layer") {
+      layer?.drop((on) => again(on, e.timeStamp));
     } else if (from.kind !== "ruler") {
       const [first] = hand;
       if (!first) click(from.x, from.y, finger, add, from.fresh, e.timeStamp);
@@ -631,47 +504,13 @@ export function Timeline(props: Props) {
     letGo();
   };
 
-  /** What a key does to the chosen track's lane. */
-  const laneKey = (key: string, shift: boolean): boolean => {
-    const row = lanes[does.mine];
-    if (!row) return false;
-    const { points, scale } = row;
-    const index = chosenDot(row);
-    const choose = (to: number) =>
-      setDot({ track: row.track.id, key: row.key, index: clamp(to, 0, points.length - 1) });
-    if (key === "Escape") setDot(null);
-    else if (key === "." || key === ",") {
-      if (!points.length) return true;
-      const next = firstFrom(points, here());
-      choose(index === undefined ? next : index + (key === "." ? 1 : -1));
-    } else if (key === "Enter") {
-      const at = Math.round(here());
-      const value = scale.round(valueAt(points, at, scale.stepped) ?? row.rest);
-      const made = put(points, undefined, { at, value });
-      setLane(row, made.points, made.index);
-    } else if (index === undefined) return false;
-    else if (key === "Delete" || key === "Backspace") drop(row, index);
-    else {
-      const by = { ArrowLeft: -step, ArrowRight: step }[key];
-      const up = { ArrowUp: 1, ArrowDown: -1 }[key];
-      if (by === undefined && up === undefined) return false;
-      const { at, value } = points[index]!;
-      // Ten at a time with Shift.
-      const more = (up ?? 0) * scale.step * (shift && !scale.stepped ? 10 : 1);
-      const to = { at: at + (by ?? 0), value: scale.round(value + more) };
-      const made = put(points, index, to);
-      setLane(row, made.points, made.index);
-    }
-    return true;
-  };
-
   const keys = (e: KeyboardEvent) => {
     const target = e.target instanceof Element ? e.target : null;
     if (target?.closest("input, select, .presets") || drag.current || e.defaultPrevented) return;
     const { all } = does;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const act = (): boolean => {
-      if (automation && (e.ctrlKey || e.metaKey)) return false;
+      if (layer && (e.ctrlKey || e.metaKey)) return false;
       if (e.ctrlKey || e.metaKey) {
         const named = {
           a: does.everything,
@@ -688,7 +527,7 @@ export function Timeline(props: Props) {
       if (key === "+" || key === "=") scale(1.25);
       else if (key === "-") scale(0.8);
       else if (key === "0") zoomTo(fit(), 0, head);
-      else if (automation) return !target?.closest("button") && laneKey(key, e.shiftKey);
+      else if (layer) return !target?.closest("button") && layer.key(key, e.shiftKey);
       else if (key === "Escape") {
         setPicked(new Set());
       } else if (key === ".") does.next(1);
@@ -732,7 +571,8 @@ export function Timeline(props: Props) {
         const { x, y } = last.current;
         const by = x > view.width - SIDE ? PUSH : x < view.head + SIDE && view.left > 0 ? -PUSH : 0;
         const begun =
-          from.kind === "loop" || (from.kind !== "line" && Math.abs(x - from.x) > SIDE);
+          from.kind === "loop" ||
+          (!(from.kind === "layer" && from.slid) && Math.abs(x - from.x) > SIDE);
         if (by && begun) {
           box.scrollLeft += by;
           go(from, x, y, false);
@@ -787,9 +627,8 @@ export function Timeline(props: Props) {
       tabIndex={0}
       role="application"
       aria-label={
-        automation
-          ? "Automation. Page Up and Page Down choose a track. Enter adds a point at the playhead. Comma and full stop choose a point. Arrow keys move it, and with Shift further up or down. Delete removes it."
-          : "Arrangement. Page Up and Page Down choose a track. Enter adds a clip at the playhead, or opens the chosen one. Comma and full stop choose a clip. Arrow keys move the chosen clips, and with Shift change the length."
+        layer?.label ??
+        "Arrangement. Page Up and Page Down choose a track. Enter adds a clip at the playhead, or opens the chosen one. Comma and full stop choose a clip. Arrow keys move the chosen clips, and with Shift change the length."
       }
       onScroll={readScroll}
       onPointerDown={down}

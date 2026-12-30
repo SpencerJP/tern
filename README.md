@@ -363,6 +363,7 @@ told about it, and the command says so.
 | `cargo xtask test` | Unit tests, then the plugin in a test host (with 1 and with 601 parameters) |
 | `cargo xtask studio` | The synth and the studio in a browser, served to this computer |
 | `cargo xtask studio --test` | Builds that page, then runs the examples in its guide for scripts in headless Edge or Chrome |
+| `cargo xtask studio --without <feature>` | Builds that page from a copy with one of `ui/src/studio/features` taken out, proving that nothing else needs it |
 | `cargo xtask alone` | Builds and tests Tern from a copy without the studio's code, proving it does not need it. Slow |
 | `cargo xtask bench` | CPU cost of the engine against the budgets in PLAN.md B11 |
 | `cargo xtask soak [minutes]` | Random settings, notes and swaps at the engine, with allocation forbidden (default 10 minutes) |
@@ -457,6 +458,14 @@ An effect is a file in `crates/engine/src/modules/fx` plus its line in that fold
 Copy a small one such as `compressor.rs`. Put a test of what makes it distinctive in the same
 file; the shared tests (stability, silence, reset) cover it without being edited. Shared DSP
 parts such as delay lines live in `crates/dsp`.
+
+## Add a feature to the studio
+
+A feature of the studio's page is a folder in `ui/src/studio/features` plus its two lines in that folder's `index.ts`.
+[`feature.ts`](ui/src/studio/feature.ts) says what one can add: buttons and panels in named places, an instrument,
+commands on `tern` and their help. It may use the rest of the studio, which must not name it, and no other feature;
+`cargo xtask check` refuses both, and `cargo xtask studio --without <feature>` proves it. The reasons are in
+[PLAN-FEATURES.md](PLAN-FEATURES.md), part 2.
 
 ## Where Tern puts files
 
