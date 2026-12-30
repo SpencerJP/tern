@@ -10,6 +10,7 @@ pub mod page;
 mod player;
 pub mod recording;
 mod track;
+pub mod trial;
 
 pub use lane::{Lane, Target};
 pub use load::{Loaded, add, lanes, load, open, render};

@@ -456,6 +456,18 @@ Known: a held note starts again at a turn, so a sound with a slow attack swells 
 
 **Done when:** for ten of the built-in presets, each with four parameters moved at random, it comes back to a score of 95 or more within 20 seconds for at least eight.
 
+**Status:** built 2026-12-30 in `feat/studio`. Decisions made on the way:
+
+- **A try is a new synth each time,** made from the changed patch. That costs a few milliseconds, and the score of a try is to the last digit what `compare` says, whatever was tried before.
+- **Up to six settings are searched by three groups** that know nothing of each other until 60% of the time is over, so that not all of them end on the same second-best answer. With more settings there is time for one group only.
+- **Without `params` it takes the main settings** of the parts that are on: envelopes in use, filters, levels, tables, detune, drive and the mix of effects. The panel's button, Get closer, does so. Automated settings are left out.
+- **It makes one variation, in one step to undo,** and none if nothing was nearer.
+- **`compare` no longer renders on through silence.** A synth with distortion takes up to 30 seconds to fall asleep, and all of that was made and thrown away.
+
+Measured in the page, with a one-second note: 130 to 250 tries a second with four workers. All ten presets came back to 97 or more within 20 seconds. Two earlier runs came to eight and seven: for minutes at a time the PC then managed only 30 to 80 tries a second. Why was not found, and it did not come back in later runs with the same code. The same search outside the page did 16 of 20 in five seconds. With ten settings moved it got to 83 to 97 in 20.
+
+Known: voices that start by chance never start alike twice. If the reference comes from another synth, or this one on another track, five of the ten presets score only 80 to 93 with every setting right, and the search gets as far as that and no further. The score would have to be made deaf to it, which is for M4 to show the need of.
+
 ### M4. Does it help?
 Give fresh agents a single sound to copy, some with these commands and some with A4's only, and the same number of passes. Compare their results by the score, and by ear with the agent that can hear. Mend what they trip over.
 

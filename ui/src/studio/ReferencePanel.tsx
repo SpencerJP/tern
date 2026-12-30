@@ -21,6 +21,7 @@ import {
   removeReference,
   setPart,
 } from "./references";
+import { SECONDS, seek } from "./seeking";
 import { set } from "./settings";
 import { song } from "./song";
 import { saying } from "./songs";
@@ -130,6 +131,8 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
   const [loop, setLoop] = useState(true);
   const [says, setSays] = useState<Said>();
   const [busy, setBusy] = useState(false);
+  /** Stops the search that is going on. */
+  const [search, setSearch] = useState<AbortController>();
   const last = useRef<{ of: string; score: number }>(undefined);
   const part = dragged ?? reference;
   const playing = useSyncExternalStore(hearing.subscribe, hearing.get);
@@ -188,6 +191,39 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
     setBusy(false);
   };
 
+  const improve = async () => {
+    if (!track) return;
+    const control = new AbortController();
+    setSearch(control);
+    let shown = 0;
+    const tell = (text: string) => setSays({ wrong: false, text });
+    tell("Trying settings…");
+    try {
+      const found = await seek(track.id, reference, {
+        signal: control.signal,
+        progress({ done, tries, score }) {
+          // A hundred a second would be too many to draw.
+          if (performance.now() - shown < 200) return;
+          shown = performance.now();
+          const left = Math.ceil((1 - done) * SECONDS);
+          tell(`${score.toFixed(1)} of 100 after ${tries} tries, ${left} s left.`);
+        },
+      });
+      const { variant, before, after, changed, comparison } = found;
+      last.current = undefined;
+      const names = Object.keys(changed);
+      const what = `${names.length} setting${names.length === 1 ? "" : "s"}`;
+      const [warning] = comparison.warnings;
+      const text = variant
+        ? `${track.title}: from ${before.toFixed(1)} to ${after.toFixed(1)} of 100 with ${what} changed, as variation ${variant}.`
+        : `${track.title}: ${before.toFixed(1)} of 100. Nothing nearer was found; another preset may be a better start.`;
+      tell(warning ? `${text} Careful: ${warning}.` : text);
+    } catch (error) {
+      fail(error);
+    }
+    setSearch(undefined);
+  };
+
   return (
     <>
       <div className="tools" role="toolbar" aria-label="Reference">
@@ -243,8 +279,17 @@ function Chosen({ reference, all }: { reference: Reference; all: readonly Refere
           step={0.1}
           onChange={(length) => void keep({ start: part.start, length })}
         />
-        <button type="button" className="compare" disabled={busy || !heard || !track} onClick={() => void score()}>
+        <button type="button" className="compare" disabled={busy || !!search || !heard || !track} onClick={() => void score()}>
           {busy ? "Comparing…" : "Compare"}
+        </button>
+        <button
+          type="button"
+          className="improve"
+          title={`Tries other settings of this sound for up to ${SECONDS} seconds, and makes the nearest a variation`}
+          disabled={busy || !heard || !track}
+          onClick={() => (search ? search.abort() : void improve())}
+        >
+          {search ? "Stop" : "Get closer"}
         </button>
       </div>
       <Wave heard={heard} seconds={seconds} part={part} near={near} setPart={setDragged} keep={(to) => void keep(to)} />

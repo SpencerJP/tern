@@ -53,6 +53,7 @@ pub fn pack() -> Result {
         ("ui/src/studio/worklet.js".into(), "worklet.js"),
         ("ui/src/studio/builder.js".into(), "builder.js"),
         ("ui/src/studio/bouncer.js".into(), "bouncer.js"),
+        ("ui/src/studio/seeker.js".into(), "seeker.js"),
         (format!("{wasm}/tern_song.wasm"), "song.wasm"),
         (format!("{wasm}/tern_studio.wasm"), "studio.wasm"),
     ] {

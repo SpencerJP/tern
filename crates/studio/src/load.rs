@@ -26,7 +26,7 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
-fn patch(file: &File, key: &str) -> Option<String> {
+pub(crate) fn patch(file: &File, key: &str) -> Option<String> {
     if let Some(name) = key.strip_prefix(BUILT_IN) {
         let mut presets = FACTORY.iter();
         return presets

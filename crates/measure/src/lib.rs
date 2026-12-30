@@ -5,7 +5,7 @@ mod compare;
 mod meter;
 mod mixed;
 
-pub use compare::{Comparison, aligned, compare};
+pub use compare::{Comparison, Heard, aligned, compare, compare_heard, from_start};
 pub use meter::{Bands, Meter, MixReport};
 pub use mixed::mixed;
 

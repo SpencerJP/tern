@@ -22,6 +22,7 @@ import {
 } from "./references";
 import { library } from "./saving";
 import { edit, notesOf, redo, song, TICKS, undo } from "./song";
+import { type Progress, seek as nearer } from "./seeking";
 import { addVariant, inUse, keepVariant, useVariant, variantsOf } from "./variants";
 import { exportMidi, exportSong, exportWav, importFile, newSong, openKept, rename, shareSong } from "./songs";
 
@@ -96,6 +97,25 @@ async function describe(track: number): Promise<Described> {
   const reply = await ask(track, { type: "describe" });
   if (reply.type !== "described") throw new Error("the synth did not describe itself");
   return reply;
+}
+
+/** How far something moves a parameter: a share of its travel, or in the parameter's own unit. */
+type Amount = number | { semitones: number } | { hz: number } | { db: number };
+
+const UNITS: Record<string, string> = { semitones: "st", hz: "Hz", db: "dB" };
+
+function shareOf(param: ParamInfo, amount: Amount): number {
+  if (typeof amount !== "object" || amount === null) return finite(amount, "amount", -1, 1);
+  const [[unit, by] = ["", 0], ...more] = Object.entries(amount);
+  if (more.length || !(unit in UNITS)) {
+    throw new Error("an amount is a number from -1 to 1, or { semitones }, { hz } or { db }");
+  }
+  const { id, min, max } = param;
+  if (UNITS[unit] !== param.unit) throw new Error(`${id} is not in ${unit}, but in ${param.unit || "no unit"}`);
+  if (param.skew !== 1) {
+    throw new Error(`${id} does not go evenly in ${unit}, so give the amount as a share of its travel, -1 to 1`);
+  }
+  return finite(by, unit, min - max, max - min) / (max - min);
 }
 
 /** Says so if any of these parameters are of a part that is off, and so do nothing yet. */
@@ -193,6 +213,21 @@ class Reference {
   remove() {
     return inTurn(async () => removeReference((await findReference(this.name)).id));
   }
+}
+
+type Match = {
+  notes?: Notes;
+  params?: string | readonly string[];
+  seconds?: number;
+  name?: string;
+  progress?: (now: Progress) => void;
+  signal?: AbortSignal;
+};
+
+function keptAs(reference: Reference | string, asker: string) {
+  const name = reference instanceof Reference ? reference.name : reference;
+  if (typeof name !== "string") throw new Error(`${asker}() takes a reference, or the name of one`);
+  return findReference(name);
 }
 
 /** One track of the open song. Its ID and name are what is seen of it where only plain values are. */
@@ -388,7 +423,7 @@ class Track {
   modulate(
     src: string,
     dst: string,
-    amount: number,
+    amount: Amount,
     { bipolar = false, via = null, ...rest }: { bipolar?: boolean; via?: string | null } = {},
   ) {
     return this.#act(async ({ id }) => {
@@ -399,13 +434,35 @@ class Track {
           throw new Error(`there is no source "${source}": use one of ${described.sources.join(", ")}`);
         }
       }
-      if (!pick(described, dst).modulatable) throw new Error(`${dst} cannot be modulated`);
+      const param = pick(described, dst);
+      if (!param.modulatable) throw new Error(`${dst} cannot be modulated`);
+      const share = shareOf(param, amount);
       const others = described.routes.filter((r) => r.src !== src || r.dst !== dst);
-      const route: RouteInfo = { src, dst, amount: finite(amount, "amount", -1, 1), bipolar, via };
-      const routes = amount ? [...others, route] : others;
+      const route: RouteInfo = { src, dst, amount: share, bipolar, via };
+      const routes = share ? [...others, route] : others;
       const { note } = await insist(id, { type: "mod.set", routes });
       if (note) throw new Error(note);
       return routes;
+    });
+  }
+
+  /** How much a filter lets through, in dB, at a dozen frequencies. */
+  response(filter: string) {
+    return this.#act(async ({ id }) => {
+      const reply = await ask(id, { type: "filter.view", filter });
+      if (reply.type !== "response") throw new Error("the synth did not say");
+      const { db } = reply;
+      const last = db.length - 1;
+      const point = (i: number): [hz: number, db: number] => [
+        Number((20 * 1000 ** (i / last)).toPrecision(3)),
+        Math.round(db[i]! * 10) / 10,
+      ];
+      const top = db.indexOf(Math.max(...db));
+      return {
+        points: Array.from({ length: 12 }, (_, i) => point(Math.round((i * last) / 11))),
+        peak: point(top),
+        ...offNote((await describe(id)).params, [`${filter}.cutoff`]),
+      };
     });
   }
 
@@ -422,10 +479,28 @@ class Track {
   compare(reference: Reference | string, { notes, ...rest }: { notes?: Notes } = {}) {
     return this.#act(async (track) => {
       noOther(rest, "notes");
-      const name = reference instanceof Reference ? reference.name : reference;
-      if (typeof name !== "string") throw new Error("compare() takes a reference, or the name of one");
-      const kept = await findReference(name);
-      return compare(await alone(track, notes), kept);
+      return compare(await alone(track, notes), await keptAs(reference, "compare"));
+    });
+  }
+
+  /** Looks for settings of these parameters that bring it nearer to a reference, and makes the best a
+   * variation. */
+  match(
+    reference: Reference | string,
+    { notes, params, seconds, name, progress, signal, ...rest }: Match = {},
+  ) {
+    return this.#act(async (track) => {
+      noOther(rest, "notes, params, seconds, name, progress, signal");
+      const kept = await keptAs(reference, "match");
+      const named = typeof params === "string" ? [params] : params;
+      return nearer(track.id, kept, {
+        params: named,
+        seconds: seconds === undefined ? undefined : finite(seconds, "seconds", 1, 600),
+        name,
+        progress,
+        signal,
+        file: () => alone(this.#info(), notes),
+      });
     });
   }
 
