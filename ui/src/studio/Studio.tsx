@@ -12,7 +12,7 @@ import { type Actions, actions, attempt } from "./actions";
 import { barOf, type ClipActions, clipActions, describeClips, placeOf } from "./clips";
 import { Field, Press, SHAPES } from "./controls";
 import { roofOf } from "./drawSong";
-import { usePad } from "./drums";
+import { byNote, usePad } from "./drums";
 import { DrumSound } from "./DrumSound";
 import type { ClipInfo, Pad, SongInfo } from "./generated/song";
 import { KITS } from "./kits";
@@ -147,7 +147,7 @@ function usePadKeys(drums: boolean) {
 
 /** The pads of a drum track as one of the kits, or as it has been made its own. */
 function Kit({ track, pads }: { track: number; pads: readonly Pad[] }) {
-  const sounds = (all: readonly Pad[]) => JSON.stringify(all.map((p) => [p.note, p.source.kind === "tern" ? p.source.patch : p.source.kind === "sample" ? p.source.sound : ""]));
+  const sounds = (all: readonly Pad[]) => JSON.stringify(byNote(all).map((p) => [p.note, p.source.kind === "tern" ? p.source.patch : p.source.kind === "sample" ? p.source.sound : ""]));
   const now = sounds(pads);
   const found = KITS.find((kit) => sounds(kit.pads) === now)?.name ?? "";
   return (

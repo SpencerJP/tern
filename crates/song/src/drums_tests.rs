@@ -132,7 +132,7 @@ fn every_drum_edit_undoes_and_redoes_exactly() {
 }
 
 #[test]
-fn pads_are_in_order_and_no_two_have_one_note() {
+fn pads_keep_their_order_and_no_two_have_one_note() {
     let (mut editor, track, _) = drums();
     let edit = Edit::AddPad {
         track,
@@ -148,7 +148,8 @@ fn pads_are_in_order_and_no_two_have_one_note() {
     };
     editor.edit(edit).unwrap();
     let notes: Vec<_> = pads(&editor, track).iter().map(|p| p.note).collect();
-    assert_eq!(notes, [37, 90, 99]);
+    // Where each was, whatever its note.
+    assert_eq!(notes, [90, 37, 99]);
 
     let before = editor.song().clone();
     for edit in [
@@ -580,4 +581,33 @@ fn drum_hits_with_no_pad_are_said_and_left_out() {
     // The other bass drum is the bass drum.
     let notes: Vec<_> = compile(&song.tracks[0]).iter().map(|n| n.note).collect();
     assert_eq!(notes, [36]);
+}
+
+#[test]
+fn pads_can_be_put_in_another_order() {
+    let (mut editor, track, _) = drums();
+    let notes =
+        |editor: &Editor| -> Vec<u8> { pads(editor, track).iter().map(|p| p.note).collect() };
+    let mut turned = pads(&editor, track).to_vec();
+    turned.reverse();
+    let (was, now) = (
+        notes(&editor),
+        turned.iter().map(|p| p.note).collect::<Vec<_>>(),
+    );
+    assert_ne!(was, now);
+    editor
+        .edit(Edit::Kit {
+            track,
+            pads: turned,
+        })
+        .unwrap();
+    assert_eq!(notes(&editor), now);
+    let file = File {
+        song: editor.song().clone(),
+        patches: Default::default(),
+    };
+    let (read, _) = File::parse(&file.to_json()).unwrap();
+    assert_eq!(read.song, file.song);
+    editor.undo();
+    assert_eq!(notes(&editor), was);
 }

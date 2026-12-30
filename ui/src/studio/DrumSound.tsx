@@ -2,7 +2,8 @@
 
 import { type CSSProperties, useRef, useState } from "react";
 import { attempt } from "./actions";
-import { choosePad, hearPad, HIGHEST, LOWEST, padHue, setPad, usePad } from "./drums";
+import { choosePad, hearPad, HIGHEST, LOWEST, movePad, padHue, setPad, usePad } from "./drums";
+import { startReorder } from "./reorder";
 import type { Pad, PadSource } from "./generated/song";
 import { PRESETS, SOUNDS } from "./kits";
 import { side } from "./lanes";
@@ -80,12 +81,17 @@ export function DrumSound({ track, pads }: { track: number; pads: readonly Pad[]
   };
 
   const chooser = (
-    <div className="chooser" role="group" aria-label="Pad">
+    <div
+      className="chooser"
+      role="group"
+      aria-label="Pad"
+      onPointerDown={(e) => startReorder(e, "button:not(.add)", "across", (from, to) => movePad(track, pads, from, to))}
+    >
       {pads.map((p, i) => (
         <button
           key={p.note}
           type="button"
-          style={{ "--hue": padHue(i) } as CSSProperties}
+          style={{ "--hue": padHue(p) } as CSSProperties}
           aria-pressed={p.note === pad?.note}
           onClick={() => {
             choosePad(p.note);

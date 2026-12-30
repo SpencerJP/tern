@@ -2,6 +2,7 @@
 // playhead is. It also stands in for the socket that the synth's own parts talk through, a new one
 // for each track they are shown, so those need not know that they are in the studio. See worklet.js.
 
+import { byNote } from "./drums";
 import { listPresets, type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
 import type { Command, ServerMessage } from "../generated/protocol";
@@ -794,7 +795,9 @@ export function followSong() {
         sendTrim(track);
         continue;
       }
-      if (JSON.stringify(track.pads) !== JSON.stringify(was.pads)) {
+      // The same pads in another order sound the same.
+      const kit = ({ pads }: TrackInfo) => JSON.stringify(pads && byNote(pads));
+      if (kit(track) !== kit(was)) {
         post({ to: "pads", track: id, bytes: wholeTrack(track) });
         // A recording of it is of the pads it had.
         tracksHeard?.sound(id);

@@ -157,8 +157,10 @@ fn limit(value: &mut f32, low: f32, high: f32, usual: f32) {
 
 /// Puts pads in order and their values within limits, and refuses what cannot be put right.
 pub(crate) fn settle_pads(pads: &mut [Pad]) -> Result<(), String> {
-    pads.sort_by_key(|p| p.note);
-    if pads.windows(2).any(|w| w[0].note == w[1].note) {
+    // Their order is the song's own, so two on one note may be anywhere in it.
+    let mut notes: Vec<u8> = pads.iter().map(|p| p.note).collect();
+    notes.sort_unstable();
+    if notes.windows(2).any(|w| w[0] == w[1]) {
         return Err("two pads have one note".into());
     }
     for pad in pads {

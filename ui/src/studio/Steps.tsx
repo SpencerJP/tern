@@ -12,7 +12,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { attempt, clamp } from "./actions";
-import { choosePad, hearPad, padHue, setPad, usePad } from "./drums";
+import { choosePad, hearPad, movePad, padHue, setPad, usePad } from "./drums";
+import { startReorder } from "./reorder";
 import type { ClipInfo, Note, Pad } from "./generated/song";
 import { playhead, transport, waiting } from "./player";
 import { set, type Settings } from "./settings";
@@ -298,12 +299,17 @@ export function Steps({ state, clip, pads, settings }: Props) {
           ))}
         </div>
       )}
-      <div className="chooser" role="group" aria-label="Pad">
+      <div
+        className="chooser"
+        role="group"
+        aria-label="Pad"
+        onPointerDown={(e) => startReorder(e, "button", "across", (from, to) => movePad(track.id, pads, from, to))}
+      >
         {pads.map((pad, i) => (
           <button
             key={pad.note}
             type="button"
-            style={{ "--hue": padHue(i) } as CSSProperties}
+            style={{ "--hue": padHue(pad) } as CSSProperties}
             aria-pressed={pad.note === chosen.note}
             onClick={() => {
               choosePad(pad.note);
@@ -314,7 +320,14 @@ export function Steps({ state, clip, pads, settings }: Props) {
           </button>
         ))}
       </div>
-      <div className="grid" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (paint.current = null)} onKeyDown={keys} onContextMenu={(e) => e.preventDefault()}>
+      <div
+        className="grid"
+        onPointerDownCapture={(e) => {
+          if ((e.target as Element).closest(".padname")) {
+            startReorder(e, ".row", "down", (from, to) => movePad(track.id, pads, from, to));
+          }
+        }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => (paint.current = null)} onKeyDown={keys} onContextMenu={(e) => e.preventDefault()}>
         {pads.map((pad, i) => {
           const name = pad.name || `Pad ${i + 1}`;
           return (
@@ -323,14 +336,14 @@ export function Steps({ state, clip, pads, settings }: Props) {
               className={pad.note === chosen.note ? "row chosen" : "row"}
               role="group"
               aria-label={name}
-              style={{ "--hue": padHue(i) } as CSSProperties}
+              style={{ "--hue": padHue(pad) } as CSSProperties}
             >
               <div className="head">
                 <button
                   type="button"
                   className="padname"
                   aria-current={pad.note === chosen.note}
-                  title={`${name}. Click to choose it and hear it; its sound is under Sound.`}
+                  title={`${name}. Click to choose it and hear it, drag to move it; its sound is under Sound.`}
                   onClick={() => {
                     choosePad(pad.note);
                     hearPad(pad.note);
@@ -373,7 +386,7 @@ export function Steps({ state, clip, pads, settings }: Props) {
       </div>
       <div
         className="values"
-        style={{ "--hue": padHue(pads.indexOf(chosen)) } as CSSProperties}
+        style={{ "--hue": padHue(chosen) } as CSSProperties}
         onPointerDown={(e) => {
           if (e.button !== 0 || !(e.target as Element).closest("[data-stick]")) return;
           e.currentTarget.setPointerCapture(e.pointerId);

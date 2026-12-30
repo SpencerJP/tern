@@ -1292,3 +1292,35 @@
     width: 6.5em;
   }
 }
+
+/* What is being dragged to another place in its list, and where it would go. */
+[data-dragged] {
+  opacity: 0.5;
+  cursor: grabbing;
+}
+
+.tracks [data-drop="before"],
+.steps .grid [data-drop="before"] {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+
+.tracks [data-drop="after"],
+.steps .grid [data-drop="after"] {
+  box-shadow: 0 2px 0 var(--accent);
+}
+
+.chooser [data-drop="before"] {
+  box-shadow: -3px 0 0 var(--accent);
+}
+
+.chooser [data-drop="after"] {
+  box-shadow: 3px 0 0 var(--accent);
+}
+
+/* A long press moves it, and is not to select its words or open a menu. */
+.tracks .name,
+.padname,
+.chooser button {
+  user-select: none;
+  -webkit-touch-callout: none;
+}

@@ -11,6 +11,7 @@ import { type Freezing, freezing } from "./freeze";
 import { audioLoad, takenOver, takePeaks } from "./player";
 import { set as prefer, useSettings } from "./settings";
 import { choose } from "./song";
+import { startReorder } from "./reorder";
 import { useAt } from "./useAt";
 
 /** The ends of a volume slider in dB. The low one stands for silence. */
@@ -337,7 +338,12 @@ export function Tracks({ tracks, chosen, rows, roof }: Props) {
         <Meter track={0} />
         <Load />
       </div>
-      <ul ref={rows}>
+      <ul
+        ref={rows}
+        onPointerDown={(e) =>
+          startReorder(e, ".track", "down", (from, to) => attempt({ type: "track.move", track: tracks[from]!.id, to }))
+        }
+      >
         {tracks.map((track, i) => (
           <Row key={track.id} track={track} chosen={track.id === chosen} hue={hueOf(i)} />
         ))}

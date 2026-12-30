@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { noteOff, noteOn } from "../connection";
-import { choosePad, padHue, usePad } from "./drums";
+import { byNote, choosePad, padHue, usePad } from "./drums";
 import type { Pad } from "./generated/song";
 
 /** Each finger holds its own pad. */
@@ -105,12 +105,12 @@ export function Pads({ pads }: { pads: readonly Pad[] }) {
       </div>
       {(open || full) && (
         <div className="pads" onContextMenu={(e) => e.preventDefault()}>
-          {pads.map((pad, i) => (
+          {byNote(pads).map((pad, i) => (
             <button
               key={pad.note}
               type="button"
               className={down.has(pad.note) ? "lit" : undefined}
-              style={{ "--hue": padHue(i) } as CSSProperties}
+              style={{ "--hue": padHue(pad) } as CSSProperties}
               aria-current={pad.note === chosen?.note}
               onPointerDown={(e) => press(e, pad.note)}
               onPointerUp={(e) => lift(e.pointerId)}

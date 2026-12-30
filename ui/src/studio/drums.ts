@@ -44,6 +44,18 @@ export function hearPad(note: number, velocity = 0.8) {
 export const setPad = (track: number, pad: Pad, join = false, note = pad.note) =>
   attempt({ type: "pad.set", track, note, pad }, join);
 
-/** A colour for each pad, from those of the synth's parts. */
+/** The pads by their notes, as the computer's keys play them. The list of them may be in another
+ * order, which is the player's own. */
+export const byNote = (pads: readonly Pad[]) => [...pads].sort((a, b) => a.note - b.note);
+
+/** Puts the pad that was at `from` in the list at `to`. */
+export function movePad(track: number, pads: readonly Pad[], from: number, to: number) {
+  const next = [...pads];
+  next.splice(to, 0, ...next.splice(from, 1));
+  attempt({ type: "drums.kit", track, pads: next });
+}
+
+/** A colour for each pad, from those of the synth's parts. It goes by the pad's note, so that a pad
+ * keeps it wherever it is put. */
 const HUES = ["osc", "filter", "env", "lfo", "macro", "fx", "played"];
-export const padHue = (index: number) => `var(--${HUES[index % HUES.length]})`;
+export const padHue = ({ note }: Pad) => `var(--${HUES[(note - LOWEST) % HUES.length]})`;
