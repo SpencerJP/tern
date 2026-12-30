@@ -14,6 +14,9 @@ use crate::{
     load::patch,
 };
 
+/// Between a source of modulation and what it moves.
+const ROUTE: char = '>';
+
 pub struct Trial {
     file: File,
     /// The key of the track's patch, which each try changes a copy of.
@@ -51,11 +54,20 @@ impl Trial {
     }
 
     /// The score of `tern_measure::Comparison` with these parameters, by ID, in place of the patch's own.
+    /// `env2>filter1.cutoff` is the amount by which that envelope moves that parameter, if it does.
     /// As `bounce_compare` has it, but for a sound that is still swelling when the recording ends, and it
     /// goes on below 0 (`Comparison::nearness`). None if it is silent.
     pub fn score(&mut self, params: &BTreeMap<String, f32>) -> Option<f64> {
         let mut file = self.file.clone();
         let sound = file.patches.get_mut(&self.key)?.as_object_mut()?;
+        let (moved, params): (Vec<_>, Vec<_>) =
+            params.iter().partition(|(id, _)| id.contains(ROUTE));
+        for (id, amount) in moved {
+            let (src, dst) = id.split_once(ROUTE)?;
+            let routes = sound.get_mut("mod")?.as_array_mut()?;
+            let is = |r: &&mut Value| r["src"] == src && r["dst"] == dst;
+            routes.iter_mut().find(is)?["amount"] = Value::from(*amount);
+        }
         let own = sound
             .entry("params")
             .or_insert_with(|| Value::Object(Default::default()));
@@ -63,7 +75,7 @@ impl Trial {
         own.extend(
             params
                 .iter()
-                .map(|(id, value)| (id.clone(), Value::from(*value))),
+                .map(|(id, value)| ((*id).clone(), Value::from(**value))),
         );
 
         // A synth of its own each time, so that a try does not hang on those before it.

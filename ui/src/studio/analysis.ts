@@ -1,7 +1,7 @@
 // What a song or a track sounds like, in numbers, for those who cannot hear it, and how near it is to
 // a recording.
 
-import { bounce, type Compared, type Measured } from "./bouncing";
+import { bounce, type Compared, type Detail, type Measured } from "./bouncing";
 import { nameOf } from "./draw";
 import { partOf, type Reference } from "./references";
 
@@ -150,11 +150,14 @@ function differences(found: Compared): string[] {
   return says;
 }
 
+/** `[seconds, dB in the first band, in the second…]` */
+const row = ({ from, db }: Detail["rows"][number]) => [to(2)(from), ...db.map(whole)];
+
 export type Comparison = Awaited<ReturnType<typeof compare>>;
 
 /** How near a song of one track is to a reference. Both count from where they start, for as long as the
  * reference lasts. */
-export async function compare(song: Uint8Array, reference: Reference) {
+export async function compare(song: Uint8Array, reference: Reference, detail = false) {
   const part = await partOf(reference);
   const made = await bounce("compare", song, { alone: true, reference: part });
   const { comparison: found, silent, mixed } = made;
@@ -172,6 +175,7 @@ export async function compare(song: Uint8Array, reference: Reference) {
     lengthMs: whole(found.length_ms),
     widthPercent: whole(found.width_percent),
     levelDb: tenth(found.level_db),
+    ...(detail && { detail: { upToHz: made.detail.hz.map(whole), db: made.detail.rows.map(row) } }),
     warnings,
   };
 }

@@ -464,7 +464,7 @@ Known: a held note starts again at a turn, so a sound with a slow attack swells 
 - **It makes one variation, in one step to undo,** and none if nothing was nearer.
 - **`compare` no longer renders on through silence.** A synth with distortion takes up to 30 seconds to fall asleep, and all of that was made and thrown away.
 
-Measured in the page, with a one-second note: 130 to 250 tries a second with four workers. All ten presets came back to 97 or more within 20 seconds. Two earlier runs came to eight and seven: for minutes at a time the PC then managed only 30 to 80 tries a second. Why was not found, and it did not come back in later runs with the same code. The same search outside the page did 16 of 20 in five seconds. With ten settings moved it got to 83 to 97 in 20.
+Measured in the page, with a one-second note: 130 to 250 tries a second with four workers. All ten presets came back to 97 or more within 20 seconds. Two earlier runs came to eight and seven, and one of the live site to eight, at 30 to 95 tries a second. In such spells the work was seen on the four slow cores of the PC (an i7-12700KF) while the fast ones idled. That may be because these tests use a browser without a window; one with a window was not measured. The same search outside the page did 16 of 20 in five seconds. With ten settings moved it got to 83 to 97 in 20.
 
 Known: voices that start by chance never start alike twice. If the reference comes from another synth, or this one on another track, five of the ten presets score only 80 to 93 with every setting right, and the search gets as far as that and no further. The score would have to be made deaf to it, which is for M4 to show the need of.
 
@@ -472,6 +472,31 @@ Known: voices that start by chance never start alike twice. If the reference com
 Give fresh agents a single sound to copy, some with these commands and some with A4's only, and the same number of passes. Compare their results by the score, and by ear with the agent that can hear. Mend what they trip over.
 
 **Done when:** it is known whether the tools give a closer sound in as many passes. If they do not, that is the finding, and what does not earn its place is taken out.
+
+**Status:** done 2026-12-30 in `feat/studio`, but for the listening. Six fresh agents copied three sounds in five passes each, one for each sound with M1 to M3 and one with the build before M1. The sounds came from a small synth written in NumPy, so that none was Tern's own. The brief was the same for all, and did not say that there were others. Any scripts of their own were allowed, but no search that renders. Beside the score, which `match` works towards, each pass was measured by a distance that Tern does not have: the mean difference over 64 mel bands and time.
+
+| | Best preset by score, untouched | Without the tools | With them |
+|---|---|---|---|
+| Pluck | 70, 2.4 dB | 93.6, 0.36 dB | 93.4, 0.37 dB |
+| Bell | 25, 7.0 dB | 99.9, 0.00 dB | 99.9, 0.00 dB |
+| Bass | 45, 11.9 dB | 93.7, 1.21 dB | 96.4, 0.69 dB |
+
+- **For an agent that can write its own measurements, the tools made little difference.** Two sounds were ties, and the bass was nearer with them. With one agent for each, that may be chance.
+- **`match` added 0.7 to 2.3 points a go,** after the agent had the sound at 88 or more by hand. On the bass it gave up resonance for a brighter filter, which scored better and was further from what had been measured, and nobody was told.
+- **What cost the most passes was the guide.** All six said so. It did not say that envelopes are straight lines unless curved, which way the curves go, what FM and the warps do or how far modulation reaches.
+- **All six measured with scripts of their own,** and four of them, for the pluck and the bass, how far off the sound was in each band or harmonic as time goes by.
+
+Mended:
+
+- **`help("settings")`** says what the numbers mean. Its claims were checked against the code, or measured.
+- **`compare(…, { detail: true })`** has that table: 16 moments by 6 bands.
+- **`modulate(…, { to: 5000 })`** says how far to go in the parameter's own unit, and the reply says what each modulation reaches.
+- **`match` can change how far something is modulated,** as `"env2>filter1.cutoff"`.
+- The guide had halfway from 200 to 8000 Hz as 1300. It is 1800.
+
+Nothing was taken out. `compare` was used in every pass by those who had it, and `match` is the only way for a person who does not write scripts. If a larger trial shows no more than this one, `match` is what to look at first.
+
+Not done: by ear, since no agent that hears was at hand. Whether the mends save passes was not tried with fresh agents either. Left alone: a delay has one level for both sides, an oscillator cannot be turned upside down, and the pitch of a sound with an octave below was read 24 cents off.
 
 ### Left for later
 - **Settings for single notes** (cutoff, resonance or decay on one note). Worth having, but it changes the song's format, the piano roll and how notes reach the synth, so it gets a plan of its own.

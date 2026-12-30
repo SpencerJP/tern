@@ -7,10 +7,12 @@ export type Bounced = {
   /** `report` is a `MixReport` of crates/measure. */
   measure: { report: Measured; warnings: string };
   /** How the song is against the reference: a `Comparison` of crates/measure. */
-  compare: { comparison: Compared; silent: boolean; mixed: boolean; warnings: string };
+  compare: { comparison: Compared; detail: Detail; silent: boolean; mixed: boolean; warnings: string };
   /** The reference by itself, with a part for each second and clicks in seconds. */
   hear: { mix: Measured; sound: { attack_ms: number; length_ms: number }; mixed: boolean };
 };
+/** Where in time and pitch two sounds differ: a `Detail` of crates/measure. */
+export type Detail = { hz: number[]; rows: { from: number; db: (number | null)[] }[] };
 export type Compared = {
   score: number;
   spectrum_db: number;

@@ -16,7 +16,7 @@ console or by a program that drives the browser.
 
 - Everything except help() returns a promise. Calls run one at a time, in order.
 - Times are in beats (quarter notes) from 0. C4 is middle C, MIDI note 60.
-- No click is needed, except on "Tap to start" before tern.play().
+- No click is needed, except on "Tap to start" before tern.play(), or before clicking anything else in the page.
 - A song that you were given a link to is open once the page is. Otherwise start with newSong("Name",
   { bpm: 96, meter: "3/4" }): it keeps the song that was open. Songs are kept in this browser only,
   so export before closing it.
@@ -35,7 +35,7 @@ A track: info() notes(text, { at, length, loop }) read() clear() mix({ gainDb, p
          remove() ask(command)
 A reference: info() analyze() remove()
 
-More: tern.help("notes"), "sound", "automation", "analysis", "reference", "files", "playwright" or "raw", or "all"
+More: tern.help("notes"), "sound", "settings", "automation", "analysis", "reference", "files", "playwright" or "raw", or "all"
 for all of it at once, which is also at https://spencerjp.github.io/tern/llms.txt.`;
 
 const TOPICS: Record<string, string> = {
@@ -94,15 +94,66 @@ and says how loud each is; it changes nothing that is exported or measured.
   tracks at a gainDb of about -8.
 - A part whose "on" is false does nothing, whatever else is set or automated in it.
 - env1 shapes the volume of every note.
-- modulate moves a parameter by -1 to 1 of its range; 0 removes it. sound() lists the sources. For a
-  parameter that goes evenly in its unit the amount can be { semitones }, { hz } or { db }:
-  lead.modulate("lfo1", "osc1.pitch", { semitones: 0.2 }, { bipolar: true }) is a vibrato of 0.2 each way.
-- response("filter1") says what the filter does as it is set: { points: [[hz, dB]], peak: [hz, dB] }.
+- modulate moves a parameter by -1 to 1 of its travel; 0 removes it. sound() lists the sources. { to: 5000 }
+  is as much as takes it from where it is set to 5000. It returns all modulation, each with its reach: the
+  lowest and highest it brings the parameter to. For a parameter that goes evenly in its unit the amount
+  can be { semitones }, { hz } or { db }: lead.modulate("lfo1", "osc1.pitch", { semitones: 0.2 },
+  { bipolar: true }) is a vibrato of 0.2 each way. { via: "macro1" } scales it by another source.
+- response("filter1") says what the filter does as it is set, before modulation: { points: [[hz, dB]], peak: [hz, dB] }.
+- help("settings") says what the numbers mean, such as envelope curves, FM and warps.
 - There is no sidechain. An LFO in time with the song can duck a track on every beat instead:
 
   const pad = await tern.addTrack({ preset: "Warm Room" })
   await pad.set({ "lfo1.sync": true, "lfo1.division": "1/4", "lfo1.shape": "Saw Up", "master.gain": -14 })
   await pad.modulate("lfo1", "master.gain", 0.25)                 // up to 16 dB, from each note's start`,
+
+  settings: `What settings do, where the name does not say. Sound goes from the oscillators through filter1 and
+filter2, then env1, then the effects.
+
+Envelopes. decay and release are the whole time until they arrive, and not a time constant.
+- The curves are 0 for a straight line, which is where they start and is seldom natural. Below 0 it moves
+  fast at first and then slowly, as anything struck or plucked does; above 0 slowly at first.
+- At -100 a fall is exponential with a sixth of its time as the time constant: for one of 0.3 s, set
+  decay 1.8 and decay_curve -100. At -50 it is a third.
+
+Oscillators. level is linear: a sine at 100, with master.gain 0 and a velocity of 1, peaks at 0.5. The default
+velocity is 0.8. pitch goes up to 48 semitones with fractions, and adds to octave, semi and fine (cents).
+- phase is where in its cycle a wave starts, and random how much of that is chance. At 0 every
+  note starts alike.
+- FM: set warp to "FM" and warp.from to "Next Osc", "Prev Osc", "Noise" or "Sub". It is phase modulation:
+  warp.amount 100 is an index of 2 pi, so index 2.6 is 41.4. The modulator has to be on, and works in
+  full with its level at 0, which keeps it from being heard itself. A bell:
+
+  const bell = await tern.addTrack({ preset: "Init" })
+  await bell.set({ "osc1.basic.shape": "Sine", "osc1.warp": "FM", "osc1.warp.from": "Next Osc", "osc1.warp.amount": 0 })
+  await bell.set({ "osc2.on": true, "osc2.basic.shape": "Sine", "osc2.level": 0, "osc2.pitch": 21.69 })   // 3.5 times
+  await bell.set({ "env1.decay": 4.5, "env1.decay_curve": -100, "env1.sustain": 0 })
+  await bell.set({ "env2.decay": 2, "env2.decay_curve": -100, "env2.sustain": 0 })
+  await bell.modulate("env2", "osc1.warp.amount", { to: 41.4 })
+
+- Pulses: "Asym" on a Square makes the high part 50 + 0.45 x amount percent long, and brings an offset (DC)
+  that a driven filter hears. The "Pulse Width" wavetable has none. "PWM" is no pulse width: it squeezes the
+  cycle and leaves the rest of it still. "Sync" restarts it up to 8 times.
+- For two oscillators that fade differently, let env1 hold, and modulate each level from 0 by its own envelope.
+
+Filters. drive 25 is already 8 dB, and 100 is 24, with clipping. "Low 24" is clean and falls evenly.
+"Ladder" saturates by itself, so its resonance is less for a loud sound, and loses bass as resonance rises,
+which character gives back. For "Formant" character is the vowel, and for "Comb" it dulls the echoes. The other
+low, band, high and notch filters do not use it.
+
+LFOs go from 0 to 1, or -1 to 1 with { bipolar: true }. "Sine" starts in the middle and rises; with phase 75 it
+starts at the bottom. mode is "Retrigger" for each note, "Free", or "One Shot". A drawn one in One Shot
+is an envelope of any shape: 2 to 64 points of [x, y, bend], x and y from 0 to 1 and bend from -1 to 1, which
+bends the line to the next point as envelope curves do. rate is in Hz, so its length is 1 / rate:
+
+  await bell.set({ "lfo1.shape": "Custom", "lfo1.mode": "One Shot", "lfo1.sync": false, "lfo1.rate": 0.5 })
+  await bell.ask({ type: "lfo.set", lfo: "lfo1", points: [[0, 0, 0], [0.02, 1, -0.8], [1, 0, 0]] })
+
+Effects. mix goes from the dry sound to the effect: at 30 it is 0.7 of the one and 0.3 of the other. A delay
+with feedback 0 still gives one echo. With split, time is the left's and time_r the right's. A delay's sides
+have one level between them.
+
+Tracks. Pan turns the other side down and leaves its own as it is: at -0.3 the right is at 0.7.`,
 
   automation: `track.automate(target, points) moves something along the song, in straight lines between points.
 
@@ -118,8 +169,8 @@ and says how loud each is; it changes nothing that is exported or measured.
 Beats are the song's, not the clip's. It replaces what the target had. Two points on one beat are a jump.
 
 - Volume and pan take the place of the track's gainDb and pan, and are not added to them.
-- A line is straight along the knob's travel. For a cutoff that is by pitch, so halfway from 200 to 8000
-  is about 1300 Hz.
+- A line is straight along the knob's travel. For a cutoff that is nearly by pitch, so halfway from 200 to 8000
+  is about 1800 Hz.
 - track.analyze() has barsHz, the brightness of each bar, to see a sweep in.`,
 
   analysis: `tern.analyze() measures the song and then each track by itself: { song, tracks }. track.analyze() measures
@@ -139,7 +190,7 @@ one, even if it is muted.
   tracks that are loud in the same band cover each other.
 - brightnessHz: the average frequency, and barsHz the same for each bar. widthPercent: 0 is mono, and above 100 may vanish on one speaker.
 - pitch: of the loudest moment that has a clear one, with cents. Chords and drums may have none, or the
-  wrong one.
+  wrong one. A bell, or a bass with an octave below it, often reads an octave low.
 - barsDb: the RMS level of each bar, null for silence. It shows the shape of the song, and gaps.
 - clicks: beats at which the wave jumps. A drum's sharp start can count as one.
 - warnings: what is surely wrong.
@@ -173,6 +224,7 @@ After that it is known by the file's name:
   await pluck.compare(loop, { notes: "A4:0:0.5" })                         // these notes, which the song does not get
   await pluck.notes("A4:0:0.5")
   await pluck.compare("loop.wav")                                          // or what the track plays, from its first note
+  await pluck.compare(loop, { detail: true })                              // and when and where they differ
   await tern.references()
 
 tern.reference(bytes, { name }) takes the bytes of a file as well.
@@ -181,6 +233,10 @@ tern.reference(bytes, { name }) takes the bytes of a file as well.
 - differences: how the track differs from the reference, as "18% darker". The numbers are beside it, and
   are above 0 if the track has more. spectrumDb is how far apart the two are in tone, over time, and
   outlineDb in how they swell and fade.
+- detail: { upToHz: [87, ...], db: [[seconds, dB, ...], ...] }, 16 moments with a number for each of 6 bands.
+  Above 0 the track has more there than the reference, and null is near silence in both. A good score can
+  hide a filter that closes too far, or highs that are missing, and this shows it. It is also how to choose
+  what to change next: a band that is off all along is a matter of tone, and one that drifts, of an envelope.
 - Choose a part with a single note of the sound by itself, from its start to where it has faded, and
   compare the same note. Drums or a voice in it swamp the score. A warning says if it may be a mix, and is
   sometimes wrong.
@@ -188,13 +244,16 @@ tern.reference(bytes, { name }) takes the bytes of a file as well.
 - First choose a preset or oscillators of the right kind, then change a thing at a time and compare again.
 - A song's tempo and the track's automation count, as they are at the start of the song.
 
-Once the sound is of the right kind, match() does the fine work. It tries settings, about a hundred a second for a
+Once the sound is of the right kind, match() does the fine work. It tries settings, 30 to 200 a second for a
 short sound, for up to 20 seconds or the seconds you give, and makes the best a new variation, which the
 track then plays. The sound it began with stays, as another.
 
   await pluck.match(loop, { notes: "A4:0:0.5", params: ["filter1.cutoff", "env1.decay"], seconds: 2 })
       // { variant, before, after, changed: { id: { from, to } }, tries, seconds, comparison }
 
+- "env2>filter1.cutoff" is how much env2 moves the cutoff, if modulate() has it do so. For a sound whose
+  filter moves this matters as much as the cutoff.
+- It fits what is loud first, and can settle on a wrong answer there. Look at compare() with detail after it.
 - params: up to about five that you suspect work best; ten at once need a second go, or more seconds. A part such
   as "filter1" stands for all of its that go evenly. Without params it takes the main ones of the parts that are on.
 - Kinds, such as "filter1.type" or "osc1.wt.table", and whole numbers, such as "osc1.octave", are tried only if they are named in full.
@@ -250,7 +309,8 @@ Running a file again makes its song again beside the last, which does no harm. I
   const [{ clip }] = await track.read()
   await tern.edit({ type: "clips.move", clips: [{ clip, track: track.id, at: 960 }] })
 
-- track.ask sends the synth a message. All of them are in crates/protocol/src/lib.rs.
+- track.ask sends the synth a message. All of them are in crates/protocol/src/lib.rs. For the points of an
+  LFO see help("settings").
 - tern.edit changes the song, with times in ticks, 960 to a beat. All of its changes are in
   crates/song/src/edit.rs.
 - The code is at github.com/SpencerJP/tern.`,

@@ -100,22 +100,33 @@ async function describe(track: number): Promise<Described> {
 }
 
 /** How far something moves a parameter: a share of its travel, or in the parameter's own unit. */
-type Amount = number | { semitones: number } | { hz: number } | { db: number };
+type Amount = number | { semitones: number } | { hz: number } | { db: number } | { to: number };
 
 const UNITS: Record<string, string> = { semitones: "st", hz: "Hz", db: "dB" };
 
 function shareOf(param: ParamInfo, amount: Amount): number {
   if (typeof amount !== "object" || amount === null) return finite(amount, "amount", -1, 1);
   const [[unit, by] = ["", 0], ...more] = Object.entries(amount);
-  if (more.length || !(unit in UNITS)) {
-    throw new Error("an amount is a number from -1 to 1, or { semitones }, { hz } or { db }");
+  if (more.length || !(unit in UNITS || unit === "to")) {
+    throw new Error("an amount is a number from -1 to 1, or { to }, { semitones }, { hz } or { db }");
   }
   const { id, min, max } = param;
+  if (unit === "to") return travelOf(param, finite(by, "to", min, max)) - travelOf(param, param.value);
   if (UNITS[unit] !== param.unit) throw new Error(`${id} is not in ${unit}, but in ${param.unit || "no unit"}`);
   if (param.skew !== 1) {
-    throw new Error(`${id} does not go evenly in ${unit}, so give the amount as a share of its travel, -1 to 1`);
+    throw new Error(`${id} does not go evenly in ${unit}: say how far it is to go, as { to: ${short(max / 2)} }`);
   }
   return finite(by, unit, min - max, max - min) / (max - min);
+}
+
+/** With the lowest and the highest that it brings its parameter to, by itself. */
+function reaching(route: RouteInfo, params: readonly ParamInfo[]) {
+  const param = params.find((p) => p.id === route.dst);
+  if (!param) return route;
+  const at = travelOf(param, param.value);
+  const ends = [route.bipolar ? at - route.amount : at, at + route.amount];
+  const real = ends.map((end) => short(realAt(param, Math.max(0, Math.min(1, end)))));
+  return { ...route, reach: real.sort((a, b) => a - b) };
 }
 
 /** Says so if any of these parameters are of a part that is off, and so do nothing yet. */
@@ -356,7 +367,7 @@ class Track {
       return {
         preset: patch,
         changed: Object.fromEntries(changed.map((p) => [p.id, plain(p)])),
-        routes,
+        routes: routes.map((r) => reaching(r, params)),
         drawnLfos: lfos.map((l) => l.lfo),
         effects,
         sources,
@@ -442,7 +453,7 @@ class Track {
       const routes = share ? [...others, route] : others;
       const { note } = await insist(id, { type: "mod.set", routes });
       if (note) throw new Error(note);
-      return routes;
+      return routes.map((r) => reaching(r, described.params));
     });
   }
 
@@ -475,11 +486,15 @@ class Track {
     });
   }
 
-  /** How near it is to a reference, from its first note, or with these notes instead of its own. */
-  compare(reference: Reference | string, { notes, ...rest }: { notes?: Notes } = {}) {
+  /** How near it is to a reference, from its first note, or with these notes instead of its own. With
+   * `detail`, also where in time and pitch the two differ. */
+  compare(
+    reference: Reference | string,
+    { notes, detail = false, ...rest }: { notes?: Notes; detail?: boolean } = {},
+  ) {
     return this.#act(async (track) => {
-      noOther(rest, "notes");
-      return compare(await alone(track, notes), await keptAs(reference, "compare"));
+      noOther(rest, "notes, detail");
+      return compare(await alone(track, notes), await keptAs(reference, "compare"), detail);
     });
   }
 

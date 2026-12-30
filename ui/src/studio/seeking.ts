@@ -35,7 +35,8 @@ export type Sought = {
 };
 
 export type Seek = {
-  /** Parameters, or parts such as "filter1", for all of theirs that go evenly. */
+  /** Parameters, or parts such as "filter1", for all of theirs that go evenly, or modulation that there
+   * is, as "env2>filter1.cutoff". */
   params?: readonly string[] | undefined;
   /** How long to look for. */
   seconds?: number | undefined;
@@ -59,6 +60,20 @@ const WORTH = 0.1;
 const UNHEARD = /\.pan$/;
 /** Switches, kinds, and whole numbers such as octaves, which jump. */
 const jumps = (p: ParamInfo) => p.choices.length > 0 || p.step > 0;
+
+/** Between a source and what it moves, as in crates/studio/src/trial.rs. */
+const ROUTE = ">";
+
+/** The amount of a modulation, as if it were a parameter. */
+function routeParam({ params, routes }: Described, name: string): ParamInfo {
+  const route = routes.find((r) => `${r.src}${ROUTE}${r.dst}` === name);
+  const moved = params.find((p) => p.id === route?.dst);
+  if (!route || !moved) {
+    const there = routes.map((r) => `"${r.src}${ROUTE}${r.dst}"`).join(", ") || "none";
+    throw new Error(`there is no modulation "${name}" to change, but ${there}: modulate() adds one`);
+  }
+  return { ...moved, id: name, min: -1, max: 1, skew: 1, step: 0, choices: [], unit: "", value: route.amount };
+}
 
 const partOfId = (id: string) => id.split(".").slice(0, id.startsWith("fx.") ? 2 : 1).join(".");
 
@@ -94,7 +109,7 @@ export function chosenParams(
   const { params } = described;
   const found = new Set<ParamInfo>();
   for (const name of named ?? mainParams(described).filter((id) => !automated.includes(id))) {
-    const one = params.find((p) => p.id === name);
+    const one = name.includes(ROUTE) ? routeParam(described, name) : params.find((p) => p.id === name);
     const all = params.filter((p) => partOfId(p.id) === name && !jumps(p) && !UNHEARD.test(p.id));
     if (!one && !all.length) {
       throw new Error(`there is no parameter or part "${name}": name such as "filter1.cutoff" or "filter1"`);
@@ -120,6 +135,15 @@ function valueAt(p: ParamInfo, place: number) {
 }
 
 const placeOf = (p: ParamInfo) => (jumps(p) ? (p.value - p.min) / (p.max - p.min) : travelOf(p, p.value));
+
+/** A patch with these in place of its own. */
+function withValues(text: string, values: Record<string, number>): string {
+  type Route = { src: string; dst: string; amount: number };
+  const patch = JSON.parse(text) as { params?: Record<string, unknown>; mod?: Route[] };
+  const set = Object.fromEntries(Object.entries(values).filter(([id]) => !id.includes(ROUTE)));
+  const mod = patch.mod?.map((r) => ({ ...r, amount: values[`${r.src}${ROUTE}${r.dst}`] ?? r.amount }));
+  return JSON.stringify({ ...patch, params: { ...patch.params, ...set }, ...(mod && { mod }) });
+}
 
 type Seeker = { worker: Worker; send: (what: object, parts?: Transferable[]) => Promise<{ error?: string; score?: number }> };
 
@@ -231,8 +255,7 @@ export async function seek(id: number, reference: Reference, wanted: Seek = {}):
   }
   let variant: string | null = null;
   if (Object.keys(values).length) {
-    const patch = JSON.parse(text) as { params?: Record<string, unknown> };
-    variant = await addVariant(id, name, JSON.stringify({ ...patch, params: { ...patch.params, ...values } }));
+    variant = await addVariant(id, name, withValues(text, values));
     await flush();
   }
   const comparison = await compare(await fileOf(id), reference);

@@ -325,7 +325,7 @@ pub extern "C" fn bounce_hear() -> usize {
 }
 
 /// Makes about a second of sound at 48 kHz. Once there is enough, returns the length of what it says
-/// in `bounce_text`: a `Comparison` of the sound with the reference, and whether that may be a mix.
+/// in `bounce_text`: a `Comparison` of the sound with the reference, its `Detail`, and whether it may be a mix.
 /// Until then 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn bounce_compare() -> usize {
@@ -348,6 +348,7 @@ pub extern "C" fn bounce_compare() -> usize {
             tern_measure::aligned(apart(&worker.samples), apart(&worker.reference));
         let says = json!({
             "comparison": tern_measure::compare(&sound, &reference),
+            "detail": tern_measure::detail(&sound, &reference),
             "silent": start.is_none(),
             "mixed": tern_measure::mixed(&reference),
         });

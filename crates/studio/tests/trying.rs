@@ -97,6 +97,22 @@ fn a_try_scores_as_a_comparison_does_whatever_was_tried_before() {
 }
 
 #[test]
+fn modulation_is_tried_as_well() {
+    let with = |amount: f32| {
+        let text = song("Acid Line", &params(&[]));
+        let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        file["patches"]["p"]["mod"][0]["amount"] = json!(amount);
+        file.to_string()
+    };
+    let recording = render(&with(0.2), 1.0);
+    let mut trial = Trial::new(&with(0.48), &recording).unwrap();
+    let mut score = |amount| trial.score(&params(&[("env2>filter1.cutoff", amount)]));
+    assert!(score(0.48).unwrap() < 95.0);
+    assert!(score(0.2).unwrap() > 99.99);
+    assert_eq!(trial.score(&params(&[("env4>filter1.cutoff", 0.2)])), None);
+}
+
+#[test]
 fn silence_has_no_score_and_a_song_without_a_synth_says_why() {
     let text = song("Toy Organ", &params(&[]));
     let recording = render(&text, 0.5);

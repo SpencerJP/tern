@@ -95,11 +95,15 @@ pub fn from_start(mut audio: Audio) -> Audio {
     audio
 }
 
+/// Where a band begins, in Hz.
+fn edge(band: usize) -> f64 {
+    30.0 * (16_000.0f64 / 30.0).powf(band as f64 / BANDS as f64)
+}
+
 fn picture(audio: &Audio) -> Picture {
     let mono = resample(audio.mono(), f64::from(audio.rate));
     // Sounds are lined up where they start, so a late start is not a difference.
     let onset = onset(&mono);
-    let edge = |band: usize| 30.0 * (16_000.0f64 / 30.0).powf(band as f64 / BANDS as f64);
     let (mut bands, mut outline) = (Vec::new(), Vec::new());
     for start in (onset..mono.len()).step_by(HOP) {
         let real = faded(&mono[start..], SIZE, SIZE);
@@ -153,6 +157,60 @@ impl Heard {
             picture: picture(audio),
             report: audio.measure(),
         }
+    }
+}
+
+/// How far the first sound is above or below the second in a few bands, as time goes by.
+#[derive(Debug, Serialize)]
+pub struct Detail {
+    /// Where each band ends.
+    pub hz: Vec<f64>,
+    pub rows: Vec<Moment>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Moment {
+    /// Seconds from where the sounds start.
+    pub from: f64,
+    /// In dB for each band, levels matched as the score has them. None where both are near silent.
+    pub db: Vec<Option<f64>>,
+}
+
+/// Moments that a comparison is told in, and bands of the picture to one that is told.
+const MOMENTS: usize = 16;
+const TOLD: usize = 8;
+/// What is below this is not worth telling of.
+const FAINT: f64 = -50.0;
+
+pub fn detail(a: &Audio, b: &Audio) -> Detail {
+    let (one, two) = (picture(a), picture(b));
+    let slices = one.bands.len().max(two.bands.len());
+    let ends = |i: usize| i * slices / MOMENTS;
+    // The average power of a patch of the picture, in dB.
+    let level = |p: &Picture, times: std::ops::Range<usize>, low: usize| {
+        let count = (times.len() * TOLD) as f64;
+        let slices = times.filter_map(|t| p.bands.get(t));
+        let powers = slices
+            .flat_map(|s| &s[low..low + TOLD])
+            .map(|db| 10f64.powf(db / 10.0));
+        (10.0 * (powers.sum::<f64>() / count).log10()).max(FLOOR)
+    };
+    let rows = (0..MOMENTS)
+        .filter(|&i| ends(i) < ends(i + 1))
+        .map(|i| Moment {
+            from: (ends(i) * HOP) as f64 / RATE,
+            db: (0..BANDS)
+                .step_by(TOLD)
+                .map(|low| {
+                    let of = |p| level(p, ends(i)..ends(i + 1), low);
+                    let (x, y) = (of(&one), of(&two));
+                    (x.max(y) > FAINT).then_some(x - y)
+                })
+                .collect(),
+        });
+    Detail {
+        rows: rows.collect(),
+        hz: (TOLD..=BANDS).step_by(TOLD).map(edge).collect(),
     }
 }
 
@@ -310,6 +368,43 @@ mod tests {
             right: vec![],
         };
         assert!(aligned(none(), none()).0.left.is_empty());
+    }
+
+    #[test]
+    fn detail_says_when_and_where_two_sounds_differ() {
+        // The same low tone, and a high one that only the first has, in its second half.
+        let sound = |high: f64| {
+            let low = tone(48_000, 110.0, 1, 0.01, 0.3);
+            let mut samples = low.left;
+            for (i, s) in samples.iter_mut().enumerate().skip(24_000) {
+                let t = i as f64 / 48_000.0;
+                *s += (high * (std::f64::consts::TAU * 3000.0 * t).sin()) as f32;
+            }
+            Audio {
+                rate: 48_000,
+                right: samples.clone(),
+                left: samples,
+            }
+        };
+        let found = detail(&sound(0.1), &sound(0.01));
+        assert_eq!((found.rows.len(), found.hz.len()), (16, 6));
+        let band = found.hz.iter().position(|hz| *hz > 3000.0).unwrap();
+        let low = found.hz.iter().position(|hz| *hz > 110.0).unwrap();
+        for row in &found.rows {
+            assert!(row.db[low].unwrap().abs() < 1.0, "{row:?}");
+            match row.db[band] {
+                Some(db) if row.from > 0.55 => assert!((db - 20.0).abs() < 1.0, "{row:?}"),
+                Some(db) => assert!(row.from > 0.4 || db.abs() < 1.0, "{row:?}"),
+                None => assert!(row.from < 0.5, "{row:?}"),
+            }
+        }
+        let none = tone(48_000, 110.0, 1, 0.01, 0.0);
+        assert!(
+            detail(&none, &none)
+                .rows
+                .iter()
+                .all(|r| r.db.iter().all(Option::is_none))
+        );
     }
 
     #[test]
