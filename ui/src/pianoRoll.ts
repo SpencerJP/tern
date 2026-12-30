@@ -296,6 +296,19 @@ function drawKeys(c: Context, row: Row, pressed: (note: number) => number) {
   );
 }
 
+/** Cuts the picture's corners to the shape of the box it lies in. Done here and not by the page,
+ * which would clip the whole picture again on every frame. */
+function roundOff(c: Context, width: number, height: number, radius: number) {
+  if (!radius) return;
+  c.save();
+  c.globalCompositeOperation = "destination-out";
+  c.beginPath();
+  c.rect(0, 0, width, height);
+  c.roundRect(0, 0, width, height, radius);
+  c.fill("evenodd");
+  c.restore();
+}
+
 type Ring = { note: number; life: number };
 
 function drawRow(c: Context, row: Row, pressed: (note: number) => number, rose: number) {
@@ -399,6 +412,7 @@ export function rollOn(canvas: HTMLCanvasElement, octave: number) {
   let width = 0;
   let height = 0;
   let full = false;
+  let corner = 0;
   let view = octave;
   let slide: { from: number; to: number; start: number; frames: number } | null = null;
   let frame = 0;
@@ -475,6 +489,8 @@ export function rollOn(canvas: HTMLCanvasElement, octave: number) {
       }
     }
 
+    roundOff(c, width, height, corner);
+
     if (slide && u >= 1) {
       // A device that cannot keep up jumps from now on. A hidden page draws rarely anyway.
       if (!document.hidden && SLIDE_MS / slide.frames > 30) slow = true;
@@ -498,6 +514,7 @@ export function rollOn(canvas: HTMLCanvasElement, octave: number) {
       width = w;
       height = h;
       full = isFull;
+      corner = parseFloat(getComputedStyle(canvas.parentElement!).borderTopLeftRadius) || 0;
       const ratio = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = w * ratio;
       canvas.height = h * ratio;

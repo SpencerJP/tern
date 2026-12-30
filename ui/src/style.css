@@ -1798,7 +1798,8 @@ footer button {
 .bed {
   position: relative;
   height: clamp(110px, 20dvh, 190px);
-  overflow: hidden;
+  /* Not `overflow: hidden`: where the page is drawn without a graphics card, clipping to round
+     corners costs a redraw of every frame several times over. The canvas rounds its own. */
   border-radius: var(--radius);
   background: var(--well);
   touch-action: none;
@@ -1812,6 +1813,13 @@ footer button {
   inset: 0;
   width: 100%;
   height: 100%;
+}
+
+/* The keys that slide in and out are cut off square, which costs nothing. */
+.bed .touch {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
 }
 
 .bed button {
