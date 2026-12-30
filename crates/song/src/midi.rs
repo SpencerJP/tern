@@ -1,13 +1,16 @@
 //! Standard MIDI files. One is made from what each track plays, so clips and their repeats come out
 //! as plain notes. One that is read becomes a song with a clip for each track.
 
+use std::collections::BTreeSet;
+
 use crate::{
     compile::{MOST_NOTES, compile},
     document::{
-        Clip, Content, Cycle, FASTEST, FORMAT, Id, LONGEST, MOST_TEMPOS, MOST_TRACKS, Meter, Note,
-        Pattern, SHORTEST_LOOP, SLOWEST, Song, TICKS, Tempo, Track,
+        Clip, Content, Cycle, FASTEST, FORMAT, Id, Instrument, LONGEST, MOST_TEMPOS, MOST_TRACKS,
+        Meter, Note, Pattern, SHORTEST_LOOP, SLOWEST, STRAIGHT, Song, TICKS, Tempo, Track,
     },
     edit::LONGEST_NAME,
+    pads::{HIGHEST_PAD, LOWEST_PAD, Pad},
 };
 
 /// The longest time between two events that a file can say.
@@ -81,10 +84,15 @@ pub fn to_midi(song: &Song) -> Vec<u8> {
             events.push((note.end, false, note.note as u8, 64));
         }
         events.sort_unstable();
+        let channel = match track.instrument {
+            Instrument::Drums { .. } => DRUMS,
+            _ => 0,
+        };
         let mut last = 0;
         for (at, on, note, velocity) in events {
             number(&mut body, (at - last).min(LONGEST_WAIT));
-            body.extend_from_slice(&[if on { 0x90 } else { 0x80 }, note, velocity]);
+            let status = if on { 0x90 } else { 0x80 };
+            body.extend_from_slice(&[status | channel, note, velocity]);
             last = at;
         }
         meta(&mut body, END, &[]);
@@ -127,6 +135,24 @@ impl<'a> Bytes<'a> {
         let length = length.min(self.0.len());
         Some((kind, self.take(length)?))
     }
+}
+
+/// Channel 10, counted from 0, is the one for drums.
+const DRUMS: u8 = 9;
+/// The other bass drum of General MIDI, which has no pad of its own.
+const ACOUSTIC_KICK: u8 = 35;
+
+/// Gives each drum hit its pad's note, and takes out those that have none. Says whether any had
+/// none.
+fn to_pads(notes: &mut Vec<Raw>) -> bool {
+    for note in notes.iter_mut() {
+        if note.2 == ACOUSTIC_KICK {
+            note.2 = LOWEST_PAD;
+        }
+    }
+    let all = notes.len();
+    notes.retain(|n| (LOWEST_PAD..=HIGHEST_PAD).contains(&n.2));
+    notes.len() < all
 }
 
 /// A note in the file's own ticks: start, end, pitch and velocity.
@@ -270,13 +296,18 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
 
     let mut found = Found::default();
     let mut parts = Vec::new();
+    let mut unplayed = false;
     while let Some((kind, body)) = chunks.chunk() {
         if kind != b"MTrk" {
             continue;
         }
         let (name, channels) = read_track(body, &mut found);
         let used = channels.iter().filter(|c| !c.notes.is_empty()).count();
-        for (number, channel) in (1..).zip(channels) {
+        for (number, mut channel) in (1..).zip(channels) {
+            let drums = number == i32::from(DRUMS) + 1;
+            if drums {
+                unplayed |= to_pads(&mut channel.notes);
+            }
             if channel.notes.is_empty() {
                 continue;
             }
@@ -286,10 +317,10 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
                 (name, 1) => name.to_owned(),
                 (name, _) => format!("{name} {number}"),
             };
-            parts.push((name, channel.notes));
+            parts.push((name, drums, channel.notes));
         }
     }
-    let count: usize = parts.iter().map(|(_, notes)| notes.len()).sum();
+    let count: usize = parts.iter().map(|(_, _, notes)| notes.len()).sum();
     if count == 0 {
         return Err("there are no notes in the MIDI file".into());
     }
@@ -313,6 +344,8 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
     );
     let one = "the time signature changes in the MIDI file, and the song has only the first";
     warn(found.meters.len() > 1, one);
+    let none = "some drum hits in the MIDI file have no pad, and were left out";
+    warn(unplayed, none);
     warn(found.pedal, "the MIDI file's sustain pedal was left out");
 
     // Until it says one, the tempo is 120.
@@ -343,7 +376,7 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
     let mut next = || ids.next().unwrap_or(Id::MAX);
     let mut tracks = Vec::new();
     let mut end = 0;
-    for (name, notes) in parts {
+    for (name, drums, notes) in parts {
         let ticks = |at: u64| (at * u64::from(TICKS) + division / 2) / division;
         let first = notes.iter().map(|n| ticks(n.0)).min().unwrap_or(0) / bar * bar;
         let last = notes.iter().map(|n| ticks(n.1)).max().unwrap_or(0);
@@ -355,6 +388,11 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
         let (at, length) = (first as u32, (last - first) as u32);
         let mut track = Track::new(next(), next(), name);
         let id = track.clips[0].id;
+        if drums {
+            let used: BTreeSet<u8> = notes.iter().map(|n| n.2).collect();
+            let pads = used.into_iter().map(Pad::general).collect();
+            track.instrument = Instrument::Drums { pads };
+        }
         let notes = notes.into_iter().map(|(from, to, note, velocity)| {
             let from = ticks(from);
             Note {
@@ -363,11 +401,14 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
                 length: ticks(to).saturating_sub(from).max(1) as u32,
                 note,
                 velocity: f32::from(velocity) / 127.0,
+                pitch: 0,
+                chance: 1.0,
             }
         });
         let mut pattern = Pattern {
             cycle: length.max(SHORTEST_LOOP),
             offset: 0,
+            swing: STRAIGHT,
             notes: notes.collect(),
         };
         pattern.settle();
@@ -406,19 +447,28 @@ mod tests {
     /// Two tracks, the second with a clip that repeats and one that begins part way.
     fn song() -> Song {
         let mut editor = Editor::new(Song::start());
-        let other = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
+        let other = editor
+            .edit(Edit::AddTrack {
+                after: None,
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
         let clip = |track, at, length, offset| NewClip {
             track,
             at,
             length,
             cycle: BAR,
             offset,
+            swing: 50,
             notes: (0..8)
                 .map(|i| NewNote {
                     at: i * 480,
                     length: 480 + i * 7,
                     note: 40 + i as u8 % 3,
                     velocity: (1 + i * 15) as f32 / 127.0,
+                    pitch: 0,
+                    chance: 1.0,
                 })
                 .collect(),
         };
@@ -472,6 +522,8 @@ mod tests {
                 length: 200,
                 note: 60,
                 velocity: 1.0,
+                pitch: 0,
+                chance: 1.0,
             });
         }
         let head = b"MThd\0\0\0\x06\0\x01\0\x02\x03\xc0";

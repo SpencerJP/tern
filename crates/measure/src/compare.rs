@@ -1,9 +1,8 @@
 //! How alike two sounds are: what `analyze` cannot say, because it looks at one.
 
 use serde::Serialize;
-use tern_measure::Report;
 
-use crate::wav::Audio;
+use crate::{Audio, Report, faded, power};
 
 /// Both sounds are brought to this rate, so that slices and bands mean the same for each.
 const RATE: f64 = 48_000.0;
@@ -69,34 +68,40 @@ fn resample(samples: Vec<f64>, rate: f64) -> Vec<f64> {
         .collect()
 }
 
-fn picture(audio: &Audio) -> Picture {
-    let mono: Vec<f64> = audio
-        .left
-        .iter()
-        .zip(&audio.right)
-        .map(|(l, r)| (f64::from(*l) + f64::from(*r)) / 2.0)
-        .collect();
-    let mono = resample(mono, f64::from(audio.rate));
+/// Where a sound starts.
+fn onset(mono: &[f64]) -> usize {
     let peak = mono.iter().fold(0.0f64, |m, s| m.max(s.abs()));
-    // Sounds are lined up where they start, so a late start is not a difference.
-    let onset = mono
-        .iter()
+    mono.iter()
         .position(|s| s.abs() > peak * 0.001)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// Both sounds from where they start, and the first for no longer than the second: a recording that is
+/// cut off does not say what came after. Silence before a sound would also move the stretches that
+/// `Report` measures. Both are at the same rate.
+pub fn aligned(sound: Audio, recording: Audio) -> (Audio, Audio) {
+    let from_start = |mut audio: Audio| {
+        let from = onset(&audio.mono());
+        audio.left.drain(..from);
+        audio.right.drain(..from);
+        audio
+    };
+    let (mut sound, recording) = (from_start(sound), from_start(recording));
+    sound.left.truncate(recording.left.len());
+    sound.right.truncate(recording.right.len());
+    (sound, recording)
+}
+
+fn picture(audio: &Audio) -> Picture {
+    let mono = resample(audio.mono(), f64::from(audio.rate));
+    // Sounds are lined up where they start, so a late start is not a difference.
+    let onset = onset(&mono);
     let edge = |band: usize| 30.0 * (16_000.0f64 / 30.0).powf(band as f64 / BANDS as f64);
     let (mut bands, mut outline) = (Vec::new(), Vec::new());
     for start in (onset..mono.len()).step_by(HOP) {
-        let mut real = vec![0.0; SIZE];
-        for (i, (to, from)) in real.iter_mut().zip(&mono[start..]).enumerate() {
-            let hann = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / SIZE as f64).cos();
-            *to = from * hann;
-        }
+        let real = faded(&mono[start..], SIZE, SIZE);
         let energy = real.iter().map(|s| s * s).sum::<f64>();
-        let mut imaginary = vec![0.0; SIZE];
-        tern_dsp::fft(&mut real, &mut imaginary);
-        let power: Vec<f64> = (0..SIZE / 2)
-            .map(|bin| real[bin] * real[bin] + imaginary[bin] * imaginary[bin])
-            .collect();
+        let power = power(real);
         bands.push(std::array::from_fn(|band| {
             let bin = |hz: f64| (hz * SIZE as f64 / RATE).round() as usize;
             let low = bin(edge(band)).min(SIZE / 2 - 1);
@@ -247,6 +252,38 @@ mod tests {
         let sharp = against(20, 0.01, 116.54);
         assert!((sharp.pitch_semitones.unwrap() - 1.0).abs() < 0.05);
         assert!(sharp.score < 95.0);
+    }
+
+    #[test]
+    fn what_a_recording_leaves_out_is_not_a_difference() {
+        let whole = tone(48_000, 110.0, 20, 0.01, 0.3);
+        let late = |mut audio: Audio, by: usize, length: usize| {
+            for channel in [&mut audio.left, &mut audio.right] {
+                channel.splice(0..0, vec![0.0; by]);
+                channel.truncate(length);
+            }
+            audio
+        };
+        let short = || late(tone(48_000, 110.0, 20, 0.01, 0.3), 700, 20_000);
+        assert!(compare(&whole, &short()).score < 80.0);
+        let (cut, short) = aligned(whole, short());
+        assert_eq!(cut.left.len(), short.left.len());
+        let same = compare(&cut, &short);
+        assert!(same.score > 99.9, "{}", same.to_text());
+        assert!(
+            same.brightness_percent.unwrap().abs() < 0.1,
+            "{}",
+            same.to_text()
+        );
+        // One that is over before the recording is stays as it is.
+        let brief = late(tone(48_000, 110.0, 20, 0.01, 0.3), 0, 9_000);
+        assert!(aligned(brief, short).0.left.len() > 8_900);
+        let none = || Audio {
+            rate: 48_000,
+            left: vec![],
+            right: vec![],
+        };
+        assert!(aligned(none(), none()).0.left.is_empty());
     }
 
     #[test]

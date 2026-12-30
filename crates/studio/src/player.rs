@@ -3,7 +3,7 @@
 //! `render`, `play`, `stop`, `seek` and the setters are safe on the audio thread. What a setter
 //! replaces, it returns, to be freed somewhere else. Adding and removing tracks allocates.
 
-use tern_song::{Id, Moment, Played, TICKS, TempoMap};
+use tern_song::{File, Id, Moment, Pad, Played, TICKS, TempoMap};
 
 use crate::{
     click::Click,
@@ -88,6 +88,21 @@ impl Player {
         }
     }
 
+    /// Call once a track's instrument has been given another sound altogether. The notes that should be
+    /// sounding start again with it, as soon as it is ready.
+    pub fn turn(&mut self, id: Id) {
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) {
+            track.turn();
+        }
+    }
+
+    /// Turns a track up or down past its volume, for comparing sounds.
+    pub fn set_trim(&mut self, id: Id, db: f32) {
+        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == id) {
+            track.set_trim(db);
+        }
+    }
+
     pub fn frozen(&self, id: Id) -> bool {
         self.tracks.iter().any(|t| t.id == id && t.frozen())
     }
@@ -113,6 +128,39 @@ impl Player {
         let track = self.tracks.remove(index);
         self.mix();
         Some(track)
+    }
+
+    fn track(&mut self, id: Id) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// A key struck on a track whose instrument has no editor to take it, or with no velocity let
+    /// go.
+    pub fn key(&mut self, id: Id, note: u8, velocity: f32) {
+        if let Some(track) = self.track(id) {
+            track.key(note, velocity);
+        }
+    }
+
+    /// Changes a drum track's pads, as `Source::set_pads`.
+    pub fn set_pads(&mut self, id: Id, file: &File, pads: &[Pad]) -> Vec<String> {
+        self.track(id).map_or_else(Vec::new, |t| {
+            // A recording of it is of the pads it had.
+            t.thaw();
+            t.instrument().set_pads(file, pads)
+        })
+    }
+
+    /// How many synths are still to be made.
+    pub fn pending(&self) -> usize {
+        self.tracks.iter().map(Track::pending).sum()
+    }
+
+    /// Makes one of them, as `Source::build_next`.
+    pub fn build_next(&mut self) -> Option<Vec<String>> {
+        self.tracks
+            .iter_mut()
+            .find_map(|t| t.instrument().build_next())
     }
 
     /// False if there is no such track.

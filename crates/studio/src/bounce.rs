@@ -1,10 +1,12 @@
 //! Turns a song into a WAV file, faster than it plays, with the player that plays it. A page does
 //! this on a worker, with its own copy of this module: JavaScript writes a song file into
-//! `bounce_input`, calls `bounce_start`, and then `bounce_step` until it gives nothing more.
+//! `bounce_input`, calls `bounce_start`, and then `bounce_step` until it gives nothing more. Instead of a
+//! file it can make a report, or say how like a recording it is, which goes into `bounce_reference`.
 
 use std::cell::RefCell;
 
-use tern_measure::{Meter, MixReport};
+use serde_json::json;
+use tern_measure::{Audio, Meter, MixReport};
 use tern_song::{Clip, File, TICKS, Target, TempoMap};
 
 use crate::{
@@ -21,6 +23,10 @@ const SILENT: f32 = 0.00001;
 pub const BLOCK: usize = 512;
 /// Bars that are measured each by itself.
 const MOST_BARS: u32 = 10_000;
+/// What a reference is at, and so what is compared with it.
+const REFERENCE_RATE: u32 = 48_000;
+/// Frames. The page keeps to 30 seconds.
+const LONGEST_REFERENCE: usize = 60 * REFERENCE_RATE as usize;
 /// Longest input, as for `studio_input`.
 const LONGEST: usize = 1 << 26;
 
@@ -168,6 +174,8 @@ struct Worker {
     samples: Vec<f32>,
     text: Vec<u8>,
     meter: Option<Meter>,
+    /// A recording to compare with, left and right by turns.
+    reference: Vec<f32>,
     /// Pieces of a recording, as `pack` writes them.
     packed: Vec<u8>,
 }
@@ -276,6 +284,80 @@ pub extern "C" fn bounce_measure() -> usize {
         }
         0
     })
+}
+
+/// Makes room for a recording of this many frames at 48 kHz, left and right by turns, and says where
+/// to write it.
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_reference(frames: usize) -> *mut f32 {
+    with(|worker| {
+        worker.reference.clear();
+        worker
+            .reference
+            .resize(frames.min(LONGEST_REFERENCE) * 2, 0.0);
+        worker.reference.as_mut_ptr()
+    })
+}
+
+/// Measures the reference. Returns the length of what it says in `bounce_text`: a `MixReport` with a
+/// part for each second, a `Report`, and whether it may be a mix.
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_hear() -> usize {
+    with(|worker| {
+        let seconds = worker.reference.len() / 2 / REFERENCE_RATE as usize;
+        let ends = (1..=seconds).map(|n| n * REFERENCE_RATE as usize);
+        let mut meter = Meter::new(REFERENCE_RATE.into(), ends.collect());
+        meter.push(&worker.reference);
+        let audio = apart(&worker.reference);
+        let says = json!({
+            "mix": meter.finish(),
+            "sound": audio.measure(),
+            "mixed": tern_measure::mixed(&audio),
+        });
+        worker.text = says.to_string().into_bytes();
+        worker.text.len()
+    })
+}
+
+/// Makes about a second of sound at 48 kHz. Once there is enough, returns the length of what it says
+/// in `bounce_text`: a `Comparison` of the sound with the reference, and whether that may be a mix.
+/// Until then 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn bounce_compare() -> usize {
+    with(|worker| {
+        let Some(bounce) = &mut worker.bounce else {
+            return 0;
+        };
+        // What comes before the first sound does not count, and more than the reference lasts is not
+        // looked at. A slow start may seem to begin later than it does here.
+        let start = worker.samples.iter().position(|s| s.abs() > SILENT);
+        let enough = worker.reference.len() + 2 * REFERENCE_RATE as usize;
+        let more = start.is_none_or(|from| worker.samples.len() - from < enough)
+            && (0..worker.rate as usize / BLOCK).all(|_| bounce.step(BLOCK, &mut worker.samples));
+        if more {
+            return 0;
+        }
+        worker.bounce = None;
+        let (sound, reference) =
+            tern_measure::aligned(apart(&worker.samples), apart(&worker.reference));
+        let says = json!({
+            "comparison": tern_measure::compare(&sound, &reference),
+            "silent": start.is_none(),
+            "mixed": tern_measure::mixed(&reference),
+        });
+        worker.text = says.to_string().into_bytes();
+        worker.text.len()
+    })
+}
+
+/// Two channels from one in which they take turns.
+fn apart(samples: &[f32]) -> Audio {
+    let channel = |n| samples.iter().skip(n).step_by(2).copied().collect();
+    Audio {
+        rate: REFERENCE_RATE,
+        left: channel(0),
+        right: channel(1),
+    }
 }
 
 /// Makes a third of a second or so of a recording. Returns how many bytes of it are at `bounce_packed`, for
@@ -389,6 +471,43 @@ mod tests {
         assert_eq!(report["partsDb"].as_array().unwrap().len(), 1);
         assert!(report["loudness"].is_f64());
         assert_eq!((bounce_measure(), bounce_step()), (0, 0));
+
+        // Compared with a part of itself at another level, it is the same.
+        let (file, _) = File::parse(SONG).unwrap();
+        let ([left, right], _) = crate::render(&file, 48_000.0, BLOCK);
+        let turns = left.iter().zip(&right).skip(1000).take(60_000);
+        let part: Vec<f32> = turns.flat_map(|(l, r)| [l / 2.0, r / 2.0]).collect();
+        let compared = |reference: &[f32]| -> serde_json::Value {
+            bounce_reference(reference.len() / 2);
+            with(|w| w.reference.copy_from_slice(reference));
+            bounce_input(SONG.len());
+            with(|w| w.input.copy_from_slice(SONG.as_bytes()));
+            assert!(bounce_alone(48_000));
+            while bounce_compare() == 0 {}
+            with(|w| serde_json::from_slice(&w.text).unwrap())
+        };
+        let says = compared(&part);
+        let score = says["comparison"]["score"].as_f64().unwrap();
+        assert!(score > 99.9, "{says}");
+        let db = says["comparison"]["level_db"].as_f64().unwrap();
+        assert!((db - 6.02).abs() < 0.01, "{says}");
+        let bright = says["comparison"]["brightness_percent"].as_f64().unwrap();
+        assert!(bright.abs() < 0.01, "{says}");
+        assert_eq!(
+            (&says["silent"], &says["mixed"]),
+            (&false.into(), &false.into())
+        );
+        assert_eq!(bounce_compare(), 0);
+        assert_eq!(compared(&[0.0; 9_600])["comparison"]["score"], 0.0);
+        compared(&[]);
+
+        // Heard by itself, it is what it is.
+        bounce_reference(part.len() / 2);
+        with(|w| w.reference.copy_from_slice(&part));
+        assert!(bounce_hear() > 0);
+        let heard: serde_json::Value = with(|w| serde_json::from_slice(&w.text).unwrap());
+        assert_eq!(heard["sound"]["seconds"], 1.25);
+        assert_eq!(heard["mix"]["partsDb"].as_array().unwrap().len(), 1);
 
         bounce_input(3);
         assert!(!bounce_start(48_000));

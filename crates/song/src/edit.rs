@@ -3,8 +3,9 @@
 
 mod clips;
 mod lanes;
+mod pads;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +15,8 @@ use crate::document::{
     MOST_TRACKS, Note, Pattern, Point, QUIETEST, SHORTEST_LOOP, SLOWEST, Song, Target, Tempo,
     Track,
 };
+use crate::document::{MOST_SWING, STRAIGHT, certain, is_certain, is_unshifted};
+use crate::pads::{Pad, settle_pads};
 pub use clips::{NewClip, Place, Span};
 
 /// The most steps kept for undo.
@@ -29,6 +32,10 @@ pub struct NewNote {
     pub length: u32,
     pub note: u8,
     pub velocity: f32,
+    #[serde(default, skip_serializing_if = "is_unshifted")]
+    pub pitch: i8,
+    #[serde(default = "certain", skip_serializing_if = "is_certain")]
+    pub chance: f32,
 }
 
 /// What a track's row in the mixer says.
@@ -77,6 +84,8 @@ pub enum Edit {
         cycle: u32,
         fill: bool,
     },
+    #[serde(rename = "clip.swing")]
+    SwingClip { clip: Id, swing: u8 },
     /// The tempo from a time on, until the next change.
     #[serde(rename = "tempo.set")]
     SetTempo { at: u32, bpm: f64 },
@@ -88,9 +97,14 @@ pub enum Edit {
     /// The part that repeats.
     #[serde(rename = "loop")]
     Loop { start: u32, end: u32, on: bool },
-    /// A new track with an empty clip, under this one or at the bottom.
+    /// A new track with an empty clip, under this one or at the bottom. It is a drum track if it
+    /// has `pads`, and a synth if not.
     #[serde(rename = "track.add")]
-    AddTrack { after: Option<Id> },
+    AddTrack {
+        after: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pads: Option<Vec<Pad>>,
+    },
     #[serde(rename = "track.remove")]
     RemoveTrack { track: Id },
     /// `to` is its place in the list, from 0. Past the end is the bottom.
@@ -118,10 +132,61 @@ pub enum Edit {
     SetTrack { track: Id, settings: Settings },
     /// Which stored patch a track plays. Not a step to undo: the synth has an undo of its own.
     #[serde(rename = "track.patch")]
-    Patch { track: Id, patch: String },
+    Patch {
+        track: Id,
+        patch: String,
+        /// The note of the pad, on a drum track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pad: Option<u8>,
+    },
     /// What the patch it plays is called. No step to undo either.
     #[serde(rename = "track.preset")]
-    Preset { track: Id, name: String },
+    Preset {
+        track: Id,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pad: Option<u8>,
+    },
+    #[serde(rename = "pad.add")]
+    AddPad { track: Id, pad: Pad },
+    /// The pad on `note` as it is to be, which may be on another note.
+    #[serde(rename = "pad.set")]
+    SetPad { track: Id, note: u8, pad: Pad },
+    #[serde(rename = "pad.remove")]
+    RemovePad { track: Id, note: u8 },
+    /// Every pad of a drum track at once.
+    #[serde(rename = "drums.kit")]
+    Kit { track: Id, pads: Vec<Pad> },
+    /// All the variations of its sound that a track has from now on, and which one it plays. This is
+    /// a step to undo, and gives each as it sounded last.
+    #[serde(rename = "track.variants")]
+    Variants {
+        track: Id,
+        patch: String,
+        variants: Vec<Variant>,
+    },
+}
+
+/// The most variations a track can have.
+const MOST_VARIANTS: usize = 8;
+
+/// A sound that a track can turn to. These are kept beside a song and are no part of it: a file has
+/// only the one in use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Variant {
+    pub name: String,
+    /// The key of its patch.
+    pub patch: String,
+    /// What that is called.
+    #[serde(default)]
+    pub preset: String,
+}
+
+/// What a track can play, and what of that it does.
+#[derive(Debug, Clone, PartialEq)]
+struct Sounds {
+    patch: String,
+    variants: Vec<Variant>,
 }
 
 /// What an edit did, so that it can be done backwards.
@@ -175,6 +240,22 @@ enum Change {
         from: Settings,
         to: Settings,
     },
+    /// The whole list, which is short.
+    Pads {
+        track: Id,
+        from: Vec<Pad>,
+        to: Vec<Pad>,
+    },
+    Swing {
+        clip: Id,
+        from: u8,
+        to: u8,
+    },
+    Sounds {
+        track: Id,
+        from: Sounds,
+        to: Sounds,
+    },
 }
 
 impl Change {
@@ -186,9 +267,45 @@ impl Change {
             Self::Loop { from, to } => from == to,
             Self::Moved { from, to } => from == to,
             Self::Set { from, to, .. } => from == to,
+            Self::Pads { from, to, .. } => from == to,
+            Self::Swing { from, to, .. } => from == to,
+            Self::Sounds { from, to, .. } => from == to,
             Self::Points { out, put, .. } => out == put,
             Self::Added { .. } | Self::Removed { .. } | Self::Lane { .. } => false,
         }
+    }
+
+    /// Moves where this change ends to where `next` does, if both are of one slider. Says whether
+    /// it did.
+    fn take_on(&mut self, next: &Self) -> bool {
+        match (self, next) {
+            (
+                Self::Set { track, to, .. },
+                Self::Set {
+                    track: same,
+                    to: end,
+                    ..
+                },
+            ) if track == same => to.clone_from(end),
+            (
+                Self::Pads { track, to, .. },
+                Self::Pads {
+                    track: same,
+                    to: end,
+                    ..
+                },
+            ) if track == same => to.clone_from(end),
+            (
+                Self::Swing { clip, to, .. },
+                Self::Swing {
+                    clip: same,
+                    to: end,
+                    ..
+                },
+            ) if clip == same => *to = *end,
+            _ => return false,
+        }
+        true
     }
 
     fn reversed(self) -> Self {
@@ -231,6 +348,21 @@ impl Change {
                 from: to,
                 to: from,
             },
+            Self::Pads { track, from, to } => Self::Pads {
+                track,
+                from: to,
+                to: from,
+            },
+            Self::Sounds { track, from, to } => Self::Sounds {
+                track,
+                from: to,
+                to: from,
+            },
+            Self::Swing { clip, from, to } => Self::Swing {
+                clip,
+                from: to,
+                to: from,
+            },
         }
     }
 }
@@ -250,13 +382,40 @@ pub struct Done {
     pub tracks: Vec<Id>,
     /// The tracks whose automation is different now.
     pub lanes: Vec<Id>,
+    /// The tracks that have turned to another variation of their sound.
+    pub sounds: Vec<Id>,
 }
 
 /// A song being worked on. It always keeps the rules a song read from a file does.
 pub struct Editor {
     song: Song,
+    /// By track, which may be one that undo can bring back. What the patches are called can be out
+    /// of date here.
+    variants: BTreeMap<Id, Vec<Variant>>,
+    /// What patches are called, by their keys.
+    called: HashMap<String, String>,
     done: VecDeque<Step>,
     undone: Vec<Step>,
+}
+
+/// Whether a track can have these, playing this one.
+fn check_variants(patch: &str, variants: &[Variant]) -> Result<(), String> {
+    if variants.len() > MOST_VARIANTS {
+        return Err(format!("a track has at most {MOST_VARIANTS} variations"));
+    }
+    if !variants.iter().any(|v| v.patch == patch) {
+        return Err("there is no such variation".into());
+    }
+    let mut seen = HashSet::new();
+    for Variant { name, patch, .. } in variants {
+        if name.is_empty() || patch.is_empty() {
+            return Err("a variation needs a name and a patch".into());
+        }
+        if !seen.insert((0, name.to_lowercase())) || !seen.insert((1, patch.clone())) {
+            return Err(format!("there already is a variation \"{name}\""));
+        }
+    }
+    Ok(())
 }
 
 fn short(name: &str) -> String {
@@ -264,8 +423,7 @@ fn short(name: &str) -> String {
 }
 
 fn check(note: &Note, pattern: &Pattern) -> Result<(), String> {
-    let sound = note.velocity > 0.0 && note.velocity <= 1.0;
-    if note.note > 127 || note.length == 0 || note.end() > LONGEST || !sound {
+    if note.length == 0 || note.end() > LONGEST || !note.sounds() {
         return Err("that is not a note".into());
     }
     if note.at >= pattern.cycle {
@@ -296,9 +454,51 @@ impl Editor {
     pub fn new(song: Song) -> Self {
         Self {
             song,
+            variants: BTreeMap::new(),
+            called: HashMap::new(),
             done: VecDeque::new(),
             undone: Vec::new(),
         }
+    }
+
+    /// Gives a song just opened the variations that were kept beside it, but for those of a track
+    /// that has gone or now plays something else.
+    pub fn recall(&mut self, kept: BTreeMap<Id, Vec<Variant>>) {
+        for (track, variants) in kept {
+            let found = self.song.tracks.iter().find(|t| t.id == track);
+            let Some(Instrument::Tern { patch, .. }) = found.map(|t| &t.instrument) else {
+                continue;
+            };
+            if check_variants(patch, &variants).is_ok() {
+                for v in &variants {
+                    self.called.insert(v.patch.clone(), v.preset.clone());
+                }
+                self.variants.insert(track, variants);
+            }
+        }
+    }
+
+    /// The variations of a track's sound, or none if there is only the one.
+    pub fn variants(&self, track: Id) -> Vec<Variant> {
+        let mut variants = self.variants.get(&track).cloned().unwrap_or_default();
+        for v in &mut variants {
+            if let Some(name) = self.called.get(&v.patch) {
+                v.preset.clone_from(name);
+            }
+        }
+        variants
+    }
+
+    /// The same of every track, to keep beside the song.
+    pub fn all_variants(&self) -> BTreeMap<Id, Vec<Variant>> {
+        let tracks = self.song.tracks.iter().map(|t| (t.id, self.variants(t.id)));
+        tracks.filter(|(_, v)| !v.is_empty()).collect()
+    }
+
+    /// Whether the next thing to undo, and to redo, is a change of variations.
+    pub fn turns(&self) -> (bool, bool) {
+        let turn = |s: Option<&Step>| s.is_some_and(|s| matches!(s.change, Change::Sounds { .. }));
+        (turn(self.done.back()), turn(self.undone.last()))
     }
 
     pub fn song(&self) -> &Song {
@@ -319,12 +519,18 @@ impl Editor {
         place.ok_or_else(|| "there is no such track".into())
     }
 
-    /// Changes what a track plays, also where undo or redo would bring the track back.
+    /// Changes what a track plays, also where undo or redo would bring the track back with the same
+    /// sound.
     fn set_synth(
         &mut self,
         track: Id,
         set: impl Fn(&mut String, &mut String),
     ) -> Result<(), String> {
+        let patch = |t: &Track| match &t.instrument {
+            Instrument::Tern { patch, .. } => Some(patch.clone()),
+            Instrument::Drums { .. } | Instrument::Unknown(_) => None,
+        };
+        let now = self.song.tracks.iter().find(|t| t.id == track).map(patch);
         let steps = self.done.iter_mut().chain(&mut self.undone);
         let kept = steps.filter_map(|step| match &mut step.change {
             Change::Added { track, .. } | Change::Removed { track, .. } => Some(&mut **track),
@@ -333,6 +539,7 @@ impl Editor {
         let mut found = false;
         for t in self.song.tracks.iter_mut().chain(kept) {
             if t.id == track
+                && now.as_ref().is_none_or(|now| *now == patch(t))
                 && let Instrument::Tern { patch, preset } = &mut t.instrument
             {
                 set(patch, preset);
@@ -382,6 +589,8 @@ impl Editor {
                     length: new.length,
                     note: new.note,
                     velocity: new.velocity,
+                    pitch: new.pitch,
+                    chance: new.chance,
                 });
                 let change = self.replace(clip, &HashSet::new(), added.collect())?;
                 self.song.next_id = after;
@@ -446,16 +655,77 @@ impl Editor {
                     to: Some(Cycle { start, end, on }),
                 }
             }
-            Edit::Patch { track, patch } => {
-                self.set_synth(track, |key, _| patch.clone_into(key))?;
+            Edit::Patch { track, patch, pad } => {
+                match pad {
+                    Some(note) => {
+                        self.set_pad_synth(track, note, |key, _| patch.clone_into(key))?;
+                    }
+                    None => {
+                        let variants = self.variants.get(&track);
+                        if variants.is_some_and(|all| all.iter().all(|v| v.patch != patch)) {
+                            return Err("that is none of the track's variations".into());
+                        }
+                        self.set_synth(track, |key, _| patch.clone_into(key))?;
+                    }
+                }
                 return Ok(Done::default());
             }
-            Edit::Preset { track, name } => {
+            Edit::Preset { track, name, pad } => {
                 let name = short(&name);
-                self.set_synth(track, |_, preset| name.clone_into(preset))?;
+                let set = |_: &mut String, preset: &mut String| name.clone_into(preset);
+                match pad {
+                    Some(note) => self.set_pad_synth(track, note, set)?,
+                    None => {
+                        self.set_synth(track, set)?;
+                        let found = self.song.tracks.iter().find(|t| t.id == track);
+                        if let Some(Instrument::Tern { patch, .. }) = found.map(|t| &t.instrument) {
+                            self.called.insert(patch.clone(), name);
+                        }
+                    }
+                }
                 return Ok(Done::default());
             }
-            Edit::AddTrack { after } => {
+            Edit::AddPad { track, pad } => self.add_pad(track, pad)?,
+            Edit::SetPad { track, note, pad } => self.set_pad(track, note, pad)?,
+            Edit::RemovePad { track, note } => self.remove_pad(track, note)?,
+            Edit::Kit { track, pads } => self.set_kit(track, pads)?,
+            Edit::SwingClip { clip, swing } => {
+                if !(STRAIGHT..=MOST_SWING).contains(&swing) {
+                    return Err("that is not a swing".into());
+                }
+                let (_, pattern) = self.pattern(clip).ok_or("there is no such clip")?;
+                Change::Swing {
+                    clip,
+                    from: pattern.swing,
+                    to: swing,
+                }
+            }
+            Edit::Variants {
+                track,
+                patch,
+                mut variants,
+            } => {
+                let at = self.place(track)?;
+                let Instrument::Tern { patch: now, .. } = &self.song.tracks[at].instrument else {
+                    return Err("there is no such synth".into());
+                };
+                for v in &mut variants {
+                    v.name = short(&v.name);
+                }
+                check_variants(&patch, &variants)?;
+                let from = Sounds {
+                    patch: now.clone(),
+                    variants: self.variants(track),
+                };
+                for v in &mut variants {
+                    let known = self.called.entry(v.patch.clone());
+                    let name = known.or_insert_with(|| short(&v.preset));
+                    v.preset.clone_from(name);
+                }
+                let to = Sounds { patch, variants };
+                Change::Sounds { track, from, to }
+            }
+            Edit::AddTrack { after, pads } => {
                 let at = match after {
                     Some(track) => self.place(track)? + 1,
                     None => self.song.tracks.len(),
@@ -465,7 +735,11 @@ impl Editor {
                 }
                 let id = self.song.next_id;
                 let after = id.checked_add(2).ok_or("the song has run out of IDs")?;
-                let track = Box::new(Track::new(id, id + 1, String::new()));
+                let mut track = Box::new(Track::new(id, id + 1, String::new()));
+                if let Some(mut pads) = pads {
+                    settle_pads(&mut pads)?;
+                    track.instrument = Instrument::Drums { pads };
+                }
                 self.song.next_id = after;
                 ids.push(id);
                 Change::Added { at, track }
@@ -508,19 +782,9 @@ impl Editor {
             self.undone.clear();
             // A slider sends every place it passes. Only where it ends is worth keeping.
             if joined
-                && let Change::Set { track, to, .. } = &change
-                && let Some(Step {
-                    change:
-                        Change::Set {
-                            track: same,
-                            to: end,
-                            ..
-                        },
-                    ..
-                }) = self.done.back_mut()
-                && same == track
+                && let Some(last) = self.done.back_mut()
+                && last.change.take_on(&change)
             {
-                end.clone_from(to);
                 return Ok(done);
             }
             if self.done.len() == STEPS {
@@ -666,6 +930,39 @@ impl Editor {
                     (t.mute, t.solo, t.frozen) = (to.mute, to.solo, to.frozen);
                 }
             }
+            Change::Sounds { track, to, .. } => {
+                let mut tracks = self.song.tracks.iter_mut();
+                if let Some(t) = tracks.find(|t| t.id == *track)
+                    && let Instrument::Tern { patch, preset } = &mut t.instrument
+                {
+                    if *patch != to.patch {
+                        done.sounds.push(*track);
+                        patch.clone_from(&to.patch);
+                    }
+                    if let Some(name) = self.called.get(patch) {
+                        preset.clone_from(name);
+                    }
+                }
+                if to.variants.is_empty() {
+                    self.variants.remove(track);
+                } else {
+                    self.variants.insert(*track, to.variants.clone());
+                }
+            }
+            Change::Pads { track, from, to } => {
+                let mut tracks = self.song.tracks.iter_mut();
+                if let Some(t) = tracks.find(|t| t.id == *track)
+                    && let Instrument::Drums { pads: now } = &mut t.instrument
+                {
+                    pads::put(now, from, to);
+                }
+            }
+            Change::Swing { clip, to, .. } => {
+                if let Some((track, pattern)) = self.pattern(*clip) {
+                    pattern.swing = *to;
+                    done.tracks.push(track);
+                }
+            }
         }
     }
 
@@ -696,7 +993,7 @@ impl Editor {
     }
 
     fn changed(mut done: Done) -> Done {
-        for tracks in [&mut done.tracks, &mut done.lanes] {
+        for tracks in [&mut done.tracks, &mut done.lanes, &mut done.sounds] {
             tracks.sort_unstable();
             tracks.dedup();
         }
@@ -726,6 +1023,8 @@ mod tests {
             length,
             note,
             velocity: 0.8,
+            pitch: 0,
+            chance: 1.0,
         }
     }
 
@@ -909,8 +1208,12 @@ mod tests {
             Edit::Patch {
                 track: 9,
                 patch: "a".into(),
+                pad: None,
             },
-            Edit::AddTrack { after: Some(9) },
+            Edit::AddTrack {
+                after: Some(9),
+                pads: None,
+            },
             Edit::RemoveTrack { track: 9 },
             Edit::MoveTrack { track: 9, to: 0 },
             Edit::SetTrack {
@@ -973,6 +1276,7 @@ mod tests {
                     },
                     6 => Edit::AddTrack {
                         after: (dice(2) == 0).then_some(any.id),
+                        pads: None,
                     },
                     7 if any.id != 1 => Edit::RemoveTrack { track: any.id },
                     8 => Edit::MoveTrack {
@@ -1086,12 +1390,19 @@ mod tests {
         let patch = |track, patch: &str| Edit::Patch {
             track,
             patch: patch.into(),
+            pad: None,
         };
         let sound = |editor: &Editor, at: usize| match &editor.song().tracks[at].instrument {
             Instrument::Tern { patch, .. } => patch.clone(),
-            Instrument::Unknown(_) => unreachable!(),
+            _ => unreachable!(),
         };
-        let id = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
+        let id = editor
+            .edit(Edit::AddTrack {
+                after: None,
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
         editor.edit(patch(id, "mine")).unwrap();
         editor.undo();
         assert_eq!(editor.redo().tracks, [id]);
@@ -1102,6 +1413,96 @@ mod tests {
         editor.undo();
         assert_eq!(sound(&editor, 1), "newer");
         assert_eq!(sound(&editor, 0), "factory/Rubber Band");
+    }
+
+    #[test]
+    fn a_track_turns_between_variations_of_its_sound() {
+        let mut editor = editor();
+        let of = |name: &str, patch: &str| Variant {
+            name: name.into(),
+            patch: patch.into(),
+            preset: "Glass Bell".into(),
+        };
+        let turn = |patch: &str, variants: &[Variant]| Edit::Variants {
+            track: 1,
+            patch: patch.into(),
+            variants: variants.to_vec(),
+        };
+        let sound = |editor: &Editor| match &editor.song().tracks[0].instrument {
+            Instrument::Tern { patch, preset } => (patch.clone(), preset.clone()),
+            Instrument::Drums { .. } | Instrument::Unknown(_) => unreachable!(),
+        };
+        let is = |patch: &str, preset: &str| (patch.to_owned(), preset.to_owned());
+        let call = |name: &str| Edit::Preset {
+            track: 1,
+            name: name.into(),
+            pad: None,
+        };
+        let play = |patch: &str| Edit::Patch {
+            track: 1,
+            patch: patch.into(),
+            pad: None,
+        };
+        editor.edit(play("a")).unwrap();
+        editor.edit(call("Glass Bell")).unwrap();
+        let both = [of("A", "a"), of("B", "b")];
+        let file = serde_json::to_string(editor.song()).unwrap();
+        assert_eq!(editor.edit(turn("b", &both)).unwrap().sounds, [1]);
+        assert_eq!(editor.turns(), (true, false));
+        editor.edit(call("Tuned")).unwrap();
+        assert_eq!(sound(&editor), is("b", "Tuned"));
+        // The one in use is all that a file has.
+        let turned = serde_json::to_string(editor.song()).unwrap();
+        let back = turned.replace("Tuned", "Glass Bell");
+        assert_eq!(back.replace("\"b\"", "\"a\""), file);
+
+        assert_eq!(editor.edit(turn("a", &both)).unwrap().sounds, [1]);
+        assert_eq!(sound(&editor), is("a", "Glass Bell"));
+        assert_eq!(editor.variants(1)[1].preset, "Tuned");
+        // To where it is already is no step.
+        let same = turn("a", &editor.variants(1));
+        assert!(editor.edit(same).unwrap().sounds.is_empty());
+        assert_eq!(editor.undo().sounds, [1]);
+        assert_eq!(sound(&editor), is("b", "Tuned"));
+        assert_eq!(editor.redo().sounds, [1]);
+
+        // Dropping the others turns to nothing, and can be undone.
+        let done = editor.edit(turn("a", &both[..1])).unwrap();
+        assert!(done.sounds.is_empty());
+        assert_eq!(editor.variants(1).len(), 1);
+        editor.undo();
+        assert_eq!(editor.variants(1).len(), 2);
+
+        // They are there when the track is brought back, and when the song is opened again.
+        editor.edit(Edit::RemoveTrack { track: 1 }).unwrap();
+        assert!(editor.all_variants().is_empty());
+        editor.undo();
+        let kept = editor.all_variants();
+        assert_eq!(kept[&1].len(), 2);
+        let mut again = Editor::new(editor.song().clone());
+        again.recall(kept.clone());
+        assert_eq!(again.all_variants(), kept);
+        let mut other = Editor::new(Song::start());
+        other.recall(kept);
+        assert!(other.all_variants().is_empty());
+
+        let many: Vec<Variant> = (0..9).map(|i| of(&i.to_string(), &i.to_string())).collect();
+        for (patch, variants) in [
+            ("c", &both[..]),
+            ("a", &[of("A", "a"), of("a", "b")]),
+            ("a", &[of("A", "a"), of("B", "a")]),
+            ("a", &[of(" ", "a")]),
+            ("0", &many),
+            ("a", &[]),
+        ] {
+            assert!(editor.edit(turn(patch, variants)).is_err());
+        }
+        assert!(editor.edit(play("c")).is_err());
+        while editor.can_undo() {
+            editor.undo();
+        }
+        let left = (sound(&editor).0, editor.variants(1).len());
+        assert_eq!(left, ("a".to_owned(), 0));
     }
 
     #[test]
@@ -1138,6 +1539,7 @@ mod tests {
         let preset = |track, name: &str| Edit::Preset {
             track,
             name: name.into(),
+            pad: None,
         };
         let name = |editor: &Editor, at: usize, name: &str| Edit::SetTrack {
             track: editor.song().tracks[at].id,
@@ -1146,8 +1548,20 @@ mod tests {
                 ..settings(&editor.song().tracks[at])
             },
         };
-        let two = editor.edit(Edit::AddTrack { after: None }).unwrap().ids[0];
-        let three = editor.edit(Edit::AddTrack { after: Some(1) }).unwrap().ids[0];
+        let two = editor
+            .edit(Edit::AddTrack {
+                after: None,
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
+        let three = editor
+            .edit(Edit::AddTrack {
+                after: Some(1),
+                pads: None,
+            })
+            .unwrap()
+            .ids[0];
         let numbered = ["Rubber Band", "Rubber Band 3", "Rubber Band 2"];
         assert_eq!(titles(&editor), numbered);
         // The numbers go with the tracks.

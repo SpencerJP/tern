@@ -2,6 +2,7 @@
 // playhead is. It also stands in for the socket that the synth's own parts talk through, a new one
 // for each track they are shown, so those need not know that they are in the studio. See worklet.js.
 
+import { byNote } from "./drums";
 import { listPresets, type Socket, start } from "../connection";
 import { openStorage, type Storage } from "../storage";
 import type { Command, ServerMessage } from "../generated/protocol";
@@ -26,7 +27,8 @@ import {
 
 type FromWorklet =
   | { kind: "presets" | "warnings" | "levels" | "taken"; bytes: Uint8Array<ArrayBuffer> }
-  | { kind: "messages" | "sound"; track: number; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: "messages"; track: number; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: "sound"; track: number; key: string; bytes: Uint8Array<ArrayBuffer> }
   | { kind: "opened" }
   | { kind: "flushed" }
   | ({ kind: "frozen" } & Frozen)
@@ -49,6 +51,8 @@ const PLACES = 64;
 /** How long to wait for the audio thread to hand over the sounds, in case it has stopped. */
 const FLUSH_MS = 1000;
 
+const HUSH_SECONDS = 0.01;
+
 const COMPLAINT_MS = 8000;
 /** How long the sound breaks up before the page says what to do. Once can be anything. */
 const LATE_SECONDS = 3;
@@ -59,6 +63,8 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 let context: AudioContext | undefined;
+/** All that the player makes goes through this. */
+let output: GainNode | undefined;
 let node: AudioWorkletNode | undefined;
 let presets: Storage | undefined;
 let places: Place[] = [];
@@ -71,7 +77,13 @@ const listeners = new Set<() => void>();
 let sounds: Patches = new Map();
 /** Songs the audio thread has yet to open. What it says until then is of the one before. */
 let opening = 0;
-let flushed: (() => void) | undefined;
+/** Those who wait for `flush`, in the order they asked. */
+const flushing: (() => void)[] = [];
+/** Tracks that are to turn to another variation, and the key of the sound they have until then. */
+const leaving = new Map<number, string>();
+const turning = new Set<Promise<void>>();
+/** How far sounds are turned down to be as loud as each other, by their keys, in dB. */
+let trims: ReadonlyMap<string, number> = new Map();
 /** Sounds on their way to the disk. */
 const keeping = new Set<Promise<void>>();
 /** The last answer to "preset.list". Every track has the same ones, and making the list reads every
@@ -337,29 +349,46 @@ export function takePeaks(track: number): [number, number] {
   return found;
 }
 
-/** Keeps a track's sound, and then has the song use it. */
-async function keep(id: number, text: string) {
-  const find = () => song.get()?.info.tracks.find((t) => t.id === id);
-  let key = `track-${id}`;
-  // A file made by hand may have given another track that key.
-  while (song.get()?.info.tracks.some((t) => t.id !== id && t.patch === key)) key += "-";
-  sounds.set(key, text);
+const find = (id: number) => tracksNow().find((t) => t.id === id);
+
+/** Whether a sound is kept under a key that only this track can have. A file made by hand may have
+ * given it to another. */
+const own = (key: string, id: number) =>
+  new RegExp(`^track-${id}(v\\d+)?-*$`).test(key) &&
+  !tracksNow().some((t) => t.id !== id && (t.patch === key || t.variants.some((v) => v.patch === key)));
+
+const changing = new Set<(track: number) => void>();
+
+/** Hears of each track whose sound was changed, or that turned to another. */
+export const hearSounds = (listener: (track: number) => void) => void changing.add(listener);
+
+function tellChanged(id: number) {
   tracksHeard?.sound(id);
+  for (const listener of changing) listener(id);
+}
+
+/** Keeps a track's sound, and then has the song use it. `at` is the key it has had, which may no longer
+ * be the one that the track plays. */
+async function keep(id: number, at: string, text: string) {
+  let key = own(at, id) ? at : `track-${id}`;
+  while (!own(key, id)) key += "-";
+  sounds.set(key, text);
+  tellChanged(id);
   const { id: open } = library.get().now;
   try {
     await keepSound(key, text);
   } finally {
     // Another song may be open by now, whose tracks have the same IDs. And the track may have been
     // removed, too long ago to come back.
-    if (library.get().now.id === open && find() && find()?.patch !== key) {
+    if (key !== at && library.get().now.id === open && find(id)?.patch === at) {
       edit({ type: "track.patch", track: id, patch: key });
     }
   }
 }
 
 /** As `keep`, and `flush` waits for it. */
-function keepSoon(id: number, text: string): Promise<void> {
-  const kept = keep(id, text)
+function keepSoon(id: number, at: string, text: string): Promise<void> {
+  const kept = keep(id, at, text)
     .catch(couldNotSave)
     .finally(() => keeping.delete(kept));
   keeping.add(kept);
@@ -373,11 +402,24 @@ let lastAsked = 2 ** 31;
 /** What answers before there is an audio thread. */
 let silent: Promise<Silent> | undefined;
 
+/** Asks a synth that makes no sound, and keeps what that changed. With `touch`, its sound is kept even
+ * if it did not change. */
+async function askSilent(mute: Silent, info: TrackInfo, command: Command, touch = false) {
+  const sound = sounds.get(info.patch!) ?? info.patch!;
+  const answer = mute.ask(info.id, sound, () => wholeTrack(info), command, touch);
+  if (answer.sound) await keepSoon(info.id, info.patch!, answer.sound);
+  if (answer.presets.length) await presets?.keepPresets(answer.presets).catch(couldNotSave);
+  return answer.reply;
+}
+
+const openMute = async () => (silent ??= openSilent((await keptPresets()).saved));
+
 /** Has a track's synth do or tell something, whether there is sound or not. Throws if it will not.
  * Wait for each before the next. */
 export async function ask(track: number, command: Command): Promise<ServerMessage> {
-  const mute = node ? undefined : await (silent ??= openSilent((await keptPresets()).saved));
-  const info = tracksNow().find((t) => t.id === track);
+  while (turning.size) await Promise.all(turning);
+  const mute = node ? undefined : await openMute();
+  const info = find(track);
   if (!info) throw new Error("that track is gone");
   if (info.patch === null) throw new Error("that track's instrument is from a later version of Tern");
   let reply: ServerMessage;
@@ -391,13 +433,7 @@ export async function ask(track: number, command: Command): Promise<ServerMessag
       }, ANSWER_MS);
       post({ to: "synth", track, bytes: encoder.encode(JSON.stringify({ ...command, seq })) });
     });
-  } else {
-    const sound = sounds.get(info.patch) ?? info.patch;
-    const answer = mute.ask(track, sound, () => wholeTrack(info), command);
-    reply = answer.reply;
-    if (answer.sound) await keepSoon(track, answer.sound);
-    if (answer.presets.length) await presets?.keepPresets(answer.presets).catch(couldNotSave);
-  }
+  } else reply = await askSilent(mute, info, command);
   if (reply.type === "error") throw new Error(reply.message);
   const { type } = command;
   if (type === "preset.load" || type === "preset.save" || type === "patch.rename") {
@@ -443,7 +479,7 @@ function answered(line: string): boolean {
 
 /** Tells the song what a track's preset is called, for those tracks that go by that. */
 function heedPreset(id: number, line: string) {
-  const track = tracksNow().find((t) => t.id === id);
+  const track = find(id);
   // All about a synth is long to read, and comes whenever one is shown.
   const news = line.includes('"type":"patch"');
   if (!track || !(news || (!track.preset && line.includes('"type":"described"')))) return;
@@ -454,7 +490,7 @@ function heedPreset(id: number, line: string) {
 
 function take(message: FromWorklet) {
   if (message.kind === "opened") return void (opening -= 1);
-  if (message.kind === "flushed") return flushed?.();
+  if (message.kind === "flushed") return flushing.shift()?.();
   if (message.kind === "load") return takeLoad(message);
   if (opening && message.kind !== "presets") return;
   if (message.kind === "place") {
@@ -471,7 +507,7 @@ function take(message: FromWorklet) {
   if (message.kind === "taken") return setTaken(new Uint32Array(message.bytes.buffer).subarray(1));
   const text = decoder.decode(message.bytes);
   if (message.kind === "sound") {
-    void keepSoon(message.track, text);
+    void keepSoon(message.track, message.key, text);
   } else if (message.kind === "messages") {
     for (const line of text.split("\n")) {
       if (line.includes('"type":"presets"')) presetList = line;
@@ -486,12 +522,18 @@ function take(message: FromWorklet) {
   }
 }
 
+/** The keys of the patches a track plays, or nothing for an instrument that this version does not
+ * know, which may have one but not say which. */
+export function patchesOf({ patch, pads }: TrackInfo): string[] | undefined {
+  if (pads) return pads.flatMap(({ source }) => (source.kind === "tern" ? [source.patch] : []));
+  return patch === null ? undefined : [patch];
+}
+
 /** A song file with these tracks' patches in it, which is what the audio thread opens. */
-function whole(file: Uint8Array, tracks: readonly TrackInfo[]) {
-  // An instrument that this version does not know may have a patch, but not which.
-  const some = tracks.every((t) => t.patch !== null);
-  const used = some ? new Set(tracks.map((t) => t.patch)) : undefined;
-  const found = [...sounds].flatMap(([key, patch]) =>
+function whole(file: Uint8Array, tracks: readonly TrackInfo[], from: Patches = sounds) {
+  const each = tracks.map(patchesOf);
+  const used = each.every((keys) => keys) ? new Set(each.flatMap((keys) => keys!)) : undefined;
+  const found = [...from].flatMap(([key, patch]) =>
     !used || used.has(key) ? [`${JSON.stringify(key)}:${patch}`] : [],
   );
   // In place of the last brace.
@@ -502,8 +544,12 @@ function whole(file: Uint8Array, tracks: readonly TrackInfo[]) {
   return all;
 }
 
-/** One track of the open song as a file of its own. */
-export const wholeTrack = (track: TrackInfo) => whole(trackFile(track.id), [track]);
+/** One track of the open song as a file of its own, if need be with one of its other sounds. */
+export function wholeTrack(track: TrackInfo, key = track.patch) {
+  const sound = sounds.get(key ?? "");
+  const other = key !== track.patch && track.patch !== null && sound !== undefined;
+  return whole(trackFile(track.id), [track], other ? new Map([[track.patch!, sound]]) : sounds);
+}
 
 const tracksNow = () => song.get()?.info.tracks ?? [];
 
@@ -512,19 +558,87 @@ export const wholeSong = () => whole(songFile(), tracksNow());
 
 /** The patches that the song has now, without those that come with Tern. */
 export const usedSounds = () =>
-  tracksNow().flatMap(({ patch }) => sounds.get(patch ?? "") ?? []);
+  tracksNow().flatMap((t) => (patchesOf(t) ?? []).flatMap((key) => sounds.get(key) ?? []));
 
 /** Has the audio thread hand over sounds that were changed a moment ago, and keeps them. */
 export async function flush() {
   if (node) {
     await new Promise<void>((resolve) => {
-      flushed = resolve;
+      flushing.push(resolve);
       setTimeout(resolve, FLUSH_MS);
       post({ to: "flush" });
     });
   }
   await Promise.all(keeping);
 }
+
+/** Copies the sound that a track has now, for it to have as another. Returns the key of the copy. */
+export async function copySound(id: number): Promise<string> {
+  await flush();
+  const kept = () => {
+    const key = find(id)?.patch;
+    return key && own(key, id) ? sounds.get(key) : undefined;
+  };
+  if (kept() === undefined) {
+    // It came with Tern or in a file, and nobody has changed it yet.
+    const mute = node ? undefined : await openMute();
+    const info = find(id);
+    if (!info?.patch) throw new Error("that track has no sound of this version's");
+    if (mute && !node) await askSilent(mute, info, { type: "preset.list" }, true);
+    else {
+      post({ to: "touch", track: id });
+      await flush();
+    }
+  }
+  const text = kept();
+  if (text === undefined) throw new Error("the sound could not be copied");
+  // One that was dropped can be wanted by undo, so its key is not used again.
+  let number = 2;
+  while (sounds.has(`track-${id}v${number}`) || !own(`track-${id}v${number}`, id)) number += 1;
+  const key = `track-${id}v${number}`;
+  sounds.set(key, text);
+  await keepSound(key, text).catch(couldNotSave);
+  return key;
+}
+
+/** Has a track's synth make the sound that the song has turned it to. What it had is kept first. */
+function turn(id: number, from: string) {
+  tellChanged(id);
+  if (!node || leaving.has(id)) return;
+  leaving.set(id, from);
+  const { opened } = song.get()!;
+  const turned = flush().then(() => {
+    turning.delete(turned);
+    if (song.get()?.opened !== opened) return;
+    const had = leaving.get(id);
+    leaving.delete(id);
+    const key = find(id)?.patch;
+    const text = sounds.get(key ?? "");
+    if (had === undefined || !key || key === had || text === undefined) return;
+    // A copy sounds the same, and need not cut the notes.
+    const bytes = text === sounds.get(had) ? undefined : encoder.encode(text);
+    post({ to: "turn", track: id, key, bytes, trim: trims.get(key) ?? 0 });
+  });
+  turning.add(turned);
+}
+
+/** Settles once every track plays the variation that the song says. */
+export async function turned() {
+  while (turning.size) await Promise.all(turning);
+}
+
+/** Turns sounds down by so many dB each, by their keys, and all others not. It is only heard: no export
+ * has it. */
+export function setTrims(to: ReadonlyMap<string, number>) {
+  trims = to;
+  for (const track of tracksNow()) {
+    // One that is turning gets it as it does.
+    if (!leaving.has(track.id)) sendTrim(track);
+  }
+}
+
+const sendTrim = ({ id, patch }: TrackInfo) =>
+  post({ to: "trim", track: id, trim: trims.get(patch ?? "") ?? 0 });
 
 /** Has other patches while `open` opens the song they belong to, and from then on if it does. */
 export function replaceSounds<T>(patches: Patches, open: () => T): T {
@@ -565,6 +679,19 @@ async function keptPresets() {
   return { saved: (await presets?.read())?.presets ?? [], lost };
 }
 
+/** For what is to be heard past the mixer, once there is sound. */
+export const speakers = () => context;
+
+/** Has the song play on unheard while something else is heard in its place, or not. */
+export function hush(on: boolean) {
+  if (!output || !context) return;
+  const { gain } = output;
+  const { currentTime: now } = context;
+  gain.cancelScheduledValues(now);
+  gain.setValueAtTime(gain.value, now);
+  gain.linearRampToValueAtTime(on ? 0 : 1, now + HUSH_SECONDS);
+}
+
 /** Whether there is sound yet. */
 export const sounding = () => node !== undefined;
 
@@ -591,14 +718,21 @@ export async function startSound() {
     processorOptions: {
       bytes,
       presets: saved.map((pair) => pair.map((s) => encoder.encode(s))),
-      first: { bytes: wholeSong(), tracks: tracks.map((t) => t.id), track: link.track },
+      first: {
+        bytes: wholeSong(),
+        tracks: tracks.map((t) => t.id),
+        keys: tracks.map((t) => t.patch),
+        track: link.track,
+      },
       elsewhere: builder !== undefined,
     },
   });
   node.onprocessorerror = () => complain("the sound stopped; reload the page");
   node.port.onmessage = ({ data }: MessageEvent<FromWorklet>) => take(data);
   if (builder) node.port.postMessage({ to: "builder", port: builder }, [builder]);
-  node.connect(audio.destination);
+  output = new GainNode(audio);
+  node.connect(output).connect(audio.destination);
+  tracks.forEach(sendTrim);
   await resumed;
   context = audio;
   settings.subscribe(prefer);
@@ -625,10 +759,13 @@ function sendWhole(tracks: readonly TrackInfo[]) {
   forgetLanes();
   peaks.clear();
   holding.clear();
+  leaving.clear();
+  trims = new Map();
   const track = song.get()?.track?.id ?? 0;
   if (node) {
     opening += 1;
-    post({ to: "open", bytes: wholeSong(), tracks: tracks.map((t) => t.id), track });
+    const keys = tracks.map((t) => t.patch);
+    post({ to: "open", bytes: wholeSong(), tracks: tracks.map((t) => t.id), keys, track });
     prefer();
   }
   show(track);
@@ -641,7 +778,7 @@ export function followSong() {
     const track = song.get()?.track?.id ?? 0;
     if (track !== link.track) show(track);
   });
-  follow(({ tracks, lanes, info, fresh: other }) => {
+  follow(({ tracks, lanes, sounds: turns, info, fresh: other }) => {
     if (other) {
       sent = info;
       return sendWhole(info.tracks);
@@ -654,8 +791,22 @@ export function followSong() {
       before.delete(id);
       if (!was) {
         fresh.add(id);
-        post({ to: "add", track: id, bytes: wholeTrack(track) });
-      } else if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
+        post({ to: "add", track: id, key: track.patch, bytes: wholeTrack(track) });
+        sendTrim(track);
+        continue;
+      }
+      // The same pads in another order sound the same.
+      const kit = ({ pads }: TrackInfo) => JSON.stringify(pads && byNote(pads));
+      if (kit(track) !== kit(was)) {
+        post({ to: "pads", track: id, bytes: wholeTrack(track) });
+        // A recording of it is of the pads it had.
+        tracksHeard?.sound(id);
+      }
+      if (was.patch !== track.patch) {
+        if (turns.includes(id)) turn(id, was.patch!);
+        else post({ to: "key", track: id, key: track.patch });
+      }
+      if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
         post({ to: "strip", track: id, gain, pan, mute, solo });
         // The player will say the same. Until then the slider would jump back to the lane.
         const moved = [gain !== was.gain_db && "volume", pan !== was.pan && "pan"];

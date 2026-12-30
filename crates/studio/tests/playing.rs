@@ -61,6 +61,7 @@ fn note(at: u32, end: u32, note: u32) -> Played {
         end,
         velocity: 1.0,
         note,
+        pitch: 0,
     }
 }
 

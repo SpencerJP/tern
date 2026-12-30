@@ -12,6 +12,7 @@ type Wasm = {
   studio_keep(name: number): void;
   studio_open(): number;
   studio_receive(track: number, now: number): number;
+  studio_touch(track: number): void;
   studio_flush(track: number): number;
   studio_saves(): number;
 };
@@ -29,8 +30,9 @@ export type Answer = {
 
 export type Silent = {
   /** `sound` is the track's patch, or the key of one that comes with Tern. `file` gives the track as
-   * a song of its own, and is only called if it is not the one that was asked last. */
-  ask(track: number, sound: string, file: () => Uint8Array, command: Command): Answer;
+   * a song of its own, and is only called if it is not the one that was asked last. With `touch`, the
+   * answer has its patch in any case. */
+  ask(track: number, sound: string, file: () => Uint8Array, command: Command, touch?: boolean): Answer;
 };
 
 export async function openSilent(presets: readonly [string, string][]): Promise<Silent> {
@@ -54,7 +56,7 @@ export async function openSilent(presets: readonly [string, string][]): Promise<
   }
   let open: { track: number; sound: string } | undefined;
   return {
-    ask(track, sound, file, command) {
+    ask(track, sound, file, command, touch = false) {
       if (open?.track !== track || open.sound !== sound) {
         give(file());
         wasm.studio_open();
@@ -62,6 +64,7 @@ export async function openSilent(presets: readonly [string, string][]): Promise<
       }
       give(encoder.encode(JSON.stringify({ seq: 0, ...command })));
       const reply = JSON.parse(said(wasm.studio_receive(track, 0))) as ServerMessage;
+      if (touch) wasm.studio_touch(track);
       const saves = said(wasm.studio_saves());
       const changed = said(wasm.studio_flush(track)) || undefined;
       if (changed) open.sound = changed;

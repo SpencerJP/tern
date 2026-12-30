@@ -4,14 +4,15 @@
 //! Notes go out as plain numbers and not JSON, because a song can have thousands of them and they
 //! are read after every edit.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeMap};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Content, Done, Edit, Editor, File, Id, Instrument, Point, Song, Target, Tempo, compile,
-    document::{Cycle, Note},
+    Content, Done, Edit, Editor, File, Id, Instrument, Pad, PadSource, Point, Song, Target, Tempo,
+    Variant, compile,
+    document::{Cycle, Note, STRAIGHT},
     from_midi, lanes_to_bytes, tempos_to_bytes, to_midi,
 };
 
@@ -21,6 +22,8 @@ const LONGEST: usize = 1 << 26;
 #[derive(Default)]
 struct Page {
     editor: Option<Editor>,
+    /// The variations for the song that is opened next.
+    beside: BTreeMap<Id, Vec<Variant>>,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -42,6 +45,8 @@ pub struct SongReply {
     lanes: Vec<Id>,
     /// What will not be as it was in a file just opened.
     warnings: Vec<String>,
+    /// The tracks that have turned to another variation of their sound.
+    sounds: Vec<Id>,
     song: Option<SongInfo>,
 }
 
@@ -58,6 +63,9 @@ pub struct SongInfo {
     tracks: Vec<TrackInfo>,
     undo: bool,
     redo: bool,
+    /// Whether what `undo` and `redo` would do is to change a track's variations.
+    undo_turns: bool,
+    redo_turns: bool,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -76,8 +84,14 @@ pub struct TrackInfo {
     name: String,
     /// The key of its patch, if its instrument is one this version has.
     patch: Option<String>,
+    /// Its pads, if it is a drum track.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pads: Option<Vec<Pad>>,
     /// What that patch is called, as far as the song knows.
     preset: String,
+    /// The variations of its sound, if it has any. The one with its `patch` is in use.
+    variants: Vec<Variant>,
     gain_db: f32,
     pan: f32,
     mute: bool,
@@ -105,6 +119,8 @@ pub struct ClipInfo {
     cycle: u32,
     /// Where in that the clip begins.
     offset: u32,
+    /// As a percentage, from 50, which is none.
+    swing: u8,
 }
 
 /// The types above for the page, written by `cargo xtask gen`.
@@ -113,6 +129,8 @@ pub fn typescript() -> String {
     let types = [
         crate::NewNote::decl(&config),
         Note::decl(&config),
+        Pad::decl(&config),
+        PadSource::decl(&config),
         crate::Settings::decl(&config),
         crate::NewClip::decl(&config),
         crate::Place::decl(&config),
@@ -120,6 +138,7 @@ pub fn typescript() -> String {
         Tempo::decl(&config),
         Target::decl(&config),
         Point::decl(&config),
+        Variant::decl(&config),
         Edit::decl(&config),
         LaneInfo::decl(&config),
         LoopInfo::decl(&config),
@@ -145,12 +164,17 @@ fn info(editor: &Editor) -> SongInfo {
         name: track.name.clone(),
         patch: match &track.instrument {
             Instrument::Tern { patch, .. } => Some(patch.clone()),
-            Instrument::Unknown(_) => None,
+            Instrument::Drums { .. } | Instrument::Unknown(_) => None,
+        },
+        pads: match &track.instrument {
+            Instrument::Drums { pads } => Some(pads.clone()),
+            _ => None,
         },
         preset: match &track.instrument {
             Instrument::Tern { preset, .. } => preset.clone(),
-            Instrument::Unknown(_) => String::new(),
+            Instrument::Drums { .. } | Instrument::Unknown(_) => String::new(),
         },
+        variants: editor.variants(track.id),
         gain_db: track.gain_db,
         pan: track.pan,
         mute: track.mute,
@@ -160,9 +184,9 @@ fn info(editor: &Editor) -> SongInfo {
             .clips
             .iter()
             .map(|clip| {
-                let (cycle, offset) = match &clip.content {
-                    Content::Notes(pattern) => (pattern.cycle, pattern.offset),
-                    Content::Unknown(_) => (0, 0),
+                let (cycle, offset, swing) = match &clip.content {
+                    Content::Notes(pattern) => (pattern.cycle, pattern.offset, pattern.swing),
+                    Content::Unknown(_) => (0, 0, STRAIGHT),
                 };
                 ClipInfo {
                     id: clip.id,
@@ -170,6 +194,7 @@ fn info(editor: &Editor) -> SongInfo {
                     length: clip.length,
                     cycle,
                     offset,
+                    swing,
                 }
             })
             .collect(),
@@ -194,6 +219,8 @@ fn info(editor: &Editor) -> SongInfo {
         tracks: tracks.collect(),
         undo: editor.can_undo(),
         redo: editor.can_redo(),
+        undo_turns: editor.turns().0,
+        redo_turns: editor.turns().1,
     }
 }
 
@@ -209,9 +236,12 @@ impl Page {
 
     /// Opens a song, or says why not and leaves the one there was.
     fn open(&mut self, read: Result<(Song, Vec<String>), String>) -> usize {
+        let beside = std::mem::take(&mut self.beside);
         match read {
             Ok((song, warnings)) => {
-                self.editor = Some(Editor::new(song));
+                let mut editor = Editor::new(song);
+                editor.recall(beside);
+                self.editor = Some(editor);
                 self.reply_with(Ok(Done::default()), warnings)
             }
             Err(error) => self.reply(Err(error)),
@@ -229,6 +259,7 @@ impl Page {
             tracks: done.tracks,
             lanes: done.lanes,
             warnings,
+            sounds: done.sounds,
             song: self.editor.as_ref().map(info),
         };
         self.say(serde_json::to_vec(&reply).unwrap_or_default())
@@ -278,6 +309,24 @@ pub extern "C" fn song_open() -> usize {
     with(|page| {
         let read = File::parse(&String::from_utf8_lossy(&page.input));
         page.open(read.map(|(file, warnings)| (file.song, warnings)))
+    })
+}
+
+/// Takes the variations in the input, as `song_variants` says them, for the song that is opened next.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_beside() {
+    with(|page| page.beside = serde_json::from_slice(&page.input).unwrap_or_default());
+}
+
+/// Says what is to be kept beside the song, as its file does not have that: the variations of each
+/// track's sound. Nothing if there are none.
+#[unsafe(no_mangle)]
+pub extern "C" fn song_variants() -> usize {
+    with(|page| {
+        let all = page.editor.as_ref().map(Editor::all_variants);
+        let some = all.filter(|all| !all.is_empty());
+        let said = some.and_then(|all| serde_json::to_vec(&all).ok());
+        page.say(said.unwrap_or_default())
     })
 }
 
@@ -371,8 +420,8 @@ pub extern "C" fn song_track(track: Id) -> usize {
     })
 }
 
-/// Says a clip's notes by time, each as five 32-bit numbers: ID, start, length, note, and velocity
-/// as a float. They are as heard: none past its loop, and none across the end of it.
+/// Says a clip's notes by time, each as seven 32-bit numbers: ID, start, length, note, velocity as
+/// a float, pitch, and chance as a float. None is past the clip's loop, or across the end of it.
 #[unsafe(no_mangle)]
 pub extern "C" fn song_notes(clip: Id) -> usize {
     with(|page| {
@@ -381,7 +430,16 @@ pub extern "C" fn song_notes(clip: Id) -> usize {
         if let Some(Content::Notes(pattern)) = clip.map(|c| &c.content) {
             for n in pattern.notes.iter().take_while(|n| n.at < pattern.cycle) {
                 let length = n.length.min(pattern.cycle - n.at);
-                for word in [n.id, n.at, length, n.note.into(), n.velocity.to_bits()] {
+                let words = [
+                    n.id,
+                    n.at,
+                    length,
+                    n.note.into(),
+                    n.velocity.to_bits(),
+                    i32::from(n.pitch).cast_unsigned(),
+                    n.chance.to_bits(),
+                ];
+                for word in words {
                     out.extend_from_slice(&word.to_le_bytes());
                 }
             }
@@ -445,7 +503,7 @@ mod tests {
         assert!(reply.contains(r#""ids":[3],"tracks":[1]"#), "{reply}");
         assert!(reply.contains(r#""undo":true"#), "{reply}");
 
-        assert_eq!(song_notes(2), 20);
+        assert_eq!(song_notes(2), 28);
         let len = song_played(1);
         let played = with(|page| Played::from_bytes(&page.output[..len]));
         assert_eq!((played.len(), played[0].at, played[0].end), (1, 480, 720));
@@ -455,7 +513,7 @@ mod tests {
         assert_eq!(song_notes(2), 0);
         give(&file);
         assert!(said(song_open()).contains(r#""error":null"#));
-        assert_eq!(song_notes(2), 20);
+        assert_eq!(song_notes(2), 28);
         give(
             r#"{"type":"lane.add","track":1,"target":{"kind":"param","param":"a.b"},
                 "points":[{"at":5,"value":0.5}]}"#,
@@ -487,11 +545,11 @@ mod tests {
             said(song_open_midi())
                 .contains(r#""error":null,"ids":[],"tracks":[],"lanes":[],"warnings":[]"#)
         );
-        assert_eq!(song_notes(2), 20);
+        assert_eq!(song_notes(2), 28);
         give("nonsense");
         assert!(said(song_open_midi()).contains("not a MIDI file"));
         assert!(said(song_open()).contains("not a song file"));
-        assert_eq!(song_notes(2), 20, "what was open stays");
+        assert_eq!(song_notes(2), 28, "what was open stays");
     }
 
     #[test]

@@ -1,0 +1,311 @@
+{
+ "song": {
+  "format": 3,
+  "next_id": 31,
+  "tempo": [
+   {
+    "at": 0,
+    "bpm": 124
+   }
+  ],
+  "tracks": [
+   {
+    "id": 1,
+    "name": "Sample Floor",
+    "instrument": {
+     "kind": "drums",
+     "pads": [
+      {
+       "note": 36,
+       "name": "Kick",
+       "source": {
+        "kind": "sample",
+        "sound": "kick-deep",
+        "decay": 0.6
+       }
+      },
+      {
+       "note": 37,
+       "name": "Clap",
+       "source": {
+        "kind": "sample",
+        "sound": "clap"
+       }
+      },
+      {
+       "note": 38,
+       "name": "Hat",
+       "gain_db": -9,
+       "choke": 1,
+       "source": {
+        "kind": "sample",
+        "sound": "hat-closed"
+       }
+      },
+      {
+       "note": 39,
+       "name": "Open hat",
+       "gain_db": -9,
+       "choke": 1,
+       "source": {
+        "kind": "sample",
+        "sound": "hat-open"
+       }
+      },
+      {
+       "note": 40,
+       "name": "Cowbell",
+       "gain_db": -14,
+       "pan": 0.3,
+       "source": {
+        "kind": "sample",
+        "sound": "cowbell"
+       }
+      },
+      {
+       "note": 41,
+       "name": "Tom",
+       "gain_db": -8,
+       "pan": -0.3,
+       "source": {
+        "kind": "sample",
+        "sound": "tom-high"
+       }
+      },
+      {
+       "note": 42,
+       "name": "Crash",
+       "gain_db": -12,
+       "source": {
+        "kind": "sample",
+        "sound": "crash"
+       }
+      },
+      {
+       "note": 43,
+       "name": "Bass",
+       "gain_db": -8,
+       "source": {
+        "kind": "tern",
+        "patch": "factory/808 Drop",
+        "preset": "808 Drop",
+        "note": 36
+       }
+      }
+     ]
+    },
+    "clips": [
+     {
+      "id": 2,
+      "at": 0,
+      "length": 15360,
+      "content": {
+       "kind": "notes",
+       "loop": 3840,
+       "notes": [
+        {
+         "id": 3,
+         "at": 0,
+         "length": 240,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 9,
+         "at": 0,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 26,
+         "at": 0,
+         "length": 240,
+         "note": 42,
+         "velocity": 0.9
+        },
+        {
+         "id": 10,
+         "at": 240,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 21,
+         "at": 480,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 27,
+         "at": 480,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9
+        },
+        {
+         "id": 11,
+         "at": 720,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 4,
+         "at": 960,
+         "length": 240,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 7,
+         "at": 960,
+         "length": 240,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 12,
+         "at": 960,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 13,
+         "at": 1200,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 22,
+         "at": 1440,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 28,
+         "at": 1440,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9
+        },
+        {
+         "id": 14,
+         "at": 1680,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 5,
+         "at": 1920,
+         "length": 240,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 15,
+         "at": 1920,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 16,
+         "at": 2160,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 23,
+         "at": 2400,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 29,
+         "at": 2400,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 3
+        },
+        {
+         "id": 17,
+         "at": 2640,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 25,
+         "at": 2640,
+         "length": 240,
+         "note": 40,
+         "velocity": 0.9
+        },
+        {
+         "id": 6,
+         "at": 2880,
+         "length": 240,
+         "note": 36,
+         "velocity": 0.9
+        },
+        {
+         "id": 8,
+         "at": 2880,
+         "length": 240,
+         "note": 37,
+         "velocity": 0.9
+        },
+        {
+         "id": 18,
+         "at": 2880,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 19,
+         "at": 3120,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        },
+        {
+         "id": 24,
+         "at": 3360,
+         "length": 240,
+         "note": 39,
+         "velocity": 0.9
+        },
+        {
+         "id": 30,
+         "at": 3360,
+         "length": 480,
+         "note": 43,
+         "velocity": 0.9,
+         "pitch": 5
+        },
+        {
+         "id": 20,
+         "at": 3600,
+         "length": 240,
+         "note": 38,
+         "velocity": 0.9
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

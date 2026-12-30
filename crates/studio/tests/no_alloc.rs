@@ -59,7 +59,8 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
             "instrument":{"kind":"tern""#,
         );
     let (file, _) = File::parse(&song).unwrap();
-    let mut player = load(&file, 48_000.0).player;
+    let loaded = load(&file, 48_000.0);
+    let (mut player, synths) = (loaded.player, loaded.synths);
     let notes = compile(&file.song.tracks[0]);
     let mut fewer = notes.clone();
     fewer.remove(0);
@@ -108,6 +109,14 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     let old_recording = player.take_spent();
     player.set_strip(1, strip);
     play(&mut player);
+    // What it would be given another sound with is not for the audio thread.
+    FORBIDDEN.with(|f| f.set(false));
+    let (_, other) = tern_session::FACTORY[0];
+    assert!(synths[0].1.load(other).is_ok());
+    FORBIDDEN.with(|f| f.set(true));
+    player.turn(1);
+    player.set_trim(1, -3.0);
+    play(&mut player);
     let mut heard = 0.0f32;
     player.take_peaks(|_, [left, _]| heard = heard.max(left));
     player.stop();
@@ -123,4 +132,65 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     drop(old_tempo);
     assert!(old_recording.is_some());
     assert_eq!(old_lanes.len(), 2);
+}
+
+#[test]
+fn a_drum_track_never_touches_the_heap() {
+    let pad = |note: u8, source: &str| format!(r#"{{"note":{note},"choke":1,"source":{source}}}"#);
+    let pads = [
+        pad(
+            36,
+            r#"{"kind":"sample","sound":"kick-deep","drive":0.5,"tone":900,"decay":0.3}"#,
+        ),
+        pad(37, r#"{"kind":"sample","sound":"crash","start":0.1}"#),
+        pad(
+            38,
+            r#"{"kind":"tern","patch":"factory/Acid Line","note":33}"#,
+        ),
+        pad(
+            39,
+            r#"{"kind":"tern","patch":"factory/Hat Tick","note":72}"#,
+        ),
+    ]
+    .join(",");
+    let notes: Vec<String> = (0u32..64)
+        .map(|i| {
+            format!(
+                r#"{{"id":{},"at":{},"length":200,"note":{},"velocity":0.7,"pitch":{}}}"#,
+                i + 3,
+                i * 30,
+                36 + i % 4,
+                i % 5
+            )
+        })
+        .collect();
+    let song = format!(
+        r#"{{"song":{{"format":3,"tempo":[{{"at":0,"bpm":170}}],"tracks":[{{"id":1,
+        "instrument":{{"kind":"drums","pads":[{pads}]}},"clips":[{{"id":2,"at":0,"length":7680,
+        "content":{{"kind":"notes","loop":1920,"notes":[{}]}}}}]}}]}}}}"#,
+        notes.join(",")
+    );
+    let (file, _) = File::parse(&song).unwrap();
+    let mut player = load(&file, 48_000.0).player;
+    let (mut left, mut right) = (vec![0.0f32; 3000], vec![0.0f32; 3000]);
+    let mut peak = 0.0f32;
+
+    FORBIDDEN.with(|f| f.set(true));
+    let mut play = |player: &mut tern_studio::Player| {
+        for _ in 0..10 {
+            player.render(&mut left, &mut right);
+            peak = left.iter().fold(peak, |m, s| m.max(s.abs()));
+        }
+    };
+    player.play();
+    play(&mut player);
+    player.set_cycle(Some((0, 200)));
+    play(&mut player);
+    player.seek(100);
+    play(&mut player);
+    player.stop();
+    play(&mut player);
+    FORBIDDEN.with(|f| f.set(false));
+
+    assert!(peak > 0.01, "{peak}");
 }

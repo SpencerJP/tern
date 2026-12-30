@@ -1,7 +1,7 @@
 // Which songs there are, which of them is open, and saving that one as it changes.
 
 import { type About, dropPatches, freshId, keepPatch, keepSong, type Patches } from "./files";
-import { songFile } from "./song";
+import { songFile, variantsNow } from "./song";
 
 /** How long after an edit the song is saved. */
 const QUIET_MS = 500;
@@ -58,7 +58,7 @@ export function save(patches?: Patches): Promise<void> {
   forgetChanges();
   const about = { ...state.now, changed: Date.now() };
   library.set({ now: about, songs: [about, ...state.songs.filter((s) => s.id !== about.id)] });
-  writing = keepSong(about, songFile(), patches);
+  writing = keepSong(about, songFile(), variantsNow(), patches);
   // It is asked about again, and then tried again.
   writing.catch(() => {
     dirty = true;
