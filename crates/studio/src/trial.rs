@@ -32,6 +32,9 @@ impl Trial {
         let own = "trial".to_owned();
         let key = match file.song.tracks.first_mut().map(|t| &mut t.instrument) {
             Some(Instrument::Tern { patch, .. }) => std::mem::replace(patch, own.clone()),
+            Some(Instrument::Drums { .. }) => {
+                return Err("a drum track has no one sound to try".into());
+            }
             Some(Instrument::Unknown(_)) => {
                 return Err("this version cannot play that track".into());
             }
