@@ -109,18 +109,20 @@ function Keys({ octave, full }: { octave: number; full: boolean }) {
   return (
     <div className="bed" ref={bed} {...handlers} onContextMenu={(e) => e.preventDefault()}>
       <canvas ref={canvas} aria-hidden="true" />
-      {rows.flatMap((row) => row.keys.map((key) => (
-        <button
-          key={key.note}
-          type="button"
-          tabIndex={-1}
-          data-note={key.note}
-          aria-label={noteName(key.note)}
-          aria-pressed={down.has(key.note - 12 * (octave + 1))}
-          className={key.black ? "black" : "white"}
-          style={shapeOf(row, key)}
-        />
-      )))}
+      <div className="touch">
+        {rows.flatMap((row) => row.keys.map((key) => (
+          <button
+            key={key.note}
+            type="button"
+            tabIndex={-1}
+            data-note={key.note}
+            aria-label={noteName(key.note)}
+            aria-pressed={down.has(key.note - 12 * (octave + 1))}
+            className={key.black ? "black" : "white"}
+            style={shapeOf(row, key)}
+          />
+        )))}
+      </div>
     </div>
   );
 }
