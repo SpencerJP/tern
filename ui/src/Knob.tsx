@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { type Param, type Route, beginEdit, edit, editOnce, endEdit, live, store } from "./connection";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type Param, type Route, store } from "./connection";
 import { clamp, follow } from "./drag";
 import { Glyph } from "./Icon";
 import { Dial } from "./Dial";
+import { Hands } from "./hands";
 import { help } from "./help";
 import { title } from "./layout";
 import { changeRoute, colour, removeRoute } from "./routes";
@@ -38,6 +39,7 @@ export function Control(props: Props) {
 }
 
 export function Switch({ param, label }: Props) {
+  const { editOnce } = useContext(Hands);
   const on = param.value >= 0.5;
   const { ask: _, ...tip } = useTip({ title: param.name, text: help(param.id) });
   return (
@@ -62,6 +64,7 @@ export function Switch({ param, label }: Props) {
  * inside a plugin, because focus goes back to the host.
  */
 function Choices({ param, label }: Props) {
+  const { editOnce } = useContext(Hands);
   const { ask: _, ...tip } = useTip({ title: param.name, text: help(param.id) });
   return (
     <div
@@ -92,6 +95,7 @@ function Choices({ param, label }: Props) {
 
 /** Drag up or down, or use the wheel. Shift is fine control, double-click resets. */
 function Knob({ param, label }: Props) {
+  const { beginEdit, edit, endEdit, editOnce, live } = useContext(Hands);
   /** Travel runs from 0 to 1, and is kept unrounded so stepped knobs can be dragged slowly. */
   const drag = useRef<{ y: number; travel: number; still: number | null } | null>(null);
   const range = param.max - param.min;
