@@ -3,6 +3,7 @@
 //! The plugin, the CLI and (later) the dev host all call `Engine::process`, so what the CLI
 //! renders is what Live plays.
 
+mod fx_unit;
 pub mod modulation;
 mod module;
 pub mod modules;
@@ -15,6 +16,7 @@ mod user_sample;
 mod user_table;
 mod voice;
 
+pub use fx_unit::FxUnit;
 pub use modulation::{LfoShape, ModTable, Point, Route};
 pub use module::{
     BlockCtx, CHUNK, Effect, FxCtx, ModSource, Oscillator, ParamBlock, Playhead, SourceCtx,

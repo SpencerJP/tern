@@ -1,10 +1,11 @@
-//! The effects, in the user's order. The rack does what every effect needs the same way: on and
-//! off without a click, dry/wet mix, and a short dip while the order changes.
+//! The effects, in the user's order, with a short dip while that changes. See `FxUnit` for what is
+//! done around each.
 
 use crate::{
-    module::{CHUNK, Effect, FX_MIX, FX_ON, FxCtx, ParamBlock},
+    fx_unit::FxUnit,
+    module::{CHUNK, FxCtx},
     params::layout,
-    registry::Factory,
+    registry::{Factory, ModuleDesc},
 };
 
 pub const MAX_EFFECTS: usize = 16;
@@ -20,8 +21,7 @@ struct Info {
     /// Such as `distortion`.
     name: &'static str,
     first: usize,
-    len: usize,
-    make: fn() -> Box<dyn Effect>,
+    desc: &'static ModuleDesc,
 }
 
 /// Every effect, in the order a new patch runs them.
@@ -30,13 +30,12 @@ fn effects() -> Vec<Info> {
         .slots
         .iter()
         .filter_map(|slot| match slot.module.factory {
-            Factory::Effect(make, place) => Some((
+            Factory::Effect(_, place) => Some((
                 place,
                 Info {
                     name: slot.prefix.strip_prefix("fx.").unwrap_or(&slot.prefix),
                     first: slot.first,
-                    len: slot.module.params.len(),
-                    make,
+                    desc: slot.module,
                 },
             )),
             _ => None,
@@ -103,9 +102,7 @@ impl FxOrder {
 struct Unit {
     first: usize,
     len: usize,
-    effect: Box<dyn Effect>,
-    /// Has sound inside it that must be cleared before it is used again.
-    used: bool,
+    effect: FxUnit,
 }
 
 pub(crate) struct Rack {
@@ -132,11 +129,12 @@ impl Rack {
         Self {
             units: effects()
                 .into_iter()
-                .map(|info| Unit {
-                    first: info.first,
-                    len: info.len,
-                    effect: (info.make)(),
-                    used: false,
+                .filter_map(|info| {
+                    Some(Unit {
+                        first: info.first,
+                        len: info.desc.params.len(),
+                        effect: FxUnit::new(info.desc)?,
+                    })
                 })
                 .collect(),
             order: FxOrder::default(),
@@ -163,7 +161,6 @@ impl Rack {
     pub fn reset(&mut self) {
         for unit in &mut self.units {
             unit.effect.reset();
-            unit.used = false;
         }
         self.order = self.next.take().unwrap_or(self.order);
         self.fade = 1.0;
@@ -204,14 +201,7 @@ impl Rack {
     pub fn tail_seconds(&self, values: &[f32]) -> f32 {
         self.units
             .iter()
-            .filter(|u| values[u.first + FX_ON] >= 0.5)
-            .map(|u| {
-                let slice = &values[u.first..u.first + u.len];
-                u.effect.tail_seconds(ParamBlock {
-                    start: slice,
-                    end: slice,
-                })
-            })
+            .map(|u| u.effect.tail_seconds(&values[u.first..u.first + u.len]))
             .sum()
     }
 
@@ -249,34 +239,8 @@ impl Rack {
                 continue;
             };
             let range = unit.first..unit.first + unit.len;
-            let (start, end) = (&self.start[range.clone()], &self.end[range]);
-            let wet = |v: &[f32]| v[FX_ON] * v[FX_MIX] / 100.0;
-            if start[FX_ON] == 0.0 && end[FX_ON] == 0.0 {
-                if std::mem::take(&mut unit.used) {
-                    unit.effect.reset();
-                }
-                continue;
-            }
-            unit.used = true;
-            let (mut dry_left, mut dry_right) = ([0.0; CHUNK], [0.0; CHUNK]);
-            dry_left[..len].copy_from_slice(left);
-            dry_right[..len].copy_from_slice(right);
-            unit.effect
-                .process(left, right, ParamBlock { start, end }, &cx);
-            // A broken effect must not take the rest of the sound with it.
-            if !left.iter().chain(right.iter()).all(|s| s.is_finite()) {
-                unit.effect.reset();
-                left.copy_from_slice(&dry_left[..len]);
-                right.copy_from_slice(&dry_right[..len]);
-                continue;
-            }
-            let (from, to) = (wet(start), wet(end));
-            for (out, dry) in [(&mut *left, &dry_left), (&mut *right, &dry_right)] {
-                for (i, sample) in out.iter_mut().enumerate() {
-                    let amount = from + (to - from) * (i + 1) as f32 / len as f32;
-                    *sample = dry[i] + (*sample - dry[i]) * amount;
-                }
-            }
+            let values = [&self.start[range.clone()], &self.end[range]];
+            unit.effect.process(left, right, values, &cx);
         }
 
         let silent_out = left.iter().chain(right.iter()).all(|s| s.abs() < SILENT);
