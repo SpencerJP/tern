@@ -1,7 +1,7 @@
 //! Automation as the audio thread has it. Where a lane is at some moment follows from the song's
 //! position alone, so it is the same wherever playing began.
 
-use tern_engine::{layout, params::Range};
+use tern_engine::{Range, layout};
 use tern_song::{Id, Point, QUIETEST, Target as Named};
 
 /// Samples from one look at the lanes to the next. In between, values move in a straight line.
@@ -9,12 +9,14 @@ pub const STEP: u32 = 32;
 /// How long a jump takes, so that it does not click.
 const JUMP_SECONDS: f64 = 0.005;
 
-/// What a lane moves. A parameter is known by its place in the synth's `layout`.
+/// What a lane moves. A parameter is known by its place in the synth's `layout`, or in its effect's own
+/// list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Volume,
     Pan,
     Param(usize),
+    Effect(Id, usize),
 }
 
 /// The volume at a place on its slider's travel, in dB.
@@ -29,6 +31,8 @@ pub fn pan_at(place: f32) -> f32 {
 pub struct Lane {
     pub id: Id,
     pub target: Target,
+    /// The parameter's.
+    range: Option<Range>,
     /// By time.
     points: Vec<Point>,
     /// For what has no values in between: it holds each until the next.
@@ -61,19 +65,33 @@ pub struct Now<'a> {
 }
 
 impl Lane {
-    /// None if it moves something that this version does not have.
-    pub fn new(lane: &tern_song::Lane) -> Option<Self> {
+    /// None if it moves something that this version does not have. `of` finds a parameter of an effect.
+    pub fn new(
+        lane: &tern_song::Lane,
+        of: impl Fn(Id, &str) -> Option<(usize, Range)>,
+    ) -> Option<Self> {
+        let mut range = None;
         let target = match &lane.target {
             Named::Volume => Target::Volume,
             Named::Pan => Target::Pan,
-            Named::Param { param } => Target::Param(layout().index_of(param)?),
+            Named::Param { param } => {
+                let index = layout().index_of(param)?;
+                range = layout().params.get(index).map(|p| p.desc.range);
+                Target::Param(index)
+            }
+            Named::Effect { effect, param } => {
+                let (index, its) = of(*effect, param)?;
+                range = Some(its);
+                Target::Effect(*effect, index)
+            }
             Named::Unknown(_) => return None,
         };
         Some(Self {
             id: lane.id,
             target,
             points: lane.points.clone(),
-            stepped: range(target).is_some_and(|r| r.is_stepped()),
+            stepped: range.is_some_and(|r| r.is_stepped()),
+            range,
             taken: false,
             wait: 0,
             sent: None,
@@ -84,12 +102,17 @@ impl Lane {
         &self.points
     }
 
-    /// The value it was last sent to in the parameter's own units, if it moves one.
+    /// A place on the travel of what it moves, in that one's own units.
+    pub fn real(&self, place: f32) -> f32 {
+        self.range.map_or(place, |r| r.from_position(place))
+    }
+
+    /// The value it was last sent to in the parameter's own units, if it moves one of the synth's.
     pub fn param(&self) -> Option<(usize, f32)> {
         let Target::Param(index) = self.target else {
             return None;
         };
-        Some((index, range(self.target)?.from_position(self.sent?)))
+        Some((index, self.real(self.sent?)))
     }
 
     /// Where it is at a time, on the control's travel.
@@ -157,32 +180,20 @@ impl Lane {
     }
 }
 
-fn range(target: Target) -> Option<Range> {
-    match target {
-        Target::Param(index) => layout().params.get(index).map(|p| p.desc.range),
-        _ => None,
-    }
-}
-
-/// A place on a parameter's travel in its own units.
-pub fn real(target: Target, place: f32) -> f32 {
-    range(target).map_or(place, |r| r.from_position(place))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn lane(param: &str, points: &[(u32, f32)]) -> Lane {
         let points = points.iter().map(|&(at, value)| Point { at, value });
-        Lane::new(&tern_song::Lane {
+        let lane = tern_song::Lane {
             id: 1,
             target: Named::Param {
                 param: param.into(),
             },
             points: points.collect(),
-        })
-        .unwrap()
+        };
+        Lane::new(&lane, |_, _| None).unwrap()
     }
 
     #[test]
@@ -211,6 +222,6 @@ mod tests {
             },
             points: vec![Point { at: 0, value: 0.0 }],
         };
-        assert!(Lane::new(&unknown).is_none());
+        assert!(Lane::new(&unknown, |_, _| None).is_none());
     }
 }

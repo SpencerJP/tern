@@ -6,6 +6,7 @@ import { title } from "../../../layout";
 import { attempt } from "../../actions";
 import { placeOf } from "../../clips";
 import { Press } from "../../controls";
+import { groupAt } from "../../effects";
 import type { Feature } from "../../feature";
 import { keyOf } from "../../lanes";
 import { backToLanes, hearTouches, takenOver } from "../../player";
@@ -35,7 +36,7 @@ function LanePicker({ row, params }: { row: Row; params: ReadonlyMap<string, Par
   for (const { target } of row.track.lanes) groups.get("Automated")!.push(keyOf(target));
   for (const id of params.keys()) {
     const [first, second] = id.split(".");
-    const slot = title((first === "fx" ? second : first)!);
+    const slot = groupAt(row.track.effects, id) ?? title((first === "fx" ? second : first)!);
     groups.set(slot, [...(groups.get(slot) ?? []), id]);
   }
   const mine = groups.get("Automated")!;

@@ -98,7 +98,7 @@ export type Tempo = { at: number,
  */
 bpm: number, };
 
-export type Target = { "kind": "volume" } | { "kind": "pan" } | { "kind": "param", param: string, };
+export type Target = { "kind": "volume" } | { "kind": "pan" } | { "kind": "param", param: string, } | { "kind": "effect", effect: number, param: string, };
 
 export type Point = { at: number, 
 /**
@@ -106,6 +106,21 @@ export type Point = { at: number,
  * Live, so a sweep of a filter sounds even.
  */
 value: number, };
+
+export type Effect = { id: number, 
+/**
+ * `FX`, or one from a later version, which lets the sound through as it is.
+ */
+kind: string, 
+/**
+ * Which of its kind, such as `compressor`.
+ */
+effect?: string, on: boolean, 
+/**
+ * By their permanent IDs, such as `threshold`, in their own units. All of them, so that a song
+ * stays as it was if what they are at first is ever changed.
+ */
+params?: { [param: string]: number }, };
 
 export type Variant = { name: string, 
 /**
@@ -117,7 +132,7 @@ patch: string,
  */
 preset: string, };
 
-export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "clips.add", clips: Array<NewClip>, } | { "type": "clips.copy", clips: Array<Place>, } | { "type": "clips.move", clips: Array<Place>, } | { "type": "clips.trim", clips: Array<Span>, } | { "type": "clips.split", clips: Array<number>, at: number, } | { "type": "clips.remove", clips: Array<number>, } | { "type": "clip.loop", clip: number, loop: number, fill: boolean, } | { "type": "clip.swing", clip: number, swing: number, } | { "type": "tempo.set", at: number, bpm: number, } | { "type": "tempo.move", from: number, to: number, } | { "type": "tempo.remove", at: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, pads?: Array<Pad> | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "lane.add", track: number, target: Target, points: Array<Point>, } | { "type": "lane.remove", lane: number, } | { "type": "lane.draw", lane: number, start: number, end: number, points: Array<Point>, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, 
+export type Edit = { "type": "notes.add", clip: number, notes: Array<NewNote>, } | { "type": "notes.change", clip: number, notes: Array<Note>, } | { "type": "notes.remove", clip: number, ids: Array<number>, } | { "type": "clips.add", clips: Array<NewClip>, } | { "type": "clips.copy", clips: Array<Place>, } | { "type": "clips.move", clips: Array<Place>, } | { "type": "clips.trim", clips: Array<Span>, } | { "type": "clips.split", clips: Array<number>, at: number, } | { "type": "clips.remove", clips: Array<number>, } | { "type": "clip.loop", clip: number, loop: number, fill: boolean, } | { "type": "clip.swing", clip: number, swing: number, } | { "type": "tempo.set", at: number, bpm: number, } | { "type": "tempo.move", from: number, to: number, } | { "type": "tempo.remove", at: number, } | { "type": "loop", start: number, end: number, on: boolean, } | { "type": "track.add", after: number | null, pads?: Array<Pad> | null, } | { "type": "track.remove", track: number, } | { "type": "track.move", track: number, to: number, } | { "type": "lane.add", track: number, target: Target, points: Array<Point>, } | { "type": "lane.remove", lane: number, } | { "type": "lane.draw", lane: number, start: number, end: number, points: Array<Point>, } | { "type": "effect.add", track: number, effect: string, params: { [param: string]: number }, at?: number | null, } | { "type": "effect.set", effect: number, on?: boolean | null, params: { [param: string]: number }, } | { "type": "effect.move", effect: number, to: number, } | { "type": "effect.remove", effect: number, } | { "type": "track.set", track: number, settings: Settings, } | { "type": "track.patch", track: number, patch: string, 
 /**
  * The note of the pad, on a drum track.
  */
@@ -165,7 +180,11 @@ preset: string,
 /**
  * The variations of its sound, if it has any. The one with its `patch` is in use.
  */
-variants: Array<Variant>, gain_db: number, pan: number, mute: boolean, solo: boolean, frozen: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, };
+variants: Array<Variant>, gain_db: number, pan: number, mute: boolean, solo: boolean, frozen: boolean, clips: Array<ClipInfo>, lanes: Array<LaneInfo>, 
+/**
+ * What its sound goes through, in this order.
+ */
+effects: Array<Effect>, };
 
 export type SongInfo = { 
 /**

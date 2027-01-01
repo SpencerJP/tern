@@ -9,13 +9,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::pads::{MOST_TUNE, Pad, PadSource, settle_pads};
+use crate::{
+    effects::{Effect, settle_effects},
+    pads::{MOST_TUNE, Pad, PadSource, settle_pads},
+};
 
 /// Ticks in a quarter note. It divides evenly into triplets and 128th notes.
 pub const TICKS: u32 = 960;
 /// The version this code writes. A later one is refused, as saving it again would lose whatever
-/// this code does not know of. 2 added automation and tempo changes, and all of 1 is still read.
-pub const FORMAT: u32 = 3;
+/// this code does not know of. 2 added automation and tempo changes, 3 drums and 4 effects. All of
+/// those before are still read.
+pub const FORMAT: u32 = 4;
 /// The latest a song can reach: more than a day at 120 beats a minute.
 pub const LONGEST: u32 = 1 << 28;
 /// The shortest loop, a 128th note. Shorter ones would only buzz.
@@ -58,6 +62,9 @@ pub struct Song {
     pub cycle: Option<Cycle>,
     #[serde(default)]
     pub tracks: Vec<Track>,
+    /// Those that the whole mix goes through. Kept for a version that plays them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
@@ -109,6 +116,9 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frozen: bool,
     pub instrument: Instrument,
+    /// What its sound goes through before its volume, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
     /// By time, never overlapping.
     #[serde(default)]
     pub clips: Vec<Clip>,
@@ -137,6 +147,8 @@ pub enum Target {
     Pan,
     /// One of the synth's, by its permanent ID.
     Param { param: String },
+    /// One of a parameter of one of the track's effects, as the effect calls it. `on` is one too.
+    Effect { effect: Id, param: String },
     /// As for instruments.
     #[serde(untagged)]
     #[ts(skip)]
@@ -319,6 +331,7 @@ impl Song {
                 on: true,
             }),
             tracks: vec![Track::new(1, 2, String::new())],
+            effects: Vec::new(),
         }
     }
 
@@ -394,6 +407,13 @@ impl Song {
         for track in &mut self.tracks {
             track.settle(&mut ids, &mut warnings)?;
         }
+        settle_effects(&mut self.effects, &mut warnings)?;
+        for effect in &self.effects {
+            ids.add(effect.id)?;
+        }
+        if !self.effects.is_empty() {
+            warnings.push("effects on the whole mix need a newer version of Tern".into());
+        }
         self.next_id = self.next_id.max(ids.highest.saturating_add(1));
         Ok(warnings)
     }
@@ -465,6 +485,7 @@ impl Track {
                 patch: "factory/Rubber Band".into(),
                 preset: "Rubber Band".into(),
             },
+            effects: Vec::new(),
             clips: vec![clip],
             lanes: Vec::new(),
         }
@@ -497,6 +518,10 @@ impl Track {
                 warnings.push(unknown(value, &known, "instrument", "is silent")?);
             }
         }
+        settle_effects(&mut self.effects, warnings)?;
+        for effect in &self.effects {
+            ids.add(effect.id)?;
+        }
         for clip in &mut self.clips {
             ids.add(clip.id)?;
             if clip.length == 0 || clip.end() > LONGEST {
@@ -523,7 +548,7 @@ impl Track {
         for lane in &mut self.lanes {
             ids.add(lane.id)?;
             if let Target::Unknown(value) = &lane.target {
-                let known = ["volume", "pan", "param"];
+                let known = ["volume", "pan", "param", "effect"];
                 warnings.push(unknown(value, &known, "automation", "does nothing")?);
             }
             if lane.points.len() > MOST_POINTS || lane.points.iter().any(|p| p.at > LONGEST) {
@@ -535,6 +560,17 @@ impl Track {
             settle_points(&mut lane.points);
         }
         self.lanes.retain(|l| !l.points.is_empty());
+        let effects = &self.effects;
+        self.lanes.retain(|lane| {
+            let Target::Effect { effect, .. } = lane.target else {
+                return true;
+            };
+            let there = effects.iter().any(|e| e.id == effect);
+            if !there {
+                warnings.push("automation of an effect that is not there was left out".into());
+            }
+            there
+        });
         for i in (1..self.lanes.len()).rev() {
             let (before, after) = self.lanes.split_at(i);
             if before.iter().any(|l| l.target == after[0].target) {
@@ -589,20 +625,24 @@ impl Pattern {
 mod tests {
     use super::*;
 
-    const SONG: &str = r#"{"song":{"format":3,"next_id":12,
+    const SONG: &str = r#"{"song":{"format":4,"next_id":15,
         "tempo":[{"at":0,"bpm":128.0},{"at":960,"bpm":90.0}],
         "meter":[{"at":0,"beats":4,"unit":4}],"loop":{"start":0,"end":3840,"on":true},"tracks":[
         {"id":1,"name":"Bass","gain_db":-3.0,"pan":0.5,"mute":false,"solo":false,
-         "instrument":{"kind":"tern","patch":"a"},"clips":[{"id":2,"at":0,"length":7680,
+         "instrument":{"kind":"tern","patch":"a"},"effects":[
+         {"id":12,"kind":"fx","effect":"compressor","on":false,"params":{"ratio":6.0,"threshold":-30.5},
+          "key":{"track":5}},{"id":13,"kind":"shaper","on":true,"curve":[1,2]}],
+         "clips":[{"id":2,"at":0,"length":7680,
          "content":{"kind":"notes","loop":3840,"offset":0,"notes":[
          {"id":3,"at":0,"length":480,"note":36,"velocity":0.8},
          {"id":4,"at":960,"length":480,"note":38,"velocity":0.5}]}}],"lanes":[
          {"id":7,"target":{"kind":"volume"},"points":[{"at":0,"value":0.5},{"at":0,"value":0.75}]},
          {"id":8,"target":{"kind":"param","param":"filter1.cutoff"},"points":[{"at":9,"value":1.0}]},
-         {"id":9,"target":{"kind":"swing"},"points":[{"at":0,"value":0.25}]}]},
+         {"id":9,"target":{"kind":"swing"},"points":[{"at":0,"value":0.25}]},
+         {"id":10,"target":{"kind":"effect","effect":12,"param":"ratio"},"points":[{"at":0,"value":0.5}]}]},
         {"id":5,"name":"Later","gain_db":0.0,"pan":0.0,"mute":false,"solo":false,"frozen":true,
          "instrument":{"kind":"sampler","slices":[1,2]},"clips":[{"id":6,"at":0,"length":960,
-         "content":{"kind":"audio","file":"x"}}]}]},"patches":{"a":{"format":1}}}"#;
+         "content":{"kind":"audio","file":"x"}}]}],"effects":[{"id":14,"kind":"fx","effect":"eq","on":true}]},"patches":{"a":{"format":1}}}"#;
 
     fn notes(list: &[(u32, u32, u8)]) -> Pattern {
         let notes = list.iter().zip(1..);
@@ -629,7 +669,7 @@ mod tests {
     #[test]
     fn a_file_comes_back_the_same_with_what_it_does_not_know() {
         let (file, warnings) = File::parse(SONG).unwrap();
-        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
         let text = file.to_json();
         assert_eq!(File::parse(&text).unwrap().0, file);
         let same: Value = serde_json::from_str(SONG).unwrap();
@@ -662,8 +702,8 @@ mod tests {
     #[test]
     fn a_wrong_file_is_refused() {
         for (from, to) in [
-            (r#""format":3,"next"#, r#""format":0,"next"#),
-            (r#""format":3,"next"#, r#""format":4,"next"#),
+            (r#""format":4,"next"#, r#""format":0,"next"#),
+            (r#""format":4,"next"#, r#""format":5,"next"#),
             (r#""bpm":128.0"#, r#""bpm":null"#),
             (r#"{"at":0,"bpm":128.0},{"at":960,"bpm":90.0}"#, ""),
             (r#"{"at":0,"bpm":128.0},"#, ""),
@@ -681,6 +721,10 @@ mod tests {
             (r#""patch":"a""#, r#""patch":3"#),
             (r#""kind":"notes""#, r#""kind":"notes","notes":3"#),
             (r#""param":"filter1.cutoff""#, r#""param":3"#),
+            (r#""effect":"compressor""#, r#""effect":"""#),
+            (r#""threshold":-30.5"#, r#""threshold":"loud""#),
+            (r#""id":13"#, r#""id":12"#),
+            (r#""id":14"#, r#""id":12"#),
             (r#""id":7"#, r#""id":8"#),
             (r#""at":9,"value""#, r#""at":4294967295,"value""#),
         ] {
@@ -696,12 +740,22 @@ mod tests {
             .replace("128.0", "5000")
             .replace("-3.0", "1e99")
             .replace(r#""value":1.0"#, r#""value":7"#)
-            .replace(r#""next_id":12"#, r#""next_id":2"#);
+            .replace(r#""threshold":-30.5"#, r#""threshold":1e99"#)
+            .replace(r#""next_id":15"#, r#""next_id":2"#);
         let (file, _) = File::parse(&text).unwrap();
         assert_eq!(file.song.tempo[0].bpm, FASTEST);
         assert_eq!(file.song.tracks[0].gain_db, LOUDEST);
         assert_eq!(file.song.tracks[0].lanes[1].points[0].value, 1.0);
-        assert_eq!(file.song.next_id, 10);
+        assert_eq!(file.song.next_id, 15);
+        let params = &file.song.tracks[0].effects[0].params;
+        assert_eq!(params.keys().collect::<Vec<_>>(), ["ratio"]);
+    }
+
+    #[test]
+    fn automation_goes_with_its_effect() {
+        let text = SONG.replace(r#""effect":12,"param""#, r#""effect":14,"param""#);
+        let (file, warnings) = File::parse(&text).unwrap();
+        assert_eq!((warnings.len(), file.song.tracks[0].lanes.len()), (7, 3));
     }
 
     #[test]
@@ -729,7 +783,7 @@ mod tests {
         let (file, warnings) = File::parse(&text).unwrap();
         assert!(warnings.iter().any(|w| w.contains("twice")), "{warnings:?}");
         let lanes = &file.song.tracks[0].lanes;
-        assert_eq!(lanes.iter().map(|l| l.id).collect::<Vec<_>>(), [7, 8]);
+        assert_eq!(lanes.iter().map(|l| l.id).collect::<Vec<_>>(), [7, 8, 10]);
         let points: Vec<_> = lanes[1].points.iter().map(|p| (p.at, p.value)).collect();
         assert_eq!(points, [(5, 0.1), (9, 1.0), (9, 0.3), (20, 0.4)]);
         let tempo: Vec<_> = file.song.tempo.iter().map(|t| (t.at, t.bpm)).collect();

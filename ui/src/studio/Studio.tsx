@@ -15,6 +15,7 @@ import { Header } from "./Header";
 import { Rest } from "./Menu";
 import { complaints, mark, toggle } from "./player";
 import { record, recording } from "./record";
+import { useLink } from "./links";
 import { Place } from "./Place";
 import { describe, Roll } from "./Roll";
 import { broad, roomy, tall, touched } from "./screen";
@@ -375,8 +376,11 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
       </div>
     </>
   );
+  const link = useLink(track);
   const sound =
-    track && other ? (
+    link !== undefined ? (
+      <Place name="link" track={track} />
+    ) : track && other ? (
       <other.Sound key={`${opened} ${track.id}`} track={track} />
     ) : track && track.patch !== null ? (
       <div
@@ -395,7 +399,7 @@ export function Studio({ onStart }: { onStart: () => Promise<void> }) {
   return (
     <>
       {/* Nothing behind the cover is to take the focus. */}
-      <div className="studio" data-view={view} data-synth={view === "sound" && !other} inert={!connected}>
+      <div className="studio" data-view={view} data-synth={view === "sound" && !other && link === undefined} inert={!connected}>
         <Header info={info} track={track} view={view} views={views} setView={setView} />
         {complaint || error ? (
           <p className="toast error" role="alert">

@@ -4,7 +4,7 @@ use tern_song::{File, Tempo, TempoMap, compile};
 use tern_studio::{
     Player, Strip,
     bounce::{BLOCK, Bounce},
-    lanes, load,
+    load,
     recording::{PIECE, Recording, pack},
 };
 
@@ -119,7 +119,8 @@ fn whatever_changes_its_sound_thaws_it() {
         solo: false,
     };
     player.set_strip(1, strip);
-    player.swap_lanes(1, lanes(&track.lanes[..1]).0);
+    let fewer = player.read_lanes(1, &track.lanes[..1]).0;
+    player.swap_lanes(1, fewer);
     player.set_cycle(Some((0, 960)));
     assert!(player.frozen(1) && player.take_spent().is_none());
 

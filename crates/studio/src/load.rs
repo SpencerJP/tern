@@ -11,7 +11,6 @@ use tern_song::{File, Id, Instrument, TempoMap, compile};
 use crate::{
     bounce::Bounce,
     drums::{Drums, Sounds},
-    lane::Lane,
     player::Player,
     track::{Silence, Source, Strip},
 };
@@ -73,7 +72,7 @@ pub fn add(
     add_with(player, file, rate, elsewhere, sounds, false)
 }
 
-/// As `add`. With `later`, what an instrument makes in pieces is left to be made one at a time, with
+/// As `add`. With `later`, what an instrument or an effect makes in pieces is left to be made one at a time, with
 /// `Player::build_next`: the synths of a whole kit take long enough to be heard as a gap.
 pub(crate) fn add_with(
     player: &mut Player,
@@ -119,27 +118,16 @@ pub(crate) fn add_with(
             Instrument::Unknown(_) => player.add_track(track.id, Box::new(Silence), strip),
         }
         player.swap_notes(track.id, compile(track));
-        let (lanes, more) = lanes(&track.lanes);
-        warnings.extend(more.iter().map(|w| format!("{}: {w}", track.title())));
+        let mut found = player.set_effects(track.id, &track.effects);
+        while !later && let Some(more) = player.build_next() {
+            found.extend(more);
+        }
+        let (lanes, more) = player.read_lanes(track.id, &track.lanes);
+        found.extend(more);
+        warnings.extend(found.iter().map(|w| format!("{}: {w}", track.title())));
         player.swap_lanes(track.id, lanes);
     }
     (synths, warnings)
-}
-
-/// Lanes as the player has them, and a warning for each that it cannot follow.
-pub fn lanes(lanes: &[tern_song::Lane]) -> (Vec<Lane>, Vec<String>) {
-    let (mut found, mut warnings) = (Vec::new(), Vec::new());
-    for lane in lanes {
-        match (Lane::new(lane), &lane.target) {
-            (Some(lane), _) => found.push(lane),
-            (None, tern_song::Target::Param { param }) => {
-                warnings.push(format!("there is no knob \"{param}\" to automate"));
-            }
-            // The song has said so.
-            _ => {}
-        }
-    }
-    (found, warnings)
 }
 
 /// The whole song once, whatever its loop, and then what still rings. Returns the left and right

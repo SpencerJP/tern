@@ -334,9 +334,9 @@ fn what_is_as_usual_is_not_written() {
     for key in ["pitch", "chance", "swing", "choke"] {
         assert!(!text.contains(key), "{key} in {text}");
     }
-    assert!(text.contains(r#""format":3"#), "{text}");
+    assert!(text.contains(r#""format":4"#), "{text}");
     // An older song is brought up to date, and says nothing of it.
-    let old = text.replace(r#""format":3"#, r#""format":2"#);
+    let old = text.replace(r#""format":4"#, r#""format":2"#);
     let (again, warnings) = File::parse(&old).unwrap();
     assert_eq!((again.to_json(), warnings.len()), (text, 0));
 }

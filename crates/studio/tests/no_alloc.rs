@@ -66,7 +66,7 @@ fn playing_seeking_looping_and_editing_never_touch_the_heap() {
     fewer.remove(0);
     let tempos = [(0, 90.0), (300, 140.0)].map(|(at, bpm)| tern_song::Tempo { at, bpm });
     let slower = TempoMap::new(&tempos);
-    let fewer_lanes = tern_studio::lanes(&file.song.tracks[0].lanes[1..]).0;
+    let fewer_lanes = player.read_lanes(1, &file.song.tracks[0].lanes[1..]).0;
     let (mut bytes, mut recording) = (Vec::new(), Recording::default());
     pack(&[0.1; PIECE * 2], &mut bytes);
     assert!(recording.take(&bytes));
@@ -192,5 +192,68 @@ fn a_drum_track_never_touches_the_heap() {
     play(&mut player);
     FORBIDDEN.with(|f| f.set(false));
 
+    assert!(peak > 0.01, "{peak}");
+}
+
+/// Every effect there is, with automation on all of them, while they are changed between blocks.
+#[test]
+fn a_track_with_effects_never_touches_the_heap() {
+    let modules = tern_engine::registry::all().filter_map(|m| m.id.strip_prefix("fx."));
+    let names: Vec<&str> = modules.collect();
+    let effects: Vec<String> = (20u32..)
+        .zip(&names)
+        .map(|(id, name)| {
+            format!(r#"{{"id":{id},"kind":"fx","effect":"{name}","params":{{"mix":50}}}}"#)
+        })
+        .collect();
+    let lanes: Vec<String> = (20..20 + names.len() as u32)
+        .map(|id| {
+            format!(
+                r#"{{"id":{},"target":{{"kind":"effect","effect":{id},"param":"mix"}},
+                "points":[{{"at":0,"value":0.1}},{{"at":480,"value":0.9}}]}}"#,
+                id + 50
+            )
+        })
+        .collect();
+    let song = format!(
+        r#"{{"song":{{"format":4,"tempo":[{{"at":0,"bpm":170}},{{"at":300,"bpm":90}}],"tracks":[{{"id":1,
+        "instrument":{{"kind":"tern","patch":"factory/Reese Wall"}},"effects":[{}],"lanes":[{}],
+        "clips":[{{"id":2,"at":0,"length":7680,"content":{{"kind":"notes","loop":480,"notes":[
+         {{"id":3,"at":0,"length":400,"note":36,"velocity":1}}]}}}}]}}]}}}}"#,
+        effects.join(","),
+        lanes.join(",")
+    );
+    let (file, _) = File::parse(&song).unwrap();
+    let mut player = load(&file, 48_000.0).player;
+    let mut effects = file.song.tracks[0].effects.clone();
+    let (mut left, mut right) = (vec![0.0f32; 3000], vec![0.0f32; 3000]);
+    let mut peak = 0.0f32;
+    let mut play = |player: &mut tern_studio::Player| {
+        FORBIDDEN.with(|f| f.set(true));
+        for _ in 0..4 {
+            player.render(&mut left, &mut right);
+            peak = left.iter().fold(peak, |m, s| m.max(s.abs()));
+        }
+        FORBIDDEN.with(|f| f.set(false));
+    };
+    player.play();
+    player.set_cycle(Some((0, 40)));
+    play(&mut player);
+    effects.reverse();
+    player.set_effects(1, &effects);
+    play(&mut player);
+    effects[0].params.insert("mix".into(), 10.0);
+    player.set_effects(1, &effects);
+    play(&mut player);
+    let gone = effects.split_off(4);
+    player.set_effects(1, &effects);
+    play(&mut player);
+    effects.extend(gone);
+    player.set_effects(1, &effects);
+    while player.build_next().is_some() {
+        play(&mut player);
+    }
+    player.set_effects(1, &[]);
+    play(&mut player);
     assert!(peak > 0.01, "{peak}");
 }

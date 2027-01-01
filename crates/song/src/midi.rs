@@ -432,6 +432,7 @@ pub fn from_midi(file: &[u8]) -> Result<(Song, Vec<String>), String> {
             on: false,
         }),
         tracks,
+        effects: Vec::new(),
     };
     warnings.extend(song.settle()?);
     Ok((song, warnings))

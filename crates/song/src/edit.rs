@@ -2,6 +2,7 @@
 //! in, so its size depends on the edit and not on the song.
 
 mod clips;
+mod effects;
 mod lanes;
 mod pads;
 
@@ -128,6 +129,31 @@ pub enum Edit {
         end: u32,
         points: Vec<Point>,
     },
+    /// Puts one at a place in a track's effects, from 0, or after them. `params` are all it has.
+    #[serde(rename = "effect.add")]
+    AddEffect {
+        track: Id,
+        effect: String,
+        #[ts(type = "{ [param: string]: number }")]
+        params: BTreeMap<String, f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u32>,
+    },
+    /// Turns some of its knobs, and leaves the others.
+    #[serde(rename = "effect.set")]
+    SetEffect {
+        effect: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+        #[serde(default)]
+        #[ts(type = "{ [param: string]: number }")]
+        params: BTreeMap<String, f32>,
+    },
+    #[serde(rename = "effect.move")]
+    MoveEffect { effect: Id, to: u32 },
+    /// Its automation goes with it.
+    #[serde(rename = "effect.remove")]
+    RemoveEffect { effect: Id },
     #[serde(rename = "track.set")]
     SetTrack { track: Id, settings: Settings },
     /// Which stored patch a track plays. Not a step to undo: the synth has an undo of its own.
@@ -246,6 +272,12 @@ enum Change {
         from: Vec<Pad>,
         to: Vec<Pad>,
     },
+    /// The whole list, which is short.
+    Effects {
+        track: Id,
+        from: effects::Row,
+        to: effects::Row,
+    },
     Swing {
         clip: Id,
         from: u8,
@@ -268,6 +300,7 @@ impl Change {
             Self::Moved { from, to } => from == to,
             Self::Set { from, to, .. } => from == to,
             Self::Pads { from, to, .. } => from == to,
+            Self::Effects { from, to, .. } => from == to,
             Self::Swing { from, to, .. } => from == to,
             Self::Sounds { from, to, .. } => from == to,
             Self::Points { out, put, .. } => out == put,
@@ -295,6 +328,14 @@ impl Change {
                     ..
                 },
             ) if track == same => to.clone_from(end),
+            (
+                Self::Effects { track, to, .. },
+                Self::Effects {
+                    track: same,
+                    to: end,
+                    ..
+                },
+            ) if track == same && to.lanes.is_none() && end.lanes.is_none() => to.clone_from(end),
             (
                 Self::Swing { clip, to, .. },
                 Self::Swing {
@@ -354,6 +395,11 @@ impl Change {
                 to: from,
             },
             Self::Sounds { track, from, to } => Self::Sounds {
+                track,
+                from: to,
+                to: from,
+            },
+            Self::Effects { track, from, to } => Self::Effects {
                 track,
                 from: to,
                 to: from,
@@ -690,6 +736,19 @@ impl Editor {
                 }
                 return Ok(Done::default());
             }
+            Edit::AddEffect {
+                track,
+                effect,
+                params,
+                at,
+            } => {
+                let (change, id) = self.add_effect(track, effect, params, at)?;
+                ids.push(id);
+                change
+            }
+            Edit::SetEffect { effect, on, params } => self.set_effect(effect, on, params)?,
+            Edit::MoveEffect { effect, to } => self.move_effect(effect, to)?,
+            Edit::RemoveEffect { effect } => self.remove_effect(effect)?,
             Edit::AddPad { track, pad } => self.add_pad(track, pad)?,
             Edit::SetPad { track, note, pad } => self.set_pad(track, note, pad)?,
             Edit::RemovePad { track, note } => self.remove_pad(track, note)?,
@@ -987,6 +1046,16 @@ impl Editor {
                     self.variants.remove(track);
                 } else {
                     self.variants.insert(*track, to.variants.clone());
+                }
+            }
+            Change::Effects { track, to, .. } => {
+                let mut tracks = self.song.tracks.iter_mut();
+                if let Some(t) = tracks.find(|t| t.id == *track) {
+                    t.effects.clone_from(&to.effects);
+                    if let Some(lanes) = &to.lanes {
+                        t.lanes.clone_from(lanes);
+                        done.lanes.push(*track);
+                    }
                 }
             }
             Change::Pads { track, from, to } => {
@@ -1291,7 +1360,7 @@ mod tests {
                 let tracks = &editor.song().tracks;
                 let any = tracks[dice(tracks.len() as u32) as usize].clone();
                 let lanes: Vec<Id> = any.lanes.iter().map(|l| l.id).collect();
-                let edit = match dice(14) {
+                let edit = match dice(18) {
                     10 | 11 if lanes.is_empty() => Edit::AddLane {
                         track: any.id,
                         target: Target::Param {
@@ -1310,6 +1379,39 @@ mod tests {
                         }
                     }
                     12 if !lanes.is_empty() => Edit::RemoveLane { lane: lanes[0] },
+                    14 => Edit::AddEffect {
+                        track: any.id,
+                        effect: "eq".into(),
+                        params: BTreeMap::from([("gain".into(), dice(9) as f32)]),
+                        at: (dice(2) == 0).then_some(dice(3)),
+                    },
+                    15.. if any.effects.is_empty() => continue,
+                    15 => Edit::SetEffect {
+                        effect: any.effects[0].id,
+                        on: Some(dice(2) == 0),
+                        params: BTreeMap::from([("gain".into(), dice(9) as f32)]),
+                    },
+                    16 if dice(2) == 0 => Edit::RemoveEffect {
+                        effect: any.effects[0].id,
+                    },
+                    16 => Edit::MoveEffect {
+                        effect: any.effects[0].id,
+                        to: dice(3),
+                    },
+                    17 => {
+                        let target = Target::Effect {
+                            effect: any.effects[0].id,
+                            param: "gain".into(),
+                        };
+                        if any.lanes.iter().any(|l| l.target == target) {
+                            continue;
+                        }
+                        Edit::AddLane {
+                            track: any.id,
+                            target,
+                            points: vec![point(dice(9), 0.5)],
+                        }
+                    }
                     13 => Edit::SetTempo {
                         at: dice(5),
                         bpm: f64::from(20 + dice(200)),

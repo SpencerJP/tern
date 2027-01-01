@@ -89,14 +89,15 @@ impl Bounce {
         Self::new(&file, rate)
     }
 
-    /// One track by itself as a recording has it: before its volume and pan.
+    /// One track by itself as a recording has it: before its effects, its volume and its pan.
     pub fn stem(mut file: File, rate: f32) -> Self {
         for track in &mut file.song.tracks {
             (track.gain_db, track.pan) = (0.0, 0.0);
+            track.effects.clear();
             (track.mute, track.solo) = (false, false);
             track
                 .lanes
-                .retain(|l| !matches!(l.target, Target::Volume | Target::Pan));
+                .retain(|l| matches!(l.target, Target::Param { .. }));
         }
         Self::new(&file, rate)
     }

@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Content, Done, Edit, Editor, File, Id, Instrument, Pad, PadSource, Point, Song, Target, Tempo,
-    Variant, compile,
+    Content, Done, Edit, Editor, Effect, File, Id, Instrument, Pad, PadSource, Point, Song, Target,
+    Tempo, Variant, compile,
     document::{Cycle, Note, STRAIGHT},
     from_midi, lanes_to_bytes, tempos_to_bytes, to_midi,
 };
@@ -98,6 +98,8 @@ pub struct TrackInfo {
     frozen: bool,
     clips: Vec<ClipInfo>,
     lanes: Vec<LaneInfo>,
+    /// What its sound goes through, in this order.
+    effects: Vec<Effect>,
 }
 
 /// Automation that this version can do.
@@ -137,6 +139,7 @@ pub fn typescript() -> String {
         Tempo::decl(&config),
         Target::decl(&config),
         Point::decl(&config),
+        Effect::decl(&config),
         Variant::decl(&config),
         Edit::decl(&config),
         LaneInfo::decl(&config),
@@ -207,6 +210,7 @@ fn info(editor: &Editor) -> SongInfo {
                 points: lane.points.clone(),
             })
             .collect(),
+        effects: track.effects.clone(),
     });
     SongInfo {
         tempo: song.tempo.clone(),
@@ -409,6 +413,7 @@ pub extern "C" fn song_track(track: Id) -> usize {
                 meter: song.meter.clone(),
                 cycle: song.cycle,
                 tracks: vec![track.clone()],
+                effects: Vec::new(),
             };
             let patches = Default::default();
             Some(File { song, patches }.to_json().into_bytes())

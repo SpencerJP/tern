@@ -592,6 +592,11 @@
   font: var(--type-group);
 }
 
+.chain .link[aria-pressed="false"] {
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--osc) 45%, transparent);
+  background: var(--card);
+}
+
 .chain .level {
   flex: 0 1 280px;
   min-width: 180px;

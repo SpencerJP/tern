@@ -11,10 +11,10 @@ use std::{cell::RefCell, sync::Arc, time::Duration};
 use tern_engine::{TableData, layout};
 use tern_protocol::{Command, InstanceInfo, LiveValue, Request, ServerMessage};
 use tern_session::{Connection, Extras, Kept, Session, Target, edits, synth::Synth};
-use tern_song::{File, Id, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
+use tern_song::{Effect, File, Id, Played, TempoMap, lanes_from_bytes, tempos_from_bytes};
 
 use crate::{
-    Lane, Player, Sounds, Strip, Target as Moved, builder, lanes, load::add_with, open,
+    Lane, Player, Sounds, Strip, Target as Moved, builder, load::add_with, open,
     recording::Recording,
 };
 
@@ -282,12 +282,24 @@ impl Page {
             let more = self.player.change(track, &file);
             warnings.extend(more.iter().map(|w| format!("{}: {w}", found.title())));
         }
-        // With no sound to interrupt, all that it needs can be made now.
+        self.finish(&mut warnings);
+        Ok(warnings)
+    }
+
+    /// Makes all that is still to be made, if there is no sound to interrupt.
+    fn finish(&mut self, warnings: &mut Vec<String>) {
         while !self.player.playing()
             && let Some(more) = self.player.build_next()
         {
             warnings.extend(more);
         }
+    }
+
+    /// Gives a track these effects, as the song has them in JSON.
+    fn set_effects(&mut self, track: Id, text: &[u8]) -> Result<Vec<String>, String> {
+        let effects: Vec<Effect> = serde_json::from_slice(text).map_err(|e| e.to_string())?;
+        let mut warnings = self.player.set_effects(track, &effects);
+        self.finish(&mut warnings);
         Ok(warnings)
     }
 
@@ -510,6 +522,17 @@ pub extern "C" fn studio_instrument(track: Id) -> usize {
     })
 }
 
+/// Gives a track the effects in the input, without cutting what sounds: a list, as the song has it. A
+/// recording of the track goes on, as they are not in it. Returns as `studio_open`.
+#[unsafe(no_mangle)]
+pub extern "C" fn studio_effects(track: Id) -> usize {
+    with(|page| {
+        let text = std::mem::take(&mut page.input);
+        let warnings = page.set_effects(track, &text).unwrap_or_else(|e| vec![e]);
+        page.say(&warnings.join("\n"))
+    })
+}
+
 /// Has a track turn to the sound of the patch in the input. Ask for its unsaved sound first, with
 /// `studio_flush`. Returns as `studio_open`.
 #[unsafe(no_mangle)]
@@ -620,7 +643,8 @@ pub extern "C" fn studio_notes(track: Id) {
 #[unsafe(no_mangle)]
 pub extern "C" fn studio_lanes(track: Id) -> usize {
     with(|page| {
-        let (lanes, warnings) = lanes(&lanes_from_bytes(&page.input));
+        let lanes = lanes_from_bytes(&page.input);
+        let (lanes, warnings) = page.player.read_lanes(track, &lanes);
         drop(page.player.swap_lanes(track, lanes));
         page.sweep();
         page.say(&warnings.join("\n"))
@@ -1039,6 +1063,37 @@ mod tests {
         {"id":1,"instrument":{"kind":"tern","patch":"factory/Felt Keys"}},
         {"id":2,"instrument":{"kind":"tern","patch":"mine"}}]},
         "patches":{"mine":{"format":1,"name":"Mine"}}}"#;
+
+    #[test]
+    fn effects_are_given_as_the_song_has_them() {
+        studio_start(48_000.0);
+        give(SONG.as_bytes());
+        assert_eq!(said(studio_open()), "");
+        let effects = |text: &str| {
+            give(text.as_bytes());
+            said(studio_effects(1))
+        };
+        let gate =
+            r#"[{"id":9,"kind":"fx","effect":"distortion","on":true,"params":{"drive":30}}]"#;
+        assert_eq!(effects(gate), "");
+        // It waits for none while nothing plays.
+        assert!(with(|page| page.player.pending() == 0));
+        studio_play();
+        let two = gate.replace(
+            "}}]",
+            r#"}},{"id":10,"kind":"fx","effect":"reverb","on":true}]"#,
+        );
+        assert_eq!(effects(&two), "");
+        assert!(with(|page| page.player.pending() > 0));
+        assert_eq!(said(studio_build()), "");
+        assert!(with(|page| page.player.pending() == 0));
+        assert!(effects(r#"[{"id":9,"kind":"fx","effect":"shiny","on":true}]"#).contains("shiny"));
+        assert_ne!(effects("nonsense"), "");
+        assert_eq!(effects("[]"), "");
+        // One of a track that is gone is nothing to fall over.
+        give(b"[]");
+        studio_effects(77);
+    }
 
     #[test]
     fn a_page_opens_a_song_plays_it_and_changes_its_notes() {

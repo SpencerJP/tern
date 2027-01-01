@@ -17,10 +17,11 @@ export type View = "tracks" | "song" | "notes" | "sound";
  * - `transport`: after the loop
  * - `sound`: in the bar beside the preset
  * - `chain`: in the sound's chain, between the instrument and the volume
+ * - `link`: what one of the chain's links has to set, while that is open in place of the instrument
  * - `header`: in its menu, where a `Press` says in words what it does
  * - `panel`: across the page, under the header
  */
-export type PlaceName = "tracks" | "transport" | "sound" | "chain" | "header" | "panel";
+export type PlaceName = "tracks" | "transport" | "sound" | "chain" | "link" | "header" | "panel";
 
 /** `order` counts among the parts of one place. */
 export type Part = { place: PlaceName; order?: number; Part: ComponentType<{ track: TrackInfo | undefined }> };
@@ -69,6 +70,8 @@ export type News = {
   bytes: Uint8Array;
   /** Whether the instrument sounds different now, so that a frozen track has to be recorded again. */
   sound: boolean;
+  /** What was moved by hand, as `keyOf` has it. Its automation has no effect from then on. */
+  moved?: readonly string[];
 };
 
 export type Feature = {

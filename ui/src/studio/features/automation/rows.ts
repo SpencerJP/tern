@@ -1,6 +1,7 @@
 // The lane that each track's row shows, and what is done to it.
 
 import type { Param } from "../../../connection";
+import { knobsAlong, paramAt } from "../../effects";
 import { instrumentOf } from "../../feature";
 import type { Edit, LaneInfo, Point, TrackInfo } from "../../generated/song";
 import {
@@ -57,10 +58,9 @@ const PAN: Scale = {
   round: every(0.01),
 };
 
-function scaleOf(key: string, params: ReadonlyMap<string, Param>): Scale {
+function scaleOf(key: string, param: Param | undefined): Scale {
   if (key === "volume") return VOLUME;
   if (key === "pan") return PAN;
-  const param = params.get(key);
   if (!param) {
     const say = (value: number) => `${Math.round(value * 100)}%`;
     return { name: key, stepped: false, step: 0.01, say, round: tidy };
@@ -122,7 +122,7 @@ export function rowOf(track: TrackInfo, chosen: boolean, params: ReadonlyMap<str
   const wanted = shown.get(track.id);
   const lane = find(wanted) ?? (wanted && chosen ? undefined : track.lanes[0]);
   const key = lane ? keyOf(lane.target) : ((chosen && wanted) || "volume");
-  const param = params.get(key);
+  const param = params.get(key) ?? paramAt(track.effects, key);
   const rest =
     key === "volume"
       ? within((track.gain_db - QUIETEST) / (LOUDEST - QUIETEST))
@@ -131,7 +131,7 @@ export function rowOf(track: TrackInfo, chosen: boolean, params: ReadonlyMap<str
         : param
           ? travelOf(param, param.value)
           : 0;
-  return { track, key, lane, points: lane?.points ?? [], scale: scaleOf(key, params), rest };
+  return { track, key, lane, points: lane?.points ?? [], scale: scaleOf(key, param), rest };
 }
 
 /** Puts point `index` somewhere else, or a new one in if there is none. Points it is taken past are
@@ -202,6 +202,6 @@ export function followChoice() {
   });
 }
 
-/** What the synth's knobs are, for a track that has them. The synth last on show may have left its own. */
-export const knobsOf = (track: TrackInfo | undefined, params: ReadonlyMap<string, Param>) =>
-  instrumentOf(track) ? new Map<string, Param>() : params;
+/** A track's knobs: the synth's, if it has one, and its effects'. The synth last on show may have left its own. */
+export const knobsOf = (track: TrackInfo | undefined, params: ReadonlyMap<string, Param>): ReadonlyMap<string, Param> =>
+  new Map([...(instrumentOf(track) ? [] : params), ...knobsAlong(track?.effects ?? [])]);

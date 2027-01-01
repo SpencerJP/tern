@@ -149,8 +149,8 @@ function changed(id: number, fail: (error: unknown) => void) {
 }
 
 /** What of a track counts for how loud it is, but for its notes and its sound. */
-const levels = ({ gain_db, pan, lanes, variants }: TrackInfo) =>
-  JSON.stringify([gain_db, pan, lanes, variants.map((v) => v.patch)]);
+const levels = ({ gain_db, pan, lanes, effects, variants }: TrackInfo) =>
+  JSON.stringify([gain_db, pan, lanes, effects, variants.map((v) => v.patch)]);
 
 /** Keeps up with what changes. Call after `followSong`. */
 export function followMatched(fail: (error: unknown) => void) {

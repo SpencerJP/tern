@@ -4,12 +4,13 @@
 //! later be spread over threads.
 
 use tern_dsp::{LinearSmoother, db_to_gain};
-use tern_engine::{Event, Position, Transport};
+use tern_engine::{Event, Position, Range, Transport};
 use tern_session::synth::Audio;
-use tern_song::{File, Id, Instrument, Played, Point, TICKS, TempoMap};
+use tern_song::{Effect, File, Id, Instrument, Played, Point, TICKS, TempoMap};
 
 use crate::{
-    lane::{Lane, Move, Now, STEP, Target, pan_at, real, volume_at},
+    chain::Chain,
+    lane::{Lane, Move, Now, STEP, Target, pan_at, volume_at},
     recording::Recording,
 };
 
@@ -194,6 +195,8 @@ pub struct Track {
     pub left: Box<[f32]>,
     pub right: Box<[f32]>,
     instrument: Box<dyn Source>,
+    /// What the instrument, or the recording of it, goes through before its volume.
+    chain: Chain,
     notes: Vec<Played>,
     /// The first note not yet started.
     next: usize,
@@ -266,18 +269,6 @@ impl Join {
     }
 }
 
-/// Turns both sides by the same.
-fn trim(by: &mut LinearSmoother, [left, right]: [&mut [f32]; 2]) {
-    if by.current() == 1.0 && by.target() == 1.0 {
-        return;
-    }
-    for (left, right) in left.iter_mut().zip(right) {
-        let gain = by.advance(1);
-        *left *= gain;
-        *right *= gain;
-    }
-}
-
 /// The largest of these samples and what came before.
 pub fn loudest(before: f32, side: &[f32]) -> f32 {
     side.iter().fold(before, |most, s| most.max(s.abs()))
@@ -310,6 +301,7 @@ impl Track {
             left: vec![0.0; FRAMES].into(),
             right: vec![0.0; FRAMES].into(),
             instrument,
+            chain: Chain::new(rate),
             notes: Vec::new(),
             next: 0,
             sounding: [Sounding {
@@ -362,7 +354,7 @@ impl Track {
         self.instrument.reset();
         self.count = 0;
         (self.late, self.jump, self.join.wanted) = (true, true, true);
-        self.trim.snap(self.trim_to);
+        self.trim.glide(self.trim_to, self.join.length);
     }
 
     /// See `Engine::set_lean`.
@@ -407,7 +399,21 @@ impl Track {
     }
 
     pub fn asleep(&self) -> bool {
-        self.instrument.asleep()
+        self.instrument.asleep() && self.chain.asleep()
+    }
+
+    /// Gives it other effects, as `Chain::change`. They are not in a recording of it.
+    pub fn set_effects(&mut self, effects: &[Effect]) -> Vec<String> {
+        let (warnings, turned) = self.chain.change(effects);
+        for (effect, param) in turned {
+            self.take_over(Target::Effect(effect, param));
+        }
+        warnings
+    }
+
+    /// A parameter of one of its effects, as `Chain::param`.
+    pub fn effect_param(&self, effect: Id, name: &str) -> Option<(usize, Range)> {
+        self.chain.param(effect, name)
     }
 
     /// Gives its instrument new settings, as `Source::change`.
@@ -417,14 +423,15 @@ impl Track {
         self.instrument.change(file, to)
     }
 
-    /// How many pieces its instrument has still to make.
+    /// How many pieces of its instrument and its effects are still to be made.
     pub fn pending(&self) -> usize {
-        self.instrument.pending()
+        self.instrument.pending() + self.chain.pending()
     }
 
     /// Makes one of them, as `Source::build_next`.
     pub fn build_next(&mut self) -> Option<Vec<String>> {
-        self.instrument.build_next()
+        let built = self.instrument.build_next();
+        built.or_else(|| self.chain.build_next().then(Vec::new))
     }
 
     /// A key that someone strikes, or with no velocity lets go of. Not one of the song's notes.
@@ -462,7 +469,7 @@ impl Track {
             match lane.target {
                 Target::Volume => strip.gain_db = volume_at(lane.sent.unwrap_or_default()),
                 Target::Pan => strip.pan = pan_at(lane.sent.unwrap_or_default()),
-                Target::Param(_) => continue,
+                Target::Param(_) | Target::Effect(..) => continue,
             }
             free &= lane.sent.is_some();
         }
@@ -493,10 +500,13 @@ impl Track {
         }
         let old = std::mem::replace(&mut self.lanes, lanes);
         for lane in &old {
-            if let Target::Param(param) = lane.target
-                && !self.lanes.iter().any(|l| l.target == lane.target)
-            {
-                self.instrument.release(param);
+            if self.lanes.iter().any(|l| l.target == lane.target) {
+                continue;
+            }
+            match lane.target {
+                Target::Param(param) => self.instrument.release(param),
+                Target::Effect(effect, param) => self.chain.release(effect, param),
+                Target::Volume | Target::Pan => {}
             }
         }
         self.jump = true;
@@ -521,7 +531,8 @@ impl Track {
                 self.instrument.release(param);
                 self.thaw();
             }
-            _ => self.level(),
+            Target::Effect(effect, param) => self.chain.release(effect, param),
+            Target::Volume | Target::Pan => self.level(),
         }
         true
     }
@@ -533,8 +544,9 @@ impl Track {
         }
     }
 
-    /// Sends everything that is automated to where it is to be at the end of this step.
-    fn steer(&mut self, clock: &Clock) {
+    /// Sends everything that is automated to where it is to be at the end of this step, which starts at
+    /// sample `from` of the block.
+    fn steer(&mut self, clock: &Clock, from: usize) {
         let ticks = |samples: u32| {
             let on = if clock.playing { samples } else { 0 };
             let at = clock.at + u64::from(on);
@@ -545,7 +557,7 @@ impl Track {
             rate: clock.rate,
             ahead: &ticks,
             jump: std::mem::take(&mut self.jump),
-            quiet: self.instrument.asleep(),
+            quiet: self.asleep(),
         };
         // The volume and the pan come to one thing, the gain on each side.
         let mut strip = self.strip;
@@ -559,8 +571,15 @@ impl Track {
             let moves = lane.step(&now);
             if let Target::Param(param) = lane.target {
                 for Move { to, samples } in moves.into_iter().flatten() {
-                    let value = real(lane.target, to);
+                    let value = lane.real(to);
                     self.instrument.automate(param, value, samples);
+                }
+                continue;
+            }
+            if let Target::Effect(effect, param) = lane.target {
+                for Move { to, samples } in moves.into_iter().flatten() {
+                    let value = lane.real(to);
+                    self.chain.automate(from, effect, param, value, samples);
                 }
                 continue;
             }
@@ -721,7 +740,7 @@ impl Track {
     }
 
     /// Fills the start of `left` and `right`, `frames` samples of them, at most `FRAMES`, with its sound
-    /// before its volume. Another track can listen to that, once all of them have come this far.
+    /// before its effects and its volume. Another track can listen to that, once all of them have come this far.
     /// `finish` does the rest.
     pub fn render(&mut self, mut clock: Clock, frames: usize) {
         let frames = frames.min(FRAMES);
@@ -741,10 +760,11 @@ impl Track {
                 playing: clock.playing,
                 position: None,
             };
+            self.chain.set_tempo(done, transport.tempo);
             if !self.lanes.is_empty() {
                 // First, so that a note that starts here starts with the right sound.
                 if self.since == 0 || self.jump {
-                    self.steer(&clock);
+                    self.steer(&clock, done);
                 }
                 most = most.min((STEP - self.since) as usize);
             }
@@ -777,7 +797,6 @@ impl Track {
             if let Some(recording) = self.recording.as_ref().filter(|_| playing && !self.resting) {
                 recording.add(at, left, right);
             }
-            trim(&mut self.trim, [&mut *left, &mut *right]);
             self.join.mend([left, right]);
             self.turn_by(part);
             self.since = (self.since + moved as u32) % STEP;
@@ -805,11 +824,23 @@ impl Track {
             after = heard;
         }
         self.heard = after;
+        if self.trim.current() == 1.0 && self.trim.target() == 1.0 {
+            return;
+        }
+        let [left, right] = &mut self.turns;
+        let sides = left[part.clone()].iter_mut().zip(&mut right[part]);
+        for (left, right) in sides {
+            let trim = self.trim.advance(1);
+            *left *= trim;
+            *right *= trim;
+        }
     }
 
-    /// Turns what `render` made to its volume, and notes how loud that is. `frames` must be the same.
+    /// Puts what `render` made through its effects and turns it to its volume, and notes how loud that is. `frames` must be the same.
     pub fn finish(&mut self, frames: usize) {
         let frames = frames.min(FRAMES);
+        self.chain
+            .process(&mut self.left[..frames], &mut self.right[..frames]);
         let sides = [&mut self.left, &mut self.right];
         for ((side, turns), peak) in sides.into_iter().zip(&self.turns).zip(&mut self.peaks) {
             let side = &mut side[..frames];

@@ -19,10 +19,15 @@ export function side(pan: number) {
   return by ? `${by} ${pan < 0 ? "left" : "right"}` : "centre";
 }
 
-/** What a lane moves, as one word: "volume", "pan" or a parameter's ID. */
-export const keyOf = (target: Target) => (target.kind === "param" ? target.param : target.kind);
-export const targetOf = (key: string): Target =>
-  key === "volume" || key === "pan" ? { kind: key } : { kind: "param", param: key };
+/** What a lane moves, as one word: "volume", "pan", a parameter's ID, or one of an effect of the track's,
+ * such as "12/threshold". */
+export const keyOf = (target: Target) =>
+  target.kind === "param" ? target.param : target.kind === "effect" ? `${target.effect}/${target.param}` : target.kind;
+export function targetOf(key: string): Target {
+  if (key === "volume" || key === "pan") return { kind: key };
+  const [, effect, param] = /^(\d+)\/(.+)$/.exec(key) ?? [];
+  return effect && param ? { kind: "effect", effect: Number(effect), param } : { kind: "param", param: key };
+}
 
 export const travelOf = (p: Pick<Param, "min" | "max" | "skew">, value: number) =>
   within(((value - p.min) / (p.max - p.min)) ** p.skew);

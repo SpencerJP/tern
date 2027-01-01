@@ -3,7 +3,7 @@
 
 import type { ParamInfo, RouteInfo } from "../../../generated/protocol";
 import { compare, type Comparison } from "./comparing";
-import { keyOf, realAt, travelOf } from "../../lanes";
+import { realAt, travelOf } from "../../lanes";
 import { ask, flush, soundOf, wholeTrack } from "../../player";
 import { partOf, type Reference } from "./references";
 import { Search } from "./searching";
@@ -182,7 +182,7 @@ export async function seek(id: number, reference: Reference, wanted: Seek = {}):
 
   const described = await ask(id, { type: "describe" });
   if (described.type !== "described") throw new Error("the synth did not describe itself");
-  const params = chosenParams(described, named, info()!.lanes.map((l) => keyOf(l.target)));
+  const params = chosenParams(described, named, info()!.lanes.flatMap((l) => (l.target.kind === "param" ? [l.target.param] : [])));
   await flush();
   const text = await soundOf(id);
   const file = await fileOf(id);

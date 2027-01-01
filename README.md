@@ -403,7 +403,11 @@ of it on any device. On a slow device, freeze tracks or turn on Low CPU, under t
 the percentage beside Output says how busy the sound is.
 
 Undo takes back whatever was done last, in the song or in the sound of any track, and says what that was if it is out of
-sight. Sound shows what a track goes through: its instrument, then its volume.
+sight. Sound shows what a track goes through: its instrument, its effects, then its volume.
+
+Effect, in that row, adds one of Tern's eleven effects to the track, be it a synth or drums. Click it to see its knobs,
+drag it to move it. These belong to the song, while those under FX are the synth's own and part of its preset. Their
+knobs can be automated like any other, and a frozen track still goes through them.
 
 Reference, under the three dots at the top right, opens a panel that holds a track against a recording: drop a sound file on
 it, mark the part with the sound by itself, and Compare gives a score out of 100 and says how the track differs.
@@ -466,7 +470,7 @@ parts such as delay lines live in `crates/dsp`.
 
 A feature of the studio's page is a folder in `ui/src/studio/features` plus its two lines in that folder's `index.ts`.
 [`feature.ts`](ui/src/studio/feature.ts) says what one can add: buttons and panels in named places (`chain` is between a
-track's instrument and its volume), an instrument,
+track's instrument and its volume, and `link` what opens from there), an instrument,
 commands on `tern` and their help. It may use the rest of the studio, which must not name it, and no other feature;
 `cargo xtask check` refuses both, and `cargo xtask studio --without <feature>` proves it. The reasons are in
 [PLAN-FEATURES.md](PLAN-FEATURES.md), part 2.

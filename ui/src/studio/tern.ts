@@ -26,6 +26,7 @@ import {
 } from "./asking";
 import { type Commands, features } from "./feature";
 import { guide } from "./guide";
+import { nameOfKey } from "./effects";
 import { keyOf, LOUDEST, QUIETEST, realAt, travelOf, volumeAt } from "./lanes";
 import { nameOf } from "./draw";
 import { analyze, together } from "./analysis";
@@ -96,7 +97,7 @@ const trackSaid = (track: TrackInfo) => ({
   mute: track.mute,
   solo: track.solo,
   clips: track.clips.map((clip) => ({ ...clipSaid(clip), notes: notesOf(clip.id).count })),
-  automated: track.lanes.map((lane) => keyOf(lane.target)),
+  automated: track.lanes.map((lane) => nameOfKey(track.effects, keyOf(lane.target))),
 });
 
 /** One track of the open song. Its ID and name are what is seen of it where only plain values are. */

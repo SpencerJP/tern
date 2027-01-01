@@ -30,10 +30,16 @@ impl Editor {
         target: Target,
         mut points: Vec<Point>,
     ) -> Result<(Change, Id), String> {
-        let lanes = &self.song.tracks[self.place(track)?].lanes;
+        let its = &self.song.tracks[self.place(track)?];
+        let lanes = &its.lanes;
         let at = lanes.len();
         if matches!(target, Target::Unknown(_)) {
             return Err("this version cannot automate that".into());
+        }
+        if let Target::Effect { effect, .. } = target
+            && !its.effects.iter().any(|e| e.id == effect)
+        {
+            return Err("the track has no such effect".into());
         }
         if lanes.iter().any(|l| l.target == target) {
             return Err("that is automated already".into());

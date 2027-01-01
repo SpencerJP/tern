@@ -10,7 +10,8 @@ let tick = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 const listeners = new Set<() => void>();
 
-function subscribe(listener: () => void) {
+/** Hears when the song is somewhere else. */
+export function subscribe(listener: () => void) {
   listeners.add(listener);
   timer ??= setInterval(() => {
     const now = here();
@@ -25,6 +26,9 @@ function subscribe(listener: () => void) {
     timer = undefined;
   };
 }
+
+/** Where it was when that was last said. */
+export const placeNow = () => tick;
 
 /** Something about the place in the song. Draws again only when that is different. */
 export const useAt = <T extends number | string | null>(read: (tick: number) => T): T =>

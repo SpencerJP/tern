@@ -6,6 +6,7 @@ import { store } from "../connection";
 import { Presets } from "../Presets";
 import { instrumentOf } from "./feature";
 import type { TrackInfo } from "./generated/song";
+import { openLink, useLink } from "./links";
 import { Place } from "./Place";
 import { SoundBar } from "./SoundBar";
 import { Volume } from "./Tracks";
@@ -33,7 +34,14 @@ export function TrackBar({ track, opened, hue }: { track: TrackInfo; opened: num
 export function Chain({ track }: { track: TrackInfo }) {
   return (
     <div className="chain" role="group" aria-label={`The sound of ${track.title}, in order`}>
-      <span className="link">{instrumentOf(track)?.name ?? "Synth"}</span>
+      <button
+        type="button"
+        className="link"
+        aria-pressed={useLink(track) === undefined}
+        onClick={() => openLink(track.id)}
+      >
+        {instrumentOf(track)?.name ?? "Synth"}
+      </button>
       <Place name="chain" track={track} />
       <span className="arrow" aria-hidden>
         ›

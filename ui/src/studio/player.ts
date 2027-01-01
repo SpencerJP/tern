@@ -843,8 +843,10 @@ export function followSong() {
         sendTrim(track);
         continue;
       }
+      const moved: string[] = [];
       for (const news of features().flatMap((f) => f.changed?.(track, was) ?? [])) {
         change(news.what, news.bytes, id);
+        moved.push(...(news.moved ?? []));
         // A recording of it is of what it was.
         if (news.sound) tracksHeard?.sound(id);
       }
@@ -854,11 +856,12 @@ export function followSong() {
       }
       if (gain !== was.gain_db || pan !== was.pan || mute !== was.mute || solo !== was.solo) {
         post({ to: "strip", track: id, gain, pan, mute, solo });
-        // The player will say the same. Until then the slider would jump back to the lane.
-        const moved = [gain !== was.gain_db && "volume", pan !== was.pan && "pan"];
-        const mine = track.lanes.filter((l) => moved.includes(keyOf(l.target)));
-        if (node && mine.length) setTaken([...taken, ...mine.map((l) => l.id)]);
+        if (gain !== was.gain_db) moved.push("volume");
+        if (pan !== was.pan) moved.push("pan");
       }
+      // The player will say the same. Until then the slider would jump back to the lane.
+      const mine = track.lanes.filter((l) => moved.includes(keyOf(l.target)));
+      if (node && mine.length) setTaken([...taken, ...mine.map((l) => l.id)]);
     }
     for (const track of before.keys()) post({ to: "remove", track });
     for (const track of tracks) {

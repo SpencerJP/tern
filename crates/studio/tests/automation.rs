@@ -63,7 +63,7 @@ impl Source for Level {
 fn lane(id: Id, target: Named, points: &[(u32, f32)]) -> Lane {
     let points = points.iter().map(|&(at, value)| Point { at, value });
     let points = points.collect();
-    Lane::new(&tern_song::Lane { id, target, points }).unwrap()
+    Lane::new(&tern_song::Lane { id, target, points }, |_, _| None).unwrap()
 }
 
 fn knob(points: &[(u32, f32)]) -> Lane {

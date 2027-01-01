@@ -73,13 +73,15 @@ impl Words<'_> {
 pub fn lanes_to_bytes(lanes: &[Lane]) -> Vec<u8> {
     let mut out = Vec::new();
     for lane in lanes {
-        let (kind, name) = match &lane.target {
-            Target::Volume => (0u32, ""),
-            Target::Pan => (1, ""),
-            Target::Param { param } => (2, param.as_str()),
+        let (kind, name, of) = match &lane.target {
+            Target::Volume => (0u32, "", 0),
+            Target::Pan => (1, "", 0),
+            Target::Param { param } => (2, param.as_str(), 0),
+            Target::Effect { effect, param } => (3, param.as_str(), *effect),
             Target::Unknown(_) => continue,
         };
-        for word in [lane.id, kind, name.len() as u32, lane.points.len() as u32] {
+        let (long, count) = (name.len() as u32, lane.points.len() as u32);
+        for word in [lane.id, kind, of, long, count] {
             out.extend_from_slice(&word.to_le_bytes());
         }
         out.extend_from_slice(name.as_bytes());
@@ -95,12 +97,17 @@ pub fn lanes_to_bytes(lanes: &[Lane]) -> Vec<u8> {
 pub fn lanes_from_bytes(bytes: &[u8]) -> Vec<Lane> {
     let mut words = Words(bytes);
     let mut lane = || {
-        let (id, kind, name, count) = (words.word()?, words.word()?, words.word()?, words.word()?);
+        let (id, kind, of) = (words.word()?, words.word()?, words.word()?);
+        let (name, count) = (words.word()?, words.word()?);
         let name = words.text(name)?;
         let target = match kind {
             0 => Target::Volume,
             1 => Target::Pan,
             2 => Target::Param { param: name },
+            3 => Target::Effect {
+                effect: of,
+                param: name,
+            },
             _ => return None,
         };
         let mut points = Vec::new();
@@ -260,6 +267,7 @@ mod tests {
                 patch: "".into(),
                 preset: "".into(),
             },
+            effects: Vec::new(),
             clips: clips.collect(),
             lanes: Vec::new(),
         };
@@ -308,11 +316,19 @@ mod tests {
                 target: Target::Param { param },
                 points: vec![point(7, 0.25)],
             },
+            Lane {
+                id: 11,
+                target: Target::Effect {
+                    effect: 10,
+                    param: "ratio".into(),
+                },
+                points: vec![point(8, 0.5)],
+            },
         ];
         let bytes = lanes_to_bytes(&lanes);
         assert_eq!(lanes_from_bytes(&bytes), lanes);
         for cut in 0..bytes.len() {
-            assert!(lanes_from_bytes(&bytes[..cut]).len() < 2);
+            assert!(lanes_from_bytes(&bytes[..cut]).len() < 3);
         }
         let tempos = [(0, 120.0), (960, 90.5)].map(|(at, bpm)| Tempo { at, bpm });
         assert_eq!(tempos_from_bytes(&tempos_to_bytes(&tempos)), tempos);

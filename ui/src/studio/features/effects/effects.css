@@ -1,0 +1,74 @@
+/* ---- Effects of a track */
+
+.chain .effects {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chain .effects:empty {
+  display: none;
+}
+
+.chain .effects .link {
+  --osc: var(--fx);
+  cursor: grab;
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.chain .effects .link.off {
+  --osc: var(--quiet);
+  text-decoration: line-through;
+}
+
+.chain .effects [data-drop="before"] {
+  box-shadow: -3px 0 0 var(--accent);
+}
+
+.chain .effects [data-drop="after"] {
+  box-shadow: 3px 0 0 var(--accent);
+}
+
+.effect {
+  --accent: var(--fx);
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lifted) transparent;
+}
+
+.effect .acts {
+  display: flex;
+  margin-left: auto;
+}
+
+/* They go across here, as the chain does. */
+.effect [aria-label$=" earlier"] .icon,
+.effect [aria-label$=" later"] .icon {
+  transform: rotate(-90deg);
+}
+
+.effect .controls {
+  justify-content: flex-start;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* Only a list of choices is the better for more room. */
+.effect .group:not(:has(.choices)) {
+  flex: 0 1 auto;
+}
+
+.effect .choices {
+  flex: 1 1 200px;
+}
+
+@media (max-width: 719px) {
+  .effect .controls {
+    gap: var(--space-2) 2px;
+  }
+}

@@ -116,6 +116,7 @@ const SETTINGS: readonly (readonly [part: keyof TrackInfo, word: string, where: 
   ["frozen", "freezing", "tracks"],
   ["name", "name", "tracks"],
   ["pads", "drum sounds", "sound"],
+  ["effects", "effects", "sound"],
   ["clips", "clips", "song"],
 ];
 

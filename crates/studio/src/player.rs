@@ -3,7 +3,7 @@
 //! `render`, `play`, `stop`, `seek` and the setters are safe on the audio thread. What a setter
 //! replaces, it returns, to be freed somewhere else. Adding and removing tracks allocates.
 
-use tern_song::{File, Id, Moment, Played, TICKS, TempoMap};
+use tern_song::{Effect, File, Id, Moment, Played, TICKS, Target as Named, TempoMap};
 
 use crate::{
     click::Click,
@@ -151,7 +151,32 @@ impl Player {
         }
     }
 
-    /// How many pieces of instruments are still to be made.
+    /// Gives a track the effects that a song has for it, as `Chain::change`. Those that are new are not
+    /// heard until `build_next` has made them.
+    pub fn set_effects(&mut self, id: Id, effects: &[Effect]) -> Vec<String> {
+        let track = self.track(id);
+        track.map_or_else(Vec::new, |t| t.set_effects(effects))
+    }
+
+    /// Lanes as a track has them, and a warning for each that it cannot follow. It must have its effects.
+    pub fn read_lanes(&self, id: Id, lanes: &[tern_song::Lane]) -> (Vec<Lane>, Vec<String>) {
+        let track = self.tracks.iter().find(|t| t.id == id);
+        let of = |effect: Id, name: &str| track?.effect_param(effect, name);
+        let (mut found, mut warnings) = (Vec::new(), Vec::new());
+        for lane in lanes {
+            match (Lane::new(lane, of), &lane.target) {
+                (Some(lane), _) => found.push(lane),
+                (None, Named::Param { param } | Named::Effect { param, .. }) => {
+                    warnings.push(format!("there is no knob \"{param}\" to automate"));
+                }
+                // The song has said so.
+                _ => {}
+            }
+        }
+        (found, warnings)
+    }
+
+    /// How many pieces of instruments and effects are still to be made.
     pub fn pending(&self) -> usize {
         self.tracks.iter().map(Track::pending).sum()
     }

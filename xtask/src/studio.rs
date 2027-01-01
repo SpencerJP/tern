@@ -29,8 +29,9 @@ pub fn gen_types() -> Result {
     }
     let mut command = cargo();
     command.env("TERN_WRITE_TYPES", "1");
-    let args = ["test", "--quiet", "--package", "tern-song"];
-    run(command, args.into_iter().chain(["generated_types"]))
+    let packages = ["--package", "tern-song", "--package", "tern-studio"];
+    let args = ["test", "--quiet"].into_iter().chain(packages);
+    run(command, args.chain(["generated_types"]))
 }
 
 /// Writes `target/web`, the synth's page as ever, and `target/web/studio` beside it.

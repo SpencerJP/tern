@@ -41,9 +41,9 @@ The same files take most of it: `studio.css` (1,514 lines), `player.ts` (848), `
 
 ## 1.3 Open, for you to decide
 
-1. **The song format goes to 4** (needed by F1). Songs of formats 1 to 3 open as before. An older Studio would refuse a song of format 4 instead of dropping its effects silently. There is no way to have effects without this.
-2. **What to call them.** The synth has an FX tab, and a track would have effects too. I suggest "FX" stays the synth's and is saved in the preset, while the track's are "Effects" and saved in the song. The review should test whether that is clear enough.
-3. **Sends and return tracks.** I left them for later (F5). Per-track effects, a sidechain and effects on the output cover pumping bass and a limiter. One reverb shared by many tracks is what needs sends.
+1. **Sends and return tracks.** I left them for later (F5). Per-track effects, a sidechain and effects on the output cover pumping bass and a limiter. One reverb shared by many tracks is what needs sends.
+
+Decided on 2026-12-31, with F1: **the song format goes to 4**. Songs of formats 1 to 3 open as before, and an older Studio refuses a song of format 4 instead of dropping its effects silently. **"FX" is the synth's own**, saved in the preset, and **"Effects" are a track's**, saved in the song.
 
 Decided on 2026-12-31: **one Undo**, which undoes whatever changed last, in the song or in a sound.
 
@@ -237,6 +237,20 @@ roll on an upright phone is 352 px high, 32 less than before, since the preset n
 Song format 4, the chain, the panel, automation of effects, commands. Tests first for: nothing changes without effects, no allocation, no clicks when adding, removing and reordering, tails in bounced files, undo.
 **Done when** each of the eleven works on a synth track and a drum track, and a chain survives saving, exporting and a link.
 
+**Status, 2027-01-01:** built. All of that is tested: in `crates/studio/tests/effects.rs` by what comes out, and in a
+browser at four sizes of screen.
+
+- **The sound of everything else is the same to the last bit:** all 33 presets and the 4 songs at 44.1, 48 and 96 kHz.
+- **On the page** the chain is what is open in Sound: a link opens its effect in place of the synth, and not below it, as
+  neither had room on a phone. Dragging a link, or two buttons, moves it. The place for that is called `link`.
+- **Automation** names an effect's knob as `12/threshold` inside the page, and as `compressor.threshold` in commands.
+- **What it costs,** for 8 tracks of chords in WebAssembly on the desktop: 16.8% of real time without effects, and
+  20.6 to 21.9% with two each. One alone adds 0.1 to 0.7% per track; distortion and the phaser are the dearest. Not
+  measured on a phone.
+- **Making one while it plays** took under 0.2 ms of the 2.7 ms a block has, reverb and delay included.
+- **The page knows the effects without a synth,** from `generated/effects.ts`, as a drum track has none to ask.
+- **Knobs take whom they talk to from a context** (`ui/src/hands.ts`). The drum sound page still has its sliders.
+
 ### F2. Sidechain
 The key, muted tracks that still drive it, Duck from…, and the drawing of gain reduction.
 **Done when** a kick, as a track and as one pad beside hats, turns a held bass down by the amount set, measured, at 44.1, 48 and 96 kHz; also with the kick muted, frozen, and below or above the bass in the list.
@@ -256,6 +270,6 @@ Sends and returns, a filter on the key, a drawn volume shaper, separate effects 
 |---|---|
 | The seams become a framework that is worse than the clutter | Only seams with two users, plain functions and types, no new dependency. If P1 makes `Studio.tsx` harder to follow, we stop after drums and say so |
 | Refactoring collides with other sessions, which also push to `main` | P1 and P2 move many files. Best done while nothing else is open in `ui/src/studio`, one short branch each |
-| Effects overload a phone | Measured in F1 with 8 tracks of two effects each. Silent chains sleep |
+| Effects overload a phone | Two on each of 8 tracks add a third to the load, measured on a desktop. Silent chains sleep |
 | The shared change to the rack alters the synth | Bit-for-bit comparison over all built-in presets before it lands |
 | Ducking sounds wrong though it measures right | I cannot hear. You listen at the end of F2 |

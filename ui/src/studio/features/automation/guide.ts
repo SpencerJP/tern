@@ -20,6 +20,7 @@ export const guide: Guide = {
 Beats are the song's, not the clip's. It replaces what the target had. Two points on one beat are a jump.
 
 - Volume and pan take the place of the track's gainDb and pan, and are not added to them.
+- A track's own effects are named without fx: "compressor.threshold", or "compressor 2.threshold" for a second.
 - A line is straight along the knob's travel. For a cutoff that is nearly by pitch, so halfway from 200 to 8000
   is about 1800 Hz.
 - track.analyze() has barsHz, the brightness of each bar, to see a sweep in.`,
